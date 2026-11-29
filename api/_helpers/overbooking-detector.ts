@@ -154,7 +154,7 @@ export async function checkAndNotifyOverbookings(
       // Caso B: Alloggi collegati (es. Jungle Villa intera vs Jungle Villa Left o Right)
       const isSameRoom = b1.canonical.key === b2.canonical.key;
       const isLinked = (b1.canonical.linkedKeys && b1.canonical.linkedKeys.includes(b2.canonical.key)) ||
-                       (b2.canonical.linkedKeys && b2.canonical.linkedKeys.includes(b1.canonical.key));
+        (b2.canonical.linkedKeys && b2.canonical.linkedKeys.includes(b1.canonical.key));
 
       if (!isSameRoom && !isLinked) continue;
 
@@ -195,8 +195,8 @@ export async function checkAndNotifyOverbookings(
           ? firstBooking.canonical.name
           : `${firstBooking.canonical.name} ⚡ ${secondBooking.canonical.name} (Conflitto Unità Collegata)`;
 
-        const alertMessage = 
-`🚨 <b>ALLERTA OVERBOOKING IMMEDIATA!</b>
+        const alertMessage =
+          `🚨 <b>ALLERTA OVERBOOKING IMMEDIATA!</b>
 ━━━━━━━━━━━━━━━━━━━━
 🏨 <b>Alloggio:</b> <b>${roomTitle}</b>
 📅 <b>Periodo Conflitto:</b> ${formatDateDMY(firstBooking.checkin)} ➔ ${formatDateDMY(firstBooking.checkout)}
@@ -221,7 +221,10 @@ Verificare tempestivamente l'alloggio per contattare i clienti o il supporto OTA
         console.log(`[Overbooking Detector] 🚨 Rilevato overbooking #${firstBooking.id} & #${secondBooking.id} su ${roomTitle}. Invio Telegram...`);
 
         try {
-          const telegramRes = await sendDepartmentTelegramMessage('village', alertMessage, { topic: 'ALERTS_OVERBOOKING' });
+          const telegramRes = await sendDepartmentTelegramMessage('village', alertMessage, {
+            topic: 'ALERTS_OVERBOOKING',
+            isCritical: true
+          });
           if (telegramRes.success) {
             notifiedCount++;
             console.log(`[Overbooking Detector] ✅ Alert Telegram inviato con successo per collisione ${collisionKey}.`);

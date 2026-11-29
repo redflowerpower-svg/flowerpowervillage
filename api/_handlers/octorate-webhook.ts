@@ -1156,7 +1156,11 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                     `🏨 <b>Alloggio:</b> <b>${lock.roomName}</b>\n` +
                     `📅 <b>Periodo Protetto:</b> <code>${formatDateDMY(lock.dateFrom)} ➔ ${formatDateDMY(lock.dateTo)}</code>\n` +
                     `🔒 Rilevate <b>${sealRes.sealedDatesCount}</b> notti riaperte da Octorate (es. dopo cancellazione/riduzione): riportate istantaneamente a <code>avail=0</code> + <code>StopSell=ON</code> su Madre e tutte le derivate.`;
-                  await sendDepartmentTelegramMessage('village', lockAlertMsg, { topic: 'ALERTS_OVERBOOKING' });
+                  await sendDepartmentTelegramMessage('village', lockAlertMsg, {
+                    topic: 'ALERTS_OVERBOOKING',
+                    isCritical: false,
+                    isServiceSuccess: true
+                  });
                 }
               }
             }
@@ -1211,7 +1215,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                         `🏨 <b>Alloggio:</b> <b>${tRoom.name}</b>\n` +
                         `📅 <b>Periodo liberato:</b> <code>${formatDateDMY(tIn)} ➔ ${formatDateDMY(tOut)}</code>\n` +
                         `🔎 I giorni prima e dopo risultano chiusi, ma la cancellazione/modifica ha riaperto queste notti su Octorate. Se la stanza deve restare chiusa, attiva il <b>Lock Stanze Chiuse</b> dalla Dashboard.`,
-                        { topic: 'ALERTS_OVERBOOKING' }
+                        { topic: 'ALERTS_OVERBOOKING', isCritical: true }
                       );
                       await supabaseAdmin.from('telegram_config').upsert({
                         id: warnKey,

@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔄 [28/11/2026 - ORE 20:36] · SPOSTAMENTO PRENOTAZIONE PIERFRANCESCO MARCHESINI (JUNGLE VILLA LEFT ➔ ROOM 4, 14–18 GEN 2027)
+- **Cosa abbiamo fatto:**
+  1. 🏠 **Nuova Prenotazione Room 4 (`#130663273` su Hubitat `619403`)**: Creata prenotazione `CONFIRMED` per **Pierfrancesco Marchesini** dal **14 al 18 gennaio 2027** (4 notti × 1.800 ฿ = **7.200 ฿**), con pagamento acconto trasferito di **2.560 ฿** (`FPBK28247698`), saldo **4.640 ฿** e Note Interne conformi alla Regola 28.
+  2. 🧹 **Risoluzione Overbooking Jungle Villa Left**: Cancellata la prenotazione originale `#130633662` su Flower Power Village (`366879`) e il relativo mirror `#130640866` su Jungle Villas (`807324`), ripuliti i vecchi mapping mirror su Supabase e aggiornato il record `pending_booking_FPBK28247698`.
+  3. 💬 **Messaggio WhatsApp**: Preparato messaggio completo con scuse, conferma Room 4 + notte extra e prospetto trasparente di prima/dopo/pagato/saldo.
+- **Stato:** 🟢 COMPLETATO E VERIFICATO LIVE SU OCTORATE & SUPABASE.
+
+---
+
 ### 🔧 [28/11/2026 - ORE 16:36] · SBLOCCO BUILD GITHUB & VERCEL (`staging` + `main`) — INCLUSIONE FILE STANDBY MIRROR & WEBHOOK
 - **Cosa abbiamo fatto:**
   1. 🔎 **Diagnosi Fallimento Deploy (`b4a9297` / `b9d6046`)**: Individuato che nel rilascio precedente `resort-sentinel.ts` era stato caricato su GitHub senza i due file gemelli rimasti in locale ([octorate-jungle-mirror.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts) e [octorate-webhook.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_handlers/octorate-webhook.ts)), bloccando la compilazione API su GitHub Actions e Vercel.
@@ -4347,3 +4356,10 @@
   - **Motore Sconti Last Minute & Cancello Switch (`api/_helpers/octorate-cascade-sync.ts`, `api/_handlers/telegram.ts`)**: Agganciati alla medesima testata rossa per errori e blocchi di sicurezza.
   - **Social Media Studio & Database Sentinel (`scripts/social-scheduler-dispatch.mjs`, `scripts/social-emergency-alert.mjs`, `scripts/supabase-sentinel.mjs`)**: Integrato il banner rosso in autonomia nei rispettivi reparti stagni per ogni avviso inviato al topic errori (`TOPIC_FAILED`) o con sirena critica.
 - **Verifica**: Compilazione TypeScript (`npx tsc --noEmit`), `node --check` su tutti gli script e test automatico sui 6 scenari critici/normali superati al 100%.
+
+### 🟩 [29/11/2026 - ORE 10:19] · TELEGRAM: DISTINZIONE RIGOROSA TRA PROBLEMI REALI (❗️) E COMUNICAZIONI DI SERVIZIO RIUSCITE (✅)
+- **Fix Falso Allarme su Auto-Shield e Stanza Risigillata (`api/_helpers/telegram.ts`, `octorate-auto-shield.ts`, `octorate-webhook.ts`)**:
+  - Rimossa la regola cieca sul topic `ALERTS_OVERBOOKING` e ristrette le parole chiave di allarme (eliminata la parola generica `overbooking` che scattava sulla frase positiva *"Stop Sell preventivo contro overbooking"*).
+  - Introdotto il banner verde `SERVICE_OK_BANNER` (`✅✅✅✅✅✅✅✅✅✅`) per le comunicazioni di servizio di protezione riuscita (`[Auto-Shield Antigravity Active]` e `[ANTI-REOPEN SHIELD — STANZA CHIUSA RISIGILLATA]`).
+  - Confermato il banner rosso `CRITICAL_ALERT_BANNER` (`❗️❗️❗️❗️❗️❗️❗️❗️❗️❗️`) con flag esplicito `isCritical: true` esclusivamente sui veri problemi gravi (`overbooking-detector.ts`, `verify.ts`, anomalie `resort-sentinel.ts`, notti riaperte senza lock).
+- **Verifica**: Compilazione TypeScript (`npx tsc --noEmit`) e test automatico sul testo esatto del messaggio Auto-Shield dello screenshot superati al 100%.

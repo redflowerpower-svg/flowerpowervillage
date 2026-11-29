@@ -111,10 +111,10 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
     balanceDue
   } = metadata;
 
-  const finalTotalAmt     = Number(metadata?.grandTotal || metadata?.finalTotal || metadata?.totalPrice || totalPrice || 0);
-  const depositPaidAmt    = Number(metadata?.depositAmount || metadata?.depositPaid || depositPaid || Math.round(finalTotalAmt * 0.3));
-  const balanceDueAmt     = Number(metadata?.balanceDue || balanceDue || (finalTotalAmt - depositPaidAmt));
-  const promoCodeVal      = metadata?.promoCode || null;
+  const finalTotalAmt = Number(metadata?.grandTotal || metadata?.finalTotal || metadata?.totalPrice || totalPrice || 0);
+  const depositPaidAmt = Number(metadata?.depositAmount || metadata?.depositPaid || depositPaid || Math.round(finalTotalAmt * 0.3));
+  const balanceDueAmt = Number(metadata?.balanceDue || balanceDue || (finalTotalAmt - depositPaidAmt));
+  const promoCodeVal = metadata?.promoCode || null;
   const discountAmountVal = Number(metadata?.discountAmount || metadata?.promoDiscountAmount || 0);
 
   const buildBookingData = () => ({
@@ -227,7 +227,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${isKsher ? "Ksher" : "Stripe"})`,
         `⚡ <b>Motivo Blocco:</b> ${conflictDetail}`
       ];
-      await sendDepartmentTelegramMessage("village", alertLines.join("\n"), { topic: "ALERTS_OVERBOOKING" });
+      await sendDepartmentTelegramMessage("village", alertLines.join("\n"), { topic: "ALERTS_OVERBOOKING", isCritical: true });
     } catch (tgErr) {
       console.error("[Verify API] Failed to send overbooking-blocked Telegram alert:", tgErr);
     }
@@ -298,16 +298,16 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       const computedDays = (checkIn && checkOut)
         ? Math.max(1, Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / (1000 * 60 * 60 * 24)))
         : 1;
-      const stayNights           = Number(metadata?.nights || computedDays || 1);
-      const discountPct          = Number(metadata?.discountPercent || 0);
-      const hasAC                = extraAC === "true" || extraAC === true;
-      const hasBreakfast         = extraBreakfast === "true" || extraBreakfast === true;
-      const numGuests            = Number(guests || 1);
-      const breakfastCount       = hasBreakfast ? numGuests * stayNights : 0;
-      const promoCode            = metadata?.promoCode || "";
-      const discountType         = metadata?.discountType || "";
-      const discountValue        = metadata?.discountValue || "0";
-      const promoDiscountAmount  = Number(metadata?.promoDiscountAmount || metadata?.discountAmount || 0);
+      const stayNights = Number(metadata?.nights || computedDays || 1);
+      const discountPct = Number(metadata?.discountPercent || 0);
+      const hasAC = extraAC === "true" || extraAC === true;
+      const hasBreakfast = extraBreakfast === "true" || extraBreakfast === true;
+      const numGuests = Number(guests || 1);
+      const breakfastCount = hasBreakfast ? numGuests * stayNights : 0;
+      const promoCode = metadata?.promoCode || "";
+      const discountType = metadata?.discountType || "";
+      const discountValue = metadata?.discountValue || "0";
+      const promoDiscountAmount = Number(metadata?.promoDiscountAmount || metadata?.discountAmount || 0);
       const directDiscountAmount = Number(metadata?.directDiscountAmount || 0);
 
       let discountLine = "";
@@ -316,7 +316,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       if (promoCode) {
         const formattedDisc = discountType === "percentage" ? `-${discountValue}%` : `-${discountValue} ฿`;
         discountLine = `Discount Applied    : EXCLUSIVE PROMO COUPON (${promoCode})`;
-        promoLine    = `Coupon Details      : ${promoCode} (${formattedDisc}, saved ${promoDiscountAmount.toLocaleString("en")} ฿)`;
+        promoLine = `Coupon Details      : ${promoCode} (${formattedDisc}, saved ${promoDiscountAmount.toLocaleString("en")} ฿)`;
       } else if (directDiscountAmount > 0 || discountPct > 0) {
         const savedStr = directDiscountAmount > 0 ? `saved ${directDiscountAmount.toLocaleString("en")} ฿` : `-${discountPct}%`;
         discountLine = `Discount Applied    : Standard Direct Stay Discount (${savedStr})`;
@@ -439,7 +439,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         octorateReservationId = String(octData.id || octData.reservationId || "") || null;
         octorateStatus = "confirmed";
         // Invalida subito la cache in-memory della griglia Octorate così la camera sparisce immediatamente dal sito
-        try { clearOctorateGridCache(); } catch {}
+        try { clearOctorateGridCache(); } catch { }
         console.log(`[Verify API] Octorate reservation created: #${octorateReservationId} on structure ${target.structureId} (product ${usedProductId})`);
 
         if (octorateReservationId) {
@@ -541,7 +541,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${isKsher ? "Ksher" : "Stripe"})`,
         `❌ <b>Errore Octorate:</b> <code>${String(octorateError).slice(0, 300)}</code>`
       ];
-      await sendDepartmentTelegramMessage("village", alertLines.join("\n"), { topic: "ALERTS_OVERBOOKING" });
+      await sendDepartmentTelegramMessage("village", alertLines.join("\n"), { topic: "ALERTS_OVERBOOKING", isCritical: true });
     } catch (tgErr) {
       console.error("[Verify API] Failed to send critical Telegram alert:", tgErr);
     }
@@ -749,7 +749,7 @@ export async function handleVerifyCheckoutSession(req: VercelRequest, res: Verce
       if (session.success_url) {
         try {
           websiteUrl = new URL(session.success_url).origin;
-        } catch {}
+        } catch { }
       }
     }
 
