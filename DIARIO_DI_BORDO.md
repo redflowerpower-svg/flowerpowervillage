@@ -3,6 +3,14 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🧹 [29/11/2026 - ORE 16:38] · PULIZIA TOPIC TELEGRAM DUPLICATO `BOOKING_OFFERS` (ID 12)
+- **Cosa abbiamo fatto:**
+  1. 🗑️ **Rimozione Costante & Menu Residuo ([telegram.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/telegram.ts) & [telegram.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_handlers/telegram.ts))**: Dopo l'eliminazione del topic duplicato **Booking Offers** su Telegram, rimossa la costante `BOOKING_OFFERS: 12` da `VILLAGE_TOPICS`, il relativo ramo del comando `/menu` e il commento obsoleto nel webhook Telegram.
+- **Verifica:** `npx tsc --noEmit` (`0` errori) e zero riferimenti residui nel codice `api/` e `src/`.
+- **Stato:** 🟢 COMPLETATO E VERIFICATO IN LOCALE SU `staging`.
+
+---
+
 ### 💰 [29/11/2026 - ORE 14:56] · NUOVA FUNZIONALITÀ TELEGRAM `/price` (PREZZI BASE AL VOLO + CASCATA LAST-MINUTE & SCUDO MANUALI)
 - **Cosa abbiamo fatto:**
   1. 🛠️ **Nuovo Motore Prezzi Telegram ([telegram-price.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/telegram-price.ts))**: Creato il modulo dedicato per modificare al volo da smartphone il **prezzo base** di uno o più alloggi da una data a una data, con **doppia modalità**:
