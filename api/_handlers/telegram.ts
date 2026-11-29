@@ -50,6 +50,21 @@ import {
   AREA_LABELS,
   escapeHtml
 } from "../_helpers/table-reservation-parser.js";
+import {
+  PRICE_ROOM_GROUPS,
+  buildPriceConfirmMessage,
+  buildPriceSelectionKeyboard,
+  buildPriceSelectionText,
+  clearPriceSessionState,
+  executeTelegramBasePriceUpdate,
+  getPriceRoomByKey,
+  loadPriceSessionState,
+  parseDatesAndPriceInput,
+  parsePriceOneLiner,
+  prepareTelegramPricePlan,
+  savePriceSessionState
+} from "../_helpers/telegram-price.js";
+import { clearOctorateGridCache } from "./octorate.js";
 
 // Initialize Supabase Client
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "";
@@ -542,6 +557,127 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
         const threadId = incomingMsg.message_thread_id;
         const messageId = incomingMsg.message_id;
 
+        // ── /price — Modifica rapida Prezzo Base + Cascata Last-Minute & Scudo Manuali ──
+        // Attivo in Booking Editor (569) e in qualunque topic del Supergruppo Villaggio
+        const priceCmdLower = msgText.toLowerCase();
+        const isPriceCmd =
+          priceCmdLower === '/price' ||
+          priceCmdLower.startsWith('/price ') ||
+          priceCmdLower.startsWith('/price@');
+
+        const sendPriceMsg = async (text: string, replyMarkup?: any) => {
+          await fetch(`https://api.telegram.org/bot${vBotToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text,
+              parse_mode: 'HTML',
+              ...(threadId ? { message_thread_id: threadId } : {}),
+              reply_to_message_id: messageId,
+              ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+            })
+          });
+        };
+
+        if (isPriceCmd) {
+          const priceArgs = msgText.replace(/^\/price(@\S+)?\s*/i, '').trim();
+          if (!priceArgs) {
+            await savePriceSessionState(supabase, chatId, threadId, {
+              step: 'selecting_rooms',
+              roomKeys: [],
+              updatedAt: new Date().toISOString()
+            });
+            await sendPriceMsg(
+              buildPriceSelectionText([]),
+              buildPriceSelectionKeyboard([])
+            );
+            return res.status(200).json({ status: 'price_menu_sent' });
+          }
+
+          const parsed = parsePriceOneLiner(priceArgs);
+          if (!parsed.ok) {
+            await sendPriceMsg(`⚠️ ${parsed.error}`);
+            return res.status(200).json({ status: 'price_parse_error' });
+          }
+
+          const prepared = await prepareTelegramPricePlan(
+            supabase,
+            parsed.roomKeys,
+            parsed.dateFrom,
+            parsed.dateTo,
+            parsed.basePrice
+          );
+          if (!prepared.ok) {
+            await sendPriceMsg(`❌ <b>Impossibile preparare l'aggiornamento:</b>\n${escapeHtml(prepared.error)}`);
+            return res.status(200).json({ status: 'price_plan_error' });
+          }
+
+          await savePriceSessionState(supabase, chatId, threadId, {
+            step: 'awaiting_confirm',
+            roomKeys: parsed.roomKeys,
+            dateFrom: parsed.dateFrom,
+            dateTo: parsed.dateTo,
+            basePrice: parsed.basePrice,
+            updatedAt: new Date().toISOString()
+          });
+
+          const confirm = buildPriceConfirmMessage(
+            parsed.roomKeys,
+            parsed.dateFrom,
+            parsed.dateTo,
+            parsed.basePrice,
+            prepared.plan
+          );
+          await sendPriceMsg(confirm.text, confirm.replyMarkup);
+          return res.status(200).json({ status: 'price_preview_sent' });
+        }
+
+        if (!msgText.startsWith('/')) {
+          const activePriceState = await loadPriceSessionState(supabase, chatId, threadId);
+          if (activePriceState && activePriceState.step === 'awaiting_dates_price' && activePriceState.roomKeys.length > 0) {
+            const parsedDP = parseDatesAndPriceInput(msgText);
+            if (!parsedDP.ok) {
+              await sendPriceMsg(
+                `⚠️ ${parsedDP.error}\n\nRiprova scrivendo ad esempio <code>01/12 10/12 1490</code> oppure scrivi <code>/cancel</code> per annullare.`
+              );
+              return res.status(200).json({ status: 'price_dates_retry' });
+            }
+
+            const prepared = await prepareTelegramPricePlan(
+              supabase,
+              activePriceState.roomKeys,
+              parsedDP.dateFrom,
+              parsedDP.dateTo,
+              parsedDP.basePrice
+            );
+            if (!prepared.ok) {
+              await clearPriceSessionState(supabase, chatId, threadId);
+              await sendPriceMsg(`❌ <b>Impossibile preparare l'aggiornamento:</b>\n${escapeHtml(prepared.error)}`);
+              return res.status(200).json({ status: 'price_plan_error' });
+            }
+
+            await savePriceSessionState(supabase, chatId, threadId, {
+              step: 'awaiting_confirm',
+              roomKeys: activePriceState.roomKeys,
+              dateFrom: parsedDP.dateFrom,
+              dateTo: parsedDP.dateTo,
+              basePrice: parsedDP.basePrice,
+              updatedAt: new Date().toISOString()
+            });
+
+            const confirm = buildPriceConfirmMessage(
+              activePriceState.roomKeys,
+              parsedDP.dateFrom,
+              parsedDP.dateTo,
+              parsedDP.basePrice,
+              prepared.plan
+            );
+            await sendPriceMsg(confirm.text, confirm.replyMarkup);
+            return res.status(200).json({ status: 'price_preview_sent' });
+          }
+        }
+
         // ── Booking Editor Topic (ID: 569) — Gestione /sposta da mobile ──
         if (threadId === VILLAGE_TOPICS.BOOKING_EDITOR) {
           const editorStateKey = `booking_editor_state_${chatId}_${threadId}`;
@@ -607,6 +743,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
               `• <b>/verifica Codice</b> — Verifica live su Octorate (3 strutture) camera, prezzo e ultimo aggiornamento di una prenotazione Booking/OTA\n` +
               `• <b>/sposta</b> — Sposta una prenotazione su un altro alloggio (anche tra strutture diverse)\n` +
               `• <b>/sposta Nome o ID</b> — Cerca subito la prenotazione\n` +
+              `• <b>/price</b> — Modifica al volo il prezzo base (con Last-Minute a cascata automatico e protezione date manuali)\n` +
               `• <b>/switchvillas</b> — Verifica quale struttura è attiva e passa le 4 ville tra Jungle Villas (807324) e Flower Power Village (366879)\n` +
               `• <b>/cancel</b> — Annulla l'operazione in corso\n` +
               `• <b>/menu</b> — Mostra questo elenco di comandi`
@@ -749,8 +886,9 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
           if (msgText === '/cancel' || msgText.startsWith('/cancel@')) {
             if (supabase) {
               await supabase.from('telegram_config').delete().eq('id', editorStateKey);
+              await clearPriceSessionState(supabase, chatId, threadId);
             }
-            await sendEditorMsg('❌ Operazione annullata. Scrivi /sposta quando vuoi iniziare.');
+            await sendEditorMsg('❌ Operazione annullata. Scrivi /sposta o /price quando vuoi iniziare.');
             return res.status(200).json({ status: 'booking_editor_cancelled' });
           }
 
@@ -930,6 +1068,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
           if (supabase) {
             try {
               await supabase.from('telegram_config').delete().in('id', [stateKey, `${stateKey}_context`]);
+              await clearPriceSessionState(supabase, chatId, threadId);
             } catch (e) { }
           }
           await fetch(`https://api.telegram.org/bot${vBotToken}/sendMessage`, {
@@ -1953,6 +2092,211 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
         );
         return res.status(200).json({ status: 'swv_blocked', error: swErr?.message || 'Unknown error' });
       }
+    }
+  }
+
+  // ── Price Remote Actions (pr:...) ──
+  if (callbackData && callbackData.startsWith('pr:')) {
+    const { botToken: vBotToken } = await getTelegramCredentials('village');
+    const targetToken = vBotToken || botToken;
+    const messageThreadId = message.message_thread_id;
+
+    const answerCb = (text?: string) =>
+      fetch(`https://api.telegram.org/bot${targetToken}/answerCallbackQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) })
+      }).catch(() => { });
+
+    const editPriceMsg = (text: string, replyMarkup?: any) =>
+      fetch(`https://api.telegram.org/bot${targetToken}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: messageChatId,
+          message_id: messageId,
+          text,
+          parse_mode: 'HTML',
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+        })
+      });
+
+    if (callbackData === 'pr:cancel') {
+      await clearPriceSessionState(supabase, messageChatId, messageThreadId);
+      await answerCb('Annullato');
+      await editPriceMsg('❌ <b>Aggiornamento prezzi annullato.</b> Nessuna modifica effettuata su Octorate.');
+      return res.status(200).json({ status: 'pr_cancelled' });
+    }
+
+    if (callbackData === 'pr:clear') {
+      await savePriceSessionState(supabase, messageChatId, messageThreadId, {
+        step: 'selecting_rooms',
+        roomKeys: [],
+        updatedAt: new Date().toISOString()
+      });
+      await answerCb('Selezione azzerata');
+      await editPriceMsg(buildPriceSelectionText([]), buildPriceSelectionKeyboard([]));
+      return res.status(200).json({ status: 'pr_cleared' });
+    }
+
+    if (callbackData.startsWith('pr:t:')) {
+      const roomKey = callbackData.slice('pr:t:'.length);
+      const st = await loadPriceSessionState(supabase, messageChatId, messageThreadId);
+      const current = new Set<string>(st?.roomKeys || []);
+      if (current.has(roomKey)) {
+        current.delete(roomKey);
+      } else if (getPriceRoomByKey(roomKey)) {
+        current.add(roomKey);
+      }
+      const nextKeys = Array.from(current);
+      await savePriceSessionState(supabase, messageChatId, messageThreadId, {
+        step: 'selecting_rooms',
+        roomKeys: nextKeys,
+        updatedAt: new Date().toISOString()
+      });
+      await answerCb();
+      await editPriceMsg(buildPriceSelectionText(nextKeys), buildPriceSelectionKeyboard(nextKeys));
+      return res.status(200).json({ status: 'pr_toggled', roomKey, count: nextKeys.length });
+    }
+
+    if (callbackData.startsWith('pr:g:')) {
+      const groupId = callbackData.slice('pr:g:'.length);
+      const group = PRICE_ROOM_GROUPS.find(g => g.id === groupId);
+      const st = await loadPriceSessionState(supabase, messageChatId, messageThreadId);
+      const current = new Set<string>(st?.roomKeys || []);
+      if (group) {
+        const allSelected = group.roomKeys.every(k => current.has(k));
+        if (allSelected) {
+          for (const k of group.roomKeys) current.delete(k);
+        } else {
+          for (const k of group.roomKeys) current.add(k);
+        }
+      }
+      const nextKeys = Array.from(current);
+      await savePriceSessionState(supabase, messageChatId, messageThreadId, {
+        step: 'selecting_rooms',
+        roomKeys: nextKeys,
+        updatedAt: new Date().toISOString()
+      });
+      await answerCb(group ? group.label : undefined);
+      await editPriceMsg(buildPriceSelectionText(nextKeys), buildPriceSelectionKeyboard(nextKeys));
+      return res.status(200).json({ status: 'pr_group_toggled', groupId, count: nextKeys.length });
+    }
+
+    if (callbackData === 'pr:next') {
+      const st = await loadPriceSessionState(supabase, messageChatId, messageThreadId);
+      const roomKeys = st?.roomKeys || [];
+      if (roomKeys.length === 0) {
+        await answerCb('Seleziona almeno un alloggio');
+        return res.status(200).json({ status: 'pr_next_empty' });
+      }
+      await savePriceSessionState(supabase, messageChatId, messageThreadId, {
+        step: 'awaiting_dates_price',
+        roomKeys,
+        updatedAt: new Date().toISOString()
+      });
+      const roomsLabel = roomKeys
+        .map(k => getPriceRoomByKey(k))
+        .filter(Boolean)
+        .map(r => `${r!.emoji} <b>${escapeHtml(r!.shortName)}</b>`)
+        .join(', ');
+
+      await answerCb();
+      await editPriceMsg(
+        `💰 <b>Alloggi selezionati (${roomKeys.length}):</b> ${roomsLabel}\n\n` +
+        `📅 <i>Attendo date e nuovo prezzo base nel tuo prossimo messaggio...</i>`
+      );
+      await fetch(`https://api.telegram.org/bot${targetToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: messageChatId,
+          ...(messageThreadId ? { message_thread_id: messageThreadId } : {}),
+          text:
+            `📅 <b>Inserisci Date e Nuovo Prezzo Base (THB)</b>\n\n` +
+            `Scrivi <code>GG/MM GG/MM PREZZO</code> (es. <code>01/12 10/12 1490</code>)\n` +
+            `oppure <code>GG/MM PREZZO</code> per una sola notte (es. <code>05/12 1290</code>).\n\n` +
+            `<i>Scrivi /cancel per annullare.</i>`,
+          parse_mode: 'HTML',
+          reply_markup: { force_reply: true, selective: true }
+        })
+      });
+      return res.status(200).json({ status: 'pr_awaiting_dates' });
+    }
+
+    if (callbackData === 'pr:confirm') {
+      const st = await loadPriceSessionState(supabase, messageChatId, messageThreadId);
+      if (!st || st.step !== 'awaiting_confirm' || !st.dateFrom || !st.dateTo || !st.basePrice || st.roomKeys.length === 0) {
+        await answerCb('Sessione scaduta');
+        await editPriceMsg('⚠️ <b>Sessione scaduta o già completata.</b> Riprova con <code>/price</code>.');
+        return res.status(200).json({ status: 'pr_session_expired' });
+      }
+
+      await answerCb('Aggiornamento su Octorate in corso...');
+      await editPriceMsg('⏳ <b>Aggiornamento prezzi base su Octorate in corso...</b>\n<i>Applicazione cascata Last-Minute e verifica scudo date manuali.</i>');
+
+      const execRes = await executeTelegramBasePriceUpdate(
+        supabase,
+        st.roomKeys,
+        st.dateFrom,
+        st.dateTo,
+        st.basePrice,
+        () => clearOctorateGridCache()
+      );
+      await clearPriceSessionState(supabase, messageChatId, messageThreadId);
+
+      if (!execRes.ok) {
+        await editPriceMsg(
+          `❌ <b>Errore durante l'aggiornamento su Octorate:</b>\n<code>${escapeHtml(execRes.error)}</code>`
+        );
+        return res.status(200).json({ status: 'pr_exec_error', error: execRes.error });
+      }
+
+      const { plan } = execRes;
+      const roomsLabel = st.roomKeys
+        .map(k => getPriceRoomByKey(k))
+        .filter(Boolean)
+        .map(r => `${r!.emoji} <b>${escapeHtml(r!.shortName)}</b>`)
+        .join(', ');
+
+      const summaryLines = [
+        `✅ <b>PREZZO BASE AGGIORNATO SU OCTORATE!</b>`,
+        `━━━━━━━━━━━━━━━━━━━━━━`,
+        `🏨 <b>Alloggi:</b> ${roomsLabel}`,
+        `📅 <b>Periodo:</b> <b>${formatDateDMY(st.dateFrom)}</b> → <b>${formatDateDMY(st.dateTo)}</b>`,
+        `🏷️ <b>Nuovo Prezzo Base:</b> <b>${Math.round(st.basePrice).toLocaleString('it-IT')} ฿</b>`,
+        `📊 <b>Notti-alloggio aggiornate:</b> <b>${plan.updatedRoomNights}</b> (blocchi Octorate: ${plan.bulkPayload.length})`
+      ];
+
+      if (plan.stageBreakdown.length > 0) {
+        summaryLines.push('', '⚡ <b>Prezzi attivi applicati:</b>');
+        for (const sb of plan.stageBreakdown) {
+          const lbl = sb.discountPct > 0 ? `Cascata -${sb.discountPct}%` : 'Base pieno';
+          summaryLines.push(`▫️ <i>${lbl}</i>: <b>${sb.effectivePrice.toLocaleString('it-IT')} ฿</b> (${sb.dates.length} gg)`);
+        }
+      }
+
+      if (plan.skippedManual.length > 0) {
+        summaryLines.push(
+          '',
+          `🛡️ <b>Protette e NON sovrascritte (${plan.skippedManual.length} date manuali):</b>`
+        );
+        for (const sk of plan.skippedManual.slice(0, 6)) {
+          summaryLines.push(
+            `▫️ ${escapeHtml(sk.roomName)} · ${formatDateDMY(sk.date).slice(0, 5)} (resta <b>${sk.protectedPrice.toLocaleString('it-IT')} ฿</b>)`
+          );
+        }
+        if (plan.skippedManual.length > 6) {
+          summaryLines.push(`▫️ <i>...e altre ${plan.skippedManual.length - 6} date protette</i>`);
+        }
+      }
+
+      await editPriceMsg(summaryLines.join('\n'));
+      return res.status(200).json({
+        status: 'pr_executed',
+        updatedRoomNights: plan.updatedRoomNights,
+        skippedManualCount: plan.skippedManual.length
+      });
     }
   }
 
