@@ -1204,7 +1204,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
         `⚡ <b>SISTEMA LAST MINUTE:</b>\n• Stato: <b>${detectedStage}</b>\n${sampleLines}\n\n` +
         `${otaSectionStr}\n\n` +
         `${actionLine}`;
-      await sendDepartmentTelegramMessage('village', alertMsg, { topic: 'ALERTS_OVERBOOKING' });
+      await sendDepartmentTelegramMessage('village', alertMsg, { topic: 'ALERTS_OVERBOOKING', isCritical: true });
     } else if (options?.forceReport || allClear) {
       const okMsg = `🛡️ <b>FPV RESORT SENTINEL — REPORT DI CONFORMITÀ GLOBALE</b>\n\n` +
         `✅ <b>1. SACRO GRAAL & TARIFFE DERIVATE OTA</b>\n` +
