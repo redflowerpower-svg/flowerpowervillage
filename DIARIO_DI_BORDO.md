@@ -3,6 +3,28 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 💰 [29/11/2026 - ORE 14:56] · NUOVA FUNZIONALITÀ TELEGRAM `/price` (PREZZI BASE AL VOLO + CASCATA LAST-MINUTE & SCUDO MANUALI)
+- **Cosa abbiamo fatto:**
+  1. 🛠️ **Nuovo Motore Prezzi Telegram ([telegram-price.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/telegram-price.ts))**: Creato il modulo dedicato per modificare al volo da smartphone il **prezzo base** di uno o più alloggi da una data a una data, con **doppia modalità**:
+     - **Guidata a pulsanti** (`/price`): tastiera multi-selezione con tutti i 18 alloggi reali (+ `Fake 1` / `Fake 2` per test sicuri) e 5 gruppi rapidi (*Bungalow Y/R/G*, *Tende C+L*, *3 Ville Piccole*, *Room 2-3-4*, *Lodge 1+2*).
+     - **Rapida su una riga** (es. `/price rb 01/12 10/12 1490` oppure `/price rb,gb 25/12 05/01 2490` con cavallo d'anno automatico).
+  2. ⚡ **Last-Minute a Cascata & Scudo Inviolabile Manuali ([octorate-cascade-sync.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/octorate-cascade-sync.ts))**: Le date dentro la finestra 0–8 giorni ricevono automaticamente gli sconti a cascata (`-10%`, `-5%`, `-2,5%`) calcolati sul nuovo prezzo base aggiornando il ledger; tutte le date già modificate a mano (sia nel ledger sia rilevate live su Octorate) vengono **sempre saltate e protette**, con specchio automatico delle 4 Ville tra `807324` e `366879` (incluso Keep-Alive di Luglio).
+  3. 🤖 **Integrazione Bot Supergruppo Villaggio ([telegram.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_handlers/telegram.ts))**: Collegato il comando `/price`, il flusso interattivo `pr:*`, `/cancel` e la voce nel `/menu` del topic **Booking Editor (569)** (funzionante anche in qualsiasi eventuale topic dedicato), senza aggiungere nuove serverless function su Vercel.
+- **Verifica:** `npx tsc --noEmit` (`0` errori) + `4/4` test unitari verdi ([test-telegram-price.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/scratch/test-telegram-price.ts)) su parser, cascata `-10%/-5%/-2,5%`, scudo manuale ledger + live Octorate, spezzamento blocchi bulk e specchio 4 Ville con Keep-Alive di Luglio.
+- **Stato:** 🟢 COMPLETATO E VERIFICATO IN LOCALE SU `staging` (pronto per deploy e test dal vivo su Telegram con `Fake 1`).
+
+---
+
+### 🛡️ [29/11/2026 - ORE 13:56] · SCUDO AUTOMATICO VERIFICA OTA (ANTI-ERRORI AGODA VIA BOOKING.COM & EXPEDIA)
+- **Cosa abbiamo fatto:**
+  1. 📧 **Nuovo Modulo Scudo OTA ([ota-verification-email.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/ota-verification-email.ts))**: Creato il motore di verifica automatica per tutte le nuove prenotazioni **Booking.com, Expedia e altri OTA reseller** (escludendo automaticamente **Airbnb**, prenotazioni dirette e prenotazioni Mirror `[MIRROR_SYNC]`).
+  2. ✅ **Inclusi / Esclusi & Aria Condizionata a Consumo**: Il sistema legge in automatico dal catalogo tariffe Octorate (`octorate-catalog.ts`) la camera reale con breve descrizione, gli ospiti confermati, la colazione (inclusa o esclusa) e lo stato esatto dell'Aria Condizionata (**Inclusa**, **Non inclusa ma disponibile in loco a consumo**, oppure **Non presente / solo ventilatore**), generando un'email **100% priva di link, telefoni o email nel testo** (immune ai filtri *Sensitive Content*) in **5 lingue (`IT / DE / FR / TH` + `EN`)**.
+  3. 📝 **Tripla Prova per il Check-in ([octorate-webhook.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Collegato al webhook Octorate sulle sole nuove prenotazioni con deduplica Supabase (`ota_verify_sent_<id>`): lascia traccia ricercabile in **Gmail Posta Inviata** (Nome Ospite + Codice nell'Oggetto), scrive in automatico 1 riga pulita in inglese nelle **Note Interne di Octorate** (`OTA Verification Email Sent : ...`, conforme alla Regola 28) e invia conferma/fallback copia-incolla su **Telegram** se Expedia nasconde l'email.
+- **Verifica:** `npx tsc --noEmit` (`0` errori) + `npm run api:check` (`0` errori) + `7/7` test automatici verdi su tutti gli scenari (Booking.com A/C inclusa, Booking.com A/C a consumo, Expedia Lagoon Tent senza email, esclusione Airbnb/Dirette/Mirror, conformità Regola 28) + **1 email di prova reale inviata solo a `flowerpowerphayam@gmail.com` (`TEST-99001`)**.
+- **Stato:** 🟢 COMPLETATO E VERIFICATO IN LOCALE SU `staging` (pronto per controllo email di prova e pubblicazione).
+
+---
+
 ### 🔄 [28/11/2026 - ORE 20:36] · SPOSTAMENTO PRENOTAZIONE PIERFRANCESCO MARCHESINI (JUNGLE VILLA LEFT ➔ ROOM 4, 14–18 GEN 2027)
 - **Cosa abbiamo fatto:**
   1. 🏠 **Nuova Prenotazione Room 4 (`#130663273` su Hubitat `619403`)**: Creata prenotazione `CONFIRMED` per **Pierfrancesco Marchesini** dal **14 al 18 gennaio 2027** (4 notti × 1.800 ฿ = **7.200 ฿**), con pagamento acconto trasferito di **2.560 ฿** (`FPBK28247698`), saldo **4.640 ฿** e Note Interne conformi alla Regola 28.

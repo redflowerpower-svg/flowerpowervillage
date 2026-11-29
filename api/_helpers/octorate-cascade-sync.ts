@@ -880,7 +880,7 @@ export function buildDynamicCascadeSyncPlan(input: CascadeSyncPlanInput): Cascad
 /**
  * Fetch parallelo della griglia live delle 3 strutture Octorate per la finestra mobile (oggi .. oggi+7).
  */
-async function fetchLiveMotherPricesWindow(
+export async function fetchLiveMotherPricesWindow(
   accessToken: string,
   dateFrom: string,
   dateTo: string
