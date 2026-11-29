@@ -36,6 +36,9 @@ const PUBLIC_JSON_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/obj
 let memoryNodes: NetworkNode[] = [];
 let memoryDevices: PersistentDevice[] = [];
 let memoryLoaded = false;
+let memoryFetchedAt = 0;
+const MEMORY_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const HEARTBEAT_WRITE_MIN_INTERVAL_MS = 60 * 60 * 1000; // 60 minutes if IP unchanged
 
 export function extractClientIp(req: VercelRequest): string {
   const forwarded = req.headers['x-forwarded-for'];
@@ -86,14 +89,17 @@ function isLocalhostIp(ip: string): boolean {
   );
 }
 
-async function fetchSettingsFresh(): Promise<NetworkSettingsPayload | null> {
+async function fetchSettingsFresh(force: boolean = false): Promise<NetworkSettingsPayload | null> {
+  if (!force && memoryLoaded && Date.now() - memoryFetchedAt < MEMORY_CACHE_TTL_MS) {
+    return {
+      nodes: memoryNodes,
+      persistentDevices: memoryDevices,
+      lastUpdated: new Date(memoryFetchedAt).toISOString()
+    };
+  }
   try {
-    const res = await fetch(`${PUBLIC_JSON_URL}?_t=${Date.now()}_${Math.random()}`, {
-      cache: 'no-store',
-      headers: {
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache'
-      }
+    const res = await fetch(`${PUBLIC_JSON_URL}?_v=${Math.floor(Date.now() / 60000)}`, {
+      cache: 'no-store'
     });
     if (res.ok) {
       const data = await res.json();
@@ -101,6 +107,7 @@ async function fetchSettingsFresh(): Promise<NetworkSettingsPayload | null> {
         memoryNodes = data.nodes;
         memoryDevices = data.persistentDevices || [];
         memoryLoaded = true;
+        memoryFetchedAt = Date.now();
         return data as NetworkSettingsPayload;
       }
     }
@@ -136,6 +143,7 @@ async function persistSettings(nodes: NetworkNode[], persistentDevices: Persiste
     memoryNodes = nodes;
     memoryDevices = persistentDevices;
     memoryLoaded = true;
+    memoryFetchedAt = Date.now();
     return true;
   } catch (err) {
     console.error('[network-auth] persistSettings exception:', err);
@@ -231,8 +239,8 @@ export async function handleNetworkAuth(req: VercelRequest, res: VercelResponse)
       const label = String(req.body?.label || req.query.label || 'Router Ranong (2.4G/5G/Extender)');
       const forceIp = req.body?.ip || clientIp;
 
-      // Always fetch fresh before mutating
-      const fresh = await fetchSettingsFresh();
+      // Use 5-min cached settings to avoid redundant Storage GET on every heartbeat
+      const fresh = await fetchSettingsFresh(false);
       const currentNodes = fresh?.nodes || memoryNodes;
       const currentDevices = fresh?.persistentDevices || memoryDevices;
 
@@ -240,6 +248,22 @@ export async function handleNetworkAuth(req: VercelRequest, res: VercelResponse)
       const existingIndex = currentNodes.findIndex(
         n => n.location === location && (n.public_ip === forceIp || n.id === 'primary-' + location)
       );
+
+      // Skip redundant Supabase Storage upload if the exact same IP is already active and updated < 60 min ago
+      if (existingIndex >= 0) {
+        const existing = currentNodes[existingIndex];
+        const lastBeatMs = existing.last_heartbeat_at ? Date.parse(existing.last_heartbeat_at) : 0;
+        const ipUnchanged = existing.public_ip === forceIp && existing.is_active === true;
+        if (ipUnchanged && lastBeatMs > 0 && Date.now() - lastBeatMs < HEARTBEAT_WRITE_MIN_INTERVAL_MS) {
+          return res.status(200).json({
+            success: true,
+            registeredIp: forceIp,
+            lastHeartbeat: existing.last_heartbeat_at,
+            nodes: currentNodes,
+            skippedWrite: true
+          });
+        }
+      }
 
       let updatedNodes: NetworkNode[];
       if (existingIndex >= 0) {

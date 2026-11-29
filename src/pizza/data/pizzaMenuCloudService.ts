@@ -9,74 +9,105 @@ export interface PizzaMenuOverrides {
 
 const CLOUD_JSON_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/pizza_menu_overrides.json';
 
+// Singleton 60s TTL cache + in-flight deduplication to avoid hammering Supabase Storage
+const MENU_OVERRIDES_TTL_MS = 60000;
+let memoryOverridesCache: PizzaMenuOverrides | null = null;
+let memoryOverridesFetchedAt = 0;
+let inFlightOverridesPromise: Promise<PizzaMenuOverrides> | null = null;
+
 /**
  * Carica gli overrides del menu (disponibilità, specialità del giorno, prezzi)
- * direttamente dal Cloud Supabase (con cache-buster no-store).
+ * dal Cloud Supabase con deduplicazione in-flight e cache 60s.
  */
-export async function fetchCloudMenuOverrides(): Promise<PizzaMenuOverrides> {
-  // 1. Prova fetch da Cloud Storage pubblico
-  try {
-    const res = await fetch(`${CLOUD_JSON_URL}?_ts=${Date.now()}`, {
-      cache: 'no-store'
-    });
+export async function fetchCloudMenuOverrides(options?: { force?: boolean }): Promise<PizzaMenuOverrides> {
+  const force = Boolean(options?.force);
+  const now = Date.now();
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === 'object') {
-        const overrides: PizzaMenuOverrides = {
-          availability: data.availability || {},
-          dailySpecials: data.dailySpecials || {},
-          prices: data.prices || {},
-          lastUpdated: data.lastUpdated
-        };
-
-        try {
-          localStorage.setItem('fp_pizza_availability_overrides', JSON.stringify(overrides.availability));
-          localStorage.setItem('fp_pizza_daily_specials_overrides', JSON.stringify(overrides.dailySpecials));
-          localStorage.setItem('fp_pizza_prices_overrides', JSON.stringify(overrides.prices));
-        } catch (_) {}
-
-        return overrides;
-      }
-    }
-  } catch (err) {
-    console.warn('[PizzaMenuCloudService] Fetch public storage notice, trying backend API:', err);
+  if (!force && memoryOverridesCache && now - memoryOverridesFetchedAt < MENU_OVERRIDES_TTL_MS) {
+    return memoryOverridesCache;
   }
 
-  // 2. Prova backend API /api/pizza-menu-sync
-  try {
-    const apiRes = await fetch('/api/pizza-menu-sync', { cache: 'no-store' });
-    if (apiRes.ok) {
-      const apiData = await apiRes.json();
-      if (apiData.success && apiData.overrides) {
-        const overrides: PizzaMenuOverrides = apiData.overrides;
-        try {
-          localStorage.setItem('fp_pizza_availability_overrides', JSON.stringify(overrides.availability || {}));
-          localStorage.setItem('fp_pizza_daily_specials_overrides', JSON.stringify(overrides.dailySpecials || {}));
-          localStorage.setItem('fp_pizza_prices_overrides', JSON.stringify(overrides.prices || {}));
-        } catch (_) {}
-        return overrides;
+  if (!force && inFlightOverridesPromise) {
+    return inFlightOverridesPromise;
+  }
+
+  const runFetch = async (): Promise<PizzaMenuOverrides> => {
+    // 1. Prova fetch da Cloud Storage pubblico (bucket 1-minuto per evitare tempeste uncached)
+    try {
+      const cacheKey = force ? `${Date.now()}` : `${Math.floor(Date.now() / 60000)}`;
+      const res = await fetch(`${CLOUD_JSON_URL}?_v=${cacheKey}`, {
+        cache: force ? 'no-store' : 'default'
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object') {
+          const overrides: PizzaMenuOverrides = {
+            availability: data.availability || {},
+            dailySpecials: data.dailySpecials || {},
+            prices: data.prices || {},
+            lastUpdated: data.lastUpdated
+          };
+
+          memoryOverridesCache = overrides;
+          memoryOverridesFetchedAt = Date.now();
+
+          try {
+            localStorage.setItem('fp_pizza_availability_overrides', JSON.stringify(overrides.availability));
+            localStorage.setItem('fp_pizza_daily_specials_overrides', JSON.stringify(overrides.dailySpecials));
+            localStorage.setItem('fp_pizza_prices_overrides', JSON.stringify(overrides.prices));
+          } catch (_) {}
+
+          return overrides;
+        }
       }
+    } catch (err) {
+      console.warn('[PizzaMenuCloudService] Fetch public storage notice, trying backend API:', err);
     }
-  } catch (_) {}
 
-  // 3. Fallback locale da localStorage
-  const fallbackAvailability = (() => {
-    try { return JSON.parse(localStorage.getItem('fp_pizza_availability_overrides') || '{}'); } catch { return {}; }
-  })();
-  const fallbackDaily = (() => {
-    try { return JSON.parse(localStorage.getItem('fp_pizza_daily_specials_overrides') || '{}'); } catch { return {}; }
-  })();
-  const fallbackPrices = (() => {
-    try { return JSON.parse(localStorage.getItem('fp_pizza_prices_overrides') || '{}'); } catch { return {}; }
-  })();
+    // 2. Prova backend API /api/pizza-menu-sync
+    try {
+      const apiRes = await fetch('/api/pizza-menu-sync');
+      if (apiRes.ok) {
+        const apiData = await apiRes.json();
+        if (apiData.success && apiData.overrides) {
+          const overrides: PizzaMenuOverrides = apiData.overrides;
+          memoryOverridesCache = overrides;
+          memoryOverridesFetchedAt = Date.now();
+          try {
+            localStorage.setItem('fp_pizza_availability_overrides', JSON.stringify(overrides.availability || {}));
+            localStorage.setItem('fp_pizza_daily_specials_overrides', JSON.stringify(overrides.dailySpecials || {}));
+            localStorage.setItem('fp_pizza_prices_overrides', JSON.stringify(overrides.prices || {}));
+          } catch (_) {}
+          return overrides;
+        }
+      }
+    } catch (_) {}
 
-  return {
-    availability: fallbackAvailability,
-    dailySpecials: fallbackDaily,
-    prices: fallbackPrices,
-    lastUpdated: new Date().toISOString()
+    // 3. Fallback locale da localStorage
+    const fallbackAvailability = (() => {
+      try { return JSON.parse(localStorage.getItem('fp_pizza_availability_overrides') || '{}'); } catch { return {}; }
+    })();
+    const fallbackDaily = (() => {
+      try { return JSON.parse(localStorage.getItem('fp_pizza_daily_specials_overrides') || '{}'); } catch { return {}; }
+    })();
+    const fallbackPrices = (() => {
+      try { return JSON.parse(localStorage.getItem('fp_pizza_prices_overrides') || '{}'); } catch { return {}; }
+    })();
+
+    return {
+      availability: fallbackAvailability,
+      dailySpecials: fallbackDaily,
+      prices: fallbackPrices,
+      lastUpdated: new Date().toISOString()
+    };
   };
+
+  inFlightOverridesPromise = runFetch().finally(() => {
+    inFlightOverridesPromise = null;
+  });
+
+  return inFlightOverridesPromise;
 }
 
 /**
@@ -89,6 +120,9 @@ export async function saveCloudMenuOverride(payload: {
   prices?: Record<string, number>;
   updatedItem?: any;
 }): Promise<boolean> {
+  // Invalida subito la cache in memoria locale
+  memoryOverridesFetchedAt = 0;
+
   // 1. Aggiorna subito in localStorage e notifica BroadcastChannel per reattività a 0ms
   try {
     if (payload.availability) {

@@ -171,11 +171,12 @@ export function PizzaDashboard() {
       setServiceCalc(calculateServiceState(st));
     });
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchPizzeriaStatus().then(st => {
         setServiceStatus(st);
         setServiceCalc(calculateServiceState(st));
       });
-    }, 20000);
+    }, 90000);
 
     let bc: BroadcastChannel | null = null;
     try {

@@ -170,17 +170,23 @@ export function buildDiningQrUrl(tableKey: string, token: string): string {
  * Queries Supabase for all active dining orders (status not completed/cancelled/rejected/settled).
  * Automatically purges stale localStorage sessions for tables that have 0 active orders in the database.
  */
-export async function reconcileAllDiningTableSessions(): Promise<Set<string>> {
+export async function reconcileAllDiningTableSessions(
+  preloadedOrders?: Array<{ id?: any; address?: string | null; status?: string | null; created_at?: string | null }>
+): Promise<Set<string>> {
   try {
-    const { data: activeOrders, error } = await supabase
-      .from('pizza_orders')
-      .select('id, address, status, created_at')
-      .neq('status', 'completed')
-      .neq('status', 'cancelled')
-      .neq('status', 'rejected')
-      .neq('status', 'settled');
+    let activeOrders = preloadedOrders;
+    if (!activeOrders) {
+      const { data, error } = await supabase
+        .from('pizza_orders')
+        .select('id, address, status, created_at')
+        .neq('status', 'completed')
+        .neq('status', 'cancelled')
+        .neq('status', 'rejected')
+        .neq('status', 'settled');
 
-    if (error) return new Set();
+      if (error) return new Set();
+      activeOrders = data || [];
+    }
 
     const occupiedTables = new Set<string>();
     const now = Date.now();

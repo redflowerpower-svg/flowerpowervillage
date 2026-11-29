@@ -230,10 +230,15 @@ export const usePizzaAdminStore = create<PizzaAdminState>((set, get) => ({
 
   fetchOrders: async () => {
     try {
+      // Load active orders + last 72 hours (capped at 100 rows) to prevent downloading hundreds of historical rows on every poll.
+      // Full historical exports/queries are handled on-demand by PizzaOrderHistoryModal.
+      const cutoffIso = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
       const { data, error } = await supabase
         .from('pizza_orders')
         .select('*')
-        .order('created_at', { ascending: false });
+        .or(`created_at.gte.${cutoffIso},status.in.(new,received,preparing,ready,delivering)`)
+        .order('created_at', { ascending: false })
+        .limit(100);
 
       if (error) throw error;
 

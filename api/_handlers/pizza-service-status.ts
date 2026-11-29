@@ -33,17 +33,15 @@ const DEFAULT_STATUS: PizzeriaServiceStatus = {
 
 const PUBLIC_JSON_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/pizzeria_service_status.json';
 
-// In-memory runtime cache for 0ms serverless responsiveness
+// In-memory runtime cache (30s TTL) to avoid hammering Supabase Storage on every GET
 let memoryStatus: PizzeriaServiceStatus | null = null;
+let memoryStatusFetchedAt = 0;
+const SERVER_STATUS_TTL_MS = 30000;
 
 async function fetchFromStorageFresh(): Promise<PizzeriaServiceStatus | null> {
   try {
-    const res = await fetch(`${PUBLIC_JSON_URL}?_t=${Date.now()}_${Math.random()}`, {
-      cache: 'no-store',
-      headers: {
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache'
-      }
+    const res = await fetch(`${PUBLIC_JSON_URL}?_v=${Math.floor(Date.now() / 30000)}`, {
+      cache: 'no-store'
     });
     if (res.ok) {
       const data = await res.json();
@@ -78,9 +76,14 @@ export async function handlePizzaServiceStatus(req: VercelRequest, res: VercelRe
 
   if (req.method === 'GET') {
     try {
+      if (memoryStatus && Date.now() - memoryStatusFetchedAt < SERVER_STATUS_TTL_MS) {
+        return res.status(200).json({ success: true, status: memoryStatus });
+      }
+
       const fresh = await fetchFromStorageFresh();
       if (fresh) {
         memoryStatus = fresh;
+        memoryStatusFetchedAt = Date.now();
         return res.status(200).json({ success: true, status: fresh });
       }
 
@@ -138,6 +141,7 @@ export async function handlePizzaServiceStatus(req: VercelRequest, res: VercelRe
 
       // Update in-memory status immediately
       memoryStatus = mergedStatus;
+      memoryStatusFetchedAt = Date.now();
 
       return res.status(200).json({ success: true, status: mergedStatus });
     } catch (err: any) {
