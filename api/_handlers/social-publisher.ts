@@ -705,7 +705,7 @@ export async function handleSocialPublisher(req: VercelRequest, res: VercelRespo
           enabled: true,
           schedule: {
             timezone: "Asia/Bangkok",
-            hours: [-1],
+            hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
             minutes: [0, 30]
           },
           notification: {
@@ -729,7 +729,7 @@ export async function handleSocialPublisher(req: VercelRequest, res: VercelRespo
           enabled: true,
           schedule: {
             timezone: "Asia/Bangkok",
-            hours: [-1],
+            hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
             minutes: [0, 30]
           },
           notification: {

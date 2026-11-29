@@ -55,7 +55,10 @@ export function PizzaTableReservationsSection() {
 
   useEffect(() => {
     fetchReservations();
-    const timer = setInterval(fetchReservations, 20000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetchReservations();
+    }, 60000);
     return () => clearInterval(timer);
   }, []);
 

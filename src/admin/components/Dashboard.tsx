@@ -382,7 +382,7 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchOrders();
-    }, 25000);
+    }, 60000);
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {

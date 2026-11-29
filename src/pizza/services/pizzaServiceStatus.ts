@@ -215,52 +215,76 @@ export function saveLocalStatus(status: PizzeriaServiceStatus) {
 
 const PUBLIC_STATUS_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/pizzeria_service_status.json';
 
+// Singleton in-memory cache + in-flight deduplication to prevent multiple mounted components
+// (PizzaSite + DeliveryMenu + ServiceStatusBanner) from firing parallel duplicate requests.
+const STATUS_CACHE_TTL_MS = 55000;
+let memoryCachedStatus: PizzeriaServiceStatus | null = null;
+let memoryStatusFetchedAt = 0;
+let inFlightStatusPromise: Promise<PizzeriaServiceStatus> | null = null;
+
 /**
- * Fetch current status from Supabase public CDN & backend API (with cache-busting & localStorage instant fallback)
+ * Fetch current status from Supabase public CDN & backend API
+ * - Zero custom request headers on cross-origin GET -> eliminates 100% of CORS OPTIONS preflights
+ * - Singleton TTL cache (55s) + in-flight deduplication -> eliminates parallel multi-component storms
  */
-export async function fetchPizzeriaStatus(): Promise<PizzeriaServiceStatus> {
-  const local = getLocalStatus();
-  
-  // 1. Try direct Supabase public URL with unique timestamp query param (instant CDN bypass, zero cold-starts)
-  try {
-    const res = await fetch(`${PUBLIC_STATUS_URL}?_ts=${Date.now()}_${Math.random()}`, {
-      cache: 'no-store',
-      headers: {
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache'
-      }
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === 'object' && data.openingHours) {
-        saveLocalStatus(data);
-        return data as PizzeriaServiceStatus;
-      }
-    }
-  } catch (err) {
-    // Failover to API route
+export async function fetchPizzeriaStatus(options?: { force?: boolean }): Promise<PizzeriaServiceStatus> {
+  const now = Date.now();
+  const force = Boolean(options?.force);
+
+  if (!force && memoryCachedStatus && now - memoryStatusFetchedAt < STATUS_CACHE_TTL_MS) {
+    return memoryCachedStatus;
   }
 
-  // 2. Fallback to API route
-  try {
-    const res = await fetch(`/api/pizza-service-status?_t=${Date.now()}`, {
-      cache: 'no-store',
-      headers: {
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache'
-      }
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.status) {
-        saveLocalStatus(data.status);
-        return data.status;
-      }
-    }
-  } catch (e) {
-    console.warn('[pizzaServiceStatus] Fetch failed, using local/fallback:', e);
+  if (!force && inFlightStatusPromise) {
+    return inFlightStatusPromise;
   }
-  return local || DEFAULT_PIZZERIA_STATUS;
+
+  const runFetch = async (): Promise<PizzeriaServiceStatus> => {
+    const local = getLocalStatus();
+
+    // 1. Simple CORS GET (NO custom Cache-Control/Pragma headers -> ZERO OPTIONS preflight!)
+    // Uses a 1-minute bucketed query parameter when not forced so CDN/browser can cache cleanly.
+    try {
+      const cacheKey = force ? `${Date.now()}` : `${Math.floor(Date.now() / 60000)}`;
+      const res = await fetch(`${PUBLIC_STATUS_URL}?_v=${cacheKey}`, {
+        cache: force ? 'no-store' : 'default'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object' && data.openingHours) {
+          saveLocalStatus(data);
+          memoryCachedStatus = data as PizzeriaServiceStatus;
+          memoryStatusFetchedAt = Date.now();
+          return data as PizzeriaServiceStatus;
+        }
+      }
+    } catch (err) {
+      // Failover to API route
+    }
+
+    // 2. Fallback to API route
+    try {
+      const res = await fetch('/api/pizza-service-status');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.status) {
+          saveLocalStatus(data.status);
+          memoryCachedStatus = data.status;
+          memoryStatusFetchedAt = Date.now();
+          return data.status;
+        }
+      }
+    } catch (e) {
+      console.warn('[pizzaServiceStatus] Fetch failed, using local/fallback:', e);
+    }
+    return local || memoryCachedStatus || DEFAULT_PIZZERIA_STATUS;
+  };
+
+  inFlightStatusPromise = runFetch().finally(() => {
+    inFlightStatusPromise = null;
+  });
+
+  return inFlightStatusPromise;
 }
 
 /**
@@ -278,6 +302,8 @@ export async function updatePizzeriaStatus(update: Partial<PizzeriaServiceStatus
     lastUpdated: new Date().toISOString()
   };
   saveLocalStatus(optimistic);
+  memoryCachedStatus = optimistic;
+  memoryStatusFetchedAt = Date.now();
 
   // Broadcast instantly to all tabs / windows
   try {
@@ -298,6 +324,8 @@ export async function updatePizzeriaStatus(update: Partial<PizzeriaServiceStatus
       const data = await res.json();
       if (data && data.status) {
         saveLocalStatus(data.status);
+        memoryCachedStatus = data.status;
+        memoryStatusFetchedAt = Date.now();
         try {
           if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
             const bc = new BroadcastChannel('flower_power_service_status');
@@ -324,8 +352,18 @@ export function usePizzeriaStatus(): PizzeriaServiceStatus {
   useEffect(() => {
     fetchPizzeriaStatus().then(setStatus);
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchPizzeriaStatus().then(setStatus);
-    }, 15000);
+    }, 90000);
+
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchPizzeriaStatus().then(setStatus);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -333,6 +371,8 @@ export function usePizzeriaStatus(): PizzeriaServiceStatus {
         bc = new BroadcastChannel('flower_power_service_status');
         bc.onmessage = (ev) => {
           if (ev.data?.type === 'STATUS_UPDATED' && ev.data?.status) {
+            memoryCachedStatus = ev.data.status;
+            memoryStatusFetchedAt = Date.now();
             setStatus(ev.data.status);
           }
         };
@@ -341,6 +381,9 @@ export function usePizzeriaStatus(): PizzeriaServiceStatus {
 
     return () => {
       clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
       if (bc) bc.close();
     };
   }, []);

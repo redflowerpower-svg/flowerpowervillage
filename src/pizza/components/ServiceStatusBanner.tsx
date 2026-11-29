@@ -35,7 +35,10 @@ export function ServiceStatusBanner({ lang: propLang, onStatusChange }: ServiceS
     };
 
     refresh();
-    const interval = setInterval(refresh, 15000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      refresh();
+    }, 90000);
 
     // BroadcastChannel listener
     let bc: BroadcastChannel | null = null;

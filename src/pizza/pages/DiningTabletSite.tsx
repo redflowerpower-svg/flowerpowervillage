@@ -1092,13 +1092,13 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
     return generateDiningTableSession(currentTable);
   }, [currentTable]);
 
-  // Ensure fresh table selection on reload if not guest mobile and reconcile ground truth
+  // Ensure fresh table selection on reload if not guest mobile
+  // (reconcileAllDiningTableSessions is invoked right away inside fetchActiveDineInOrders with preloaded data)
   useEffect(() => {
     try {
       if (!isGuestMobile) {
         localStorage.removeItem('fp_dining_active_table');
       }
-      reconcileAllDiningTableSessions();
     } catch {}
   }, [isGuestMobile]);
 
@@ -1162,7 +1162,7 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
         }
       });
       setActiveTableOrderMap(map);
-      reconcileAllDiningTableSessions();
+      reconcileAllDiningTableSessions(combinedOrders);
     } catch (err) {
       console.error('fetchActiveDineInOrders exception:', err);
     }
@@ -1253,7 +1253,6 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
             } else {
               setIsTableSelected(false);
               setCurrentTable('');
-              reconcileAllDiningTableSessions();
               try {
                 if (window.location.search) {
                   window.history.replaceState({}, '', window.location.pathname);
@@ -1265,7 +1264,18 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
       };
     } catch {}
 
-    const interval = setInterval(fetchActiveDineInOrders, 10000);
+    // Fallback safety polling every 60s ONLY while screen is visible (Realtime handles instant updates)
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetchActiveDineInOrders();
+    }, 60000);
+
+    const handleVisibilityWake = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchActiveDineInOrders();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityWake);
 
     return () => {
       supabase.removeChannel(sub);
@@ -1274,6 +1284,7 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
       if (bc2) bc2.close();
       if (bcTable) bcTable.close();
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
     };
   }, [currentTable, clearCart]);
 
@@ -1621,12 +1632,12 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
     // 3. Carica immediatamente overrides ufficiali dal Cloud Supabase
     refreshCloudOverrides();
 
-    // 4. Polling di sicurezza ogni 30 secondi e al ritorno visibilità/focus dello schermo tablet
+    // 4. Polling di sicurezza ogni 120 secondi e al ritorno visibilità/focus dello schermo tablet (Realtime sincronizza istantaneamente)
     const pollTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         refreshCloudOverrides();
       }
-    }, 30000);
+    }, 120000);
 
     const handleFocus = () => {
       if (document.visibilityState === 'visible') {

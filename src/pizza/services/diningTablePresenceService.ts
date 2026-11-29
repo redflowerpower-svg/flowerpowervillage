@@ -164,12 +164,12 @@ export function subscribeToHallTablePresence(
     };
   }
 
-  // Periodic pruning of dead guest sessions (older than 20s)
+  // Periodic pruning of dead guest sessions (older than 50s)
   const pruneTimer = setInterval(() => {
     const now = Date.now();
     let changed = false;
     for (const [key, info] of Object.entries(localMap)) {
-      if (now - info.lastActive > 20000) {
+      if (now - info.lastActive > 50000) {
         delete localMap[key];
         changed = true;
       }
@@ -177,7 +177,7 @@ export function subscribeToHallTablePresence(
     if (changed) {
       onPresenceChange({ ...localMap });
     }
-  }, 5000);
+  }, 15000);
 
   return () => {
     try {
@@ -254,10 +254,11 @@ export function reportTableGuestPresence(
     }, 1000);
   } catch {}
 
-  // Periodic heartbeat ping every 8s
+  // Periodic heartbeat ping every 20s (only while tab is visible)
   const heartbeatTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     sendPing();
-  }, 8000);
+  }, 20000);
 
   const sendLeave = () => {
     try {

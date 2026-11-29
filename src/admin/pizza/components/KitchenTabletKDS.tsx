@@ -521,7 +521,11 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
 
   useEffect(() => {
     refreshServiceStatus();
-    const interval = setInterval(refreshServiceStatus, 20000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshServiceStatus();
+      }
+    }, 90000);
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -768,12 +772,12 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
       bcOrders2.onmessage = (ev) => handleIncomingBroadcast(ev.data);
     } catch {}
 
-    // Heartbeat safety polling every 10 seconds while tablet screen is open/visible
+    // Heartbeat safety polling every 60 seconds while tablet screen is open/visible (Realtime delivers new orders instantly)
     const pollInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         fetchOrders();
       }
-    }, 10000);
+    }, 60000);
 
     // Instant re-fetch when tablet screen turns on, unlocks, or tab regains focus
     const handleWakeupAndFocus = () => {
@@ -791,11 +795,11 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
     window.addEventListener('focus', handleWakeupAndFocus);
     window.addEventListener('online', handleOnline);
 
-    // Network beacon heartbeat: keeps the restaurant's public WAN IP up to date for dining tablet whitelist
+    // Network beacon heartbeat: keeps the restaurant's public WAN IP up to date for dining tablet whitelist (every 30 min)
     sendNetworkHeartbeat('ranong_pizzeria', 'Router Ranong (2.4G/5G/Extender)');
     const beaconInterval = setInterval(() => {
       sendNetworkHeartbeat('ranong_pizzeria', 'Router Ranong (2.4G/5G/Extender)');
-    }, 5 * 60 * 1000);
+    }, 30 * 60 * 1000);
 
     return () => {
       unsubscribe();
