@@ -1,6 +1,7 @@
 import { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import { executeAutoShieldForReservation } from "../_helpers/octorate-auto-shield.js";
+import { sendOtaVerificationShield } from "../_helpers/ota-verification-email.js";
 import { checkAndSyncCascadeLastMinute } from "../_helpers/octorate-cascade-sync.js";
 import { handleDirectReservationCancellation } from "../_helpers/cancellation-email.js";
 import { classifyBookingTelegramEvent, isCancelledBookingEvent } from "../_helpers/octorate-booking-routing.js";
@@ -917,6 +918,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               } else {
                 // 📲 1. Notifica Telegram Immediata allo Staff del Villaggio (Strict AWAIT per evitare Context Freeze di Vercel)
                 let alreadySent = false;
+                let resolvedRoutingKind: string | null = null;
                 try {
                   let tgMessage = '';
 
@@ -941,6 +943,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                     updateTimeMs: uMs,
                     existingNotifiedRow
                   });
+                  resolvedRoutingKind = routing.kind;
 
                   if (routing.kind === 'skip') {
                     alreadySent = true;
@@ -1080,6 +1083,21 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                       channelName: targetBooking.channelName || targetBooking.channel || 'OTA Webhook',
                       supabaseAdmin
                     });
+
+                    // 📧 Scudo Automatico Verifica OTA (Booking.com / Expedia — escluso Airbnb, Dirette e Mirror)
+                    if (resolvedRoutingKind === 'new') {
+                      try {
+                        const otaShieldOutcome = await sendOtaVerificationShield(targetBooking, {
+                          accessToken,
+                          clientId,
+                          structId: String(resortConfig.id),
+                          supabaseAdmin
+                        });
+                        console.log(`[OCTORATE WEBHOOK] Scudo Verifica OTA per #${reservationId}:`, otaShieldOutcome);
+                      } catch (otaShieldErr) {
+                        console.warn(`[OCTORATE WEBHOOK] Errore Scudo Verifica OTA per #${reservationId}:`, otaShieldErr);
+                      }
+                    }
                   } else {
                     console.log(`[OCTORATE WEBHOOK] Auto-Shield per #${reservationId} già sigillato in precedenza. Ignorato per evitare loop.`);
                   }
