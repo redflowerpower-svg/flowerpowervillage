@@ -74,7 +74,7 @@ export function getRoomOptionByMotherId(productId: number | string): MoveRoomOpt
 export async function createOctClient(supabaseAdmin: any) {
   const { data: tokenData } = await supabaseAdmin
     .from('octorate_tokens')
-    .select('access_token, refresh_token')
+    .select('access_token, refresh_token, updated_at')
     .eq('id', 'singleton')
     .maybeSingle();
 
@@ -86,8 +86,12 @@ export async function createOctClient(supabaseAdmin: any) {
   const refreshToken: string | null = tokenData.refresh_token || null;
 
   const tryRefreshToken = async (): Promise<string | null> => {
-    const clientId = process.env.VITE_OCTORATE_CLIENT_ID;
-    const clientSecret = process.env.OCTORATE_SECRET_KEY || process.env.VITE_OCTORATE_SECRET_KEY;
+    const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID;
+    const clientSecret =
+      process.env.OCTORATE_SECRET_KEY ||
+      process.env.VITE_OCTORATE_SECRET_KEY ||
+      process.env.OCTORATE_CLIENT_SECRET ||
+      process.env.VITE_OCTORATE_CLIENT_SECRET;
     if (!refreshToken || !clientId || !clientSecret) return null;
     try {
       const refreshRes = await fetch("https://api.octorate.com/connect/rest/v1/identity/refresh", {
@@ -117,6 +121,15 @@ export async function createOctClient(supabaseAdmin: any) {
     return null;
   };
 
+  // Rinnovo proattivo se il token ha superato i 50 minuti (Octorate scade a 60 min con HTTP 403 ApiLoginInvalid)
+  const updatedMs = tokenData.updated_at ? Date.parse(tokenData.updated_at) : NaN;
+  if (Number.isFinite(updatedMs) && Date.now() - updatedMs > 50 * 60 * 1000) {
+    const refreshed = await tryRefreshToken();
+    if (refreshed) {
+      accessToken = refreshed;
+    }
+  }
+
   const octFetch = async (url: string, init: RequestInit = {}) => {
     const headers: Record<string, string> = {
       'Authorization': `Bearer ${accessToken}`,
@@ -124,7 +137,7 @@ export async function createOctClient(supabaseAdmin: any) {
       ...(init.headers as Record<string, string> || {})
     };
     let r = await fetch(url, { ...init, headers });
-    if (r.status === 401) {
+    if (r.status === 401 || r.status === 403) {
       const refreshed = await tryRefreshToken();
       if (refreshed) {
         accessToken = refreshed;
