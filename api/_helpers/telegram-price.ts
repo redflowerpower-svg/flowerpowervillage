@@ -425,10 +425,26 @@ export function parsePriceOneLiner(
  */
 export function buildPriceSelectionKeyboard(selectedKeys: string[]): { inline_keyboard: any[][] } {
   const selected = new Set(selectedKeys);
-  const btn = (room: PriceRoomOption) => ({
-    text: `${selected.has(room.key) ? '✅' : '⬜'} ${room.emoji} ${room.shortName}`,
-    callback_data: `pr:t:${room.key}`
-  });
+  const btn = (room: PriceRoomOption) => {
+    const isSelected = selected.has(room.key);
+    return {
+      text: isSelected
+        ? `🟢✓ ${room.shortName.toUpperCase()}`
+        : `▫️ ${room.shortName}`,
+      callback_data: `pr:t:${room.key}`
+    };
+  };
+
+  const groupBtn = (group: PriceRoomGroup) => {
+    const isAllSelected = group.roomKeys.every(k => selected.has(k));
+    const cleanLabel = group.label.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+    return {
+      text: isAllSelected
+        ? `🟢✓ ${cleanLabel.toUpperCase()}`
+        : group.label,
+      callback_data: `pr:g:${group.id}`
+    };
+  };
 
   const fpvRooms = PRICE_ROOM_CATALOG.filter(r => r.group === 'fpv');
   const villaRooms = PRICE_ROOM_CATALOG.filter(r => r.group === 'villas');
@@ -437,17 +453,17 @@ export function buildPriceSelectionKeyboard(selectedKeys: string[]): { inline_ke
 
   const rows: any[][] = [];
 
-  // Gruppi rapidi
+  // Gruppi rapidi (si illuminano in verde 🟢✓ quando tutte le camere del gruppo sono selezionate)
   rows.push([
-    { text: PRICE_ROOM_GROUPS[0].label, callback_data: `pr:g:${PRICE_ROOM_GROUPS[0].id}` },
-    { text: PRICE_ROOM_GROUPS[1].label, callback_data: `pr:g:${PRICE_ROOM_GROUPS[1].id}` }
+    groupBtn(PRICE_ROOM_GROUPS[0]),
+    groupBtn(PRICE_ROOM_GROUPS[1])
   ]);
   rows.push([
-    { text: PRICE_ROOM_GROUPS[2].label, callback_data: `pr:g:${PRICE_ROOM_GROUPS[2].id}` },
-    { text: PRICE_ROOM_GROUPS[3].label, callback_data: `pr:g:${PRICE_ROOM_GROUPS[3].id}` }
+    groupBtn(PRICE_ROOM_GROUPS[2]),
+    groupBtn(PRICE_ROOM_GROUPS[3])
   ]);
   rows.push([
-    { text: PRICE_ROOM_GROUPS[4].label, callback_data: `pr:g:${PRICE_ROOM_GROUPS[4].id}` }
+    groupBtn(PRICE_ROOM_GROUPS[4])
   ]);
 
   // FPV (2 per riga)
@@ -471,7 +487,7 @@ export function buildPriceSelectionKeyboard(selectedKeys: string[]): { inline_ke
   // Azioni di fondo
   if (selected.size > 0) {
     rows.push([
-      { text: `➡️ Imposta Date e Prezzo (${selected.size})`, callback_data: 'pr:next' }
+      { text: `🚀 IMPOSTA DATE E PREZZO (${selected.size})`, callback_data: 'pr:next' }
     ]);
   }
   rows.push([
@@ -486,16 +502,19 @@ export function buildPriceSelectionText(selectedKeys: string[]): string {
   const names = selectedKeys
     .map(k => getPriceRoomByKey(k))
     .filter((r): r is PriceRoomOption => Boolean(r))
-    .map(r => `${r.emoji} <b>${escapeHtml(r.shortName)}</b>`);
+    .map(r => `🟢 <b>${escapeHtml(r.name.toUpperCase())}</b>`);
 
-  const selectedLine = names.length > 0
-    ? `\n\n✅ <b>Selezionati (${names.length}):</b> ${names.join(', ')}`
-    : `\n\n👇 <i>Tocca uno o più alloggi (oppure un gruppo rapido) e poi premi "Imposta Date e Prezzo".</i>`;
+  const selectedBlock = names.length > 0
+    ? `\n\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `✅ <b>ALLOGGI SELEZIONATI (${names.length}):</b>\n` +
+      names.join('\n') +
+      `\n━━━━━━━━━━━━━━━━━━━━━━`
+    : `\n\n👇 <i>Tocca uno o più alloggi (o un gruppo rapido): quelli attivi diventano <b>🟢✓ IN MAIUSCOLO</b>.</i>`;
 
   return (
     `💰 <b>Modifica Prezzo Base (/price)</b>\n` +
-    `Imposta il nuovo prezzo base: gli sconti <b>Last-Minute a cascata</b> (-10% / -5% / -2,5%) vengono calcolati in automatico e le date già modificate a mano restano <b>protette</b>.` +
-    selectedLine +
+    `Gli sconti <b>Last-Minute a cascata</b> (-10% / -5% / -2,5%) partono in automatico e le date manuali restano <b>protette</b>.` +
+    selectedBlock +
     `\n\n⚡ <i>Scorciatoia su una riga:</i> <code>/price rb 01/12 10/12 1490</code>`
   );
 }
