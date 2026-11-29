@@ -867,7 +867,14 @@ export async function prepareTelegramPricePlan(
   dateFrom: string,
   dateTo: string,
   newBasePrice: number
-): Promise<{ ok: true; plan: TelegramPricePlanOutput; accessToken: string } | { ok: false; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      plan: TelegramPricePlanOutput;
+      octFetch: (url: string, init?: RequestInit) => Promise<Response>;
+    }
+  | { ok: false; error: string }
+> {
   const todayStr = getThailandTodayStr();
   const windowEndStr = addDaysToDate(todayStr, 8);
 
@@ -876,7 +883,12 @@ export async function prepareTelegramPricePlan(
     return { ok: false, error: `Impossibile leggere il ledger prezzi (${ledgerLoad.error}). Operazione bloccata per sicurezza.` };
   }
 
-  const { accessToken } = await createOctClient(supabase);
+  const { octFetch, getAccessToken } = await createOctClient(supabase);
+  const accessToken = getAccessToken();
+  if (!accessToken) {
+    return { ok: false, error: 'Token Octorate non disponibile nel database.' };
+  }
+
   const activeJungleSource = await getActiveJungleSource(supabase);
 
   let livePriceMap: Map<string, number> | undefined;
@@ -901,7 +913,7 @@ export async function prepareTelegramPricePlan(
     activeJungleSource
   });
 
-  return { ok: true, plan, accessToken };
+  return { ok: true, plan, octFetch };
 }
 
 /**
@@ -918,14 +930,13 @@ export async function executeTelegramBasePriceUpdate(
   const prepared = await prepareTelegramPricePlan(supabase, roomKeys, dateFrom, dateTo, newBasePrice);
   if (!prepared.ok) return prepared;
 
-  const { plan, accessToken } = prepared;
+  const { plan, octFetch } = prepared;
   if (plan.bulkPayload.length === 0) {
     return { ok: true, plan };
   }
 
   const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID || '';
   const headers: Record<string, string> = {
-    'Authorization': `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
     'Accept': 'application/json'
   };
@@ -933,7 +944,7 @@ export async function executeTelegramBasePriceUpdate(
     headers['Octorate-Api-Key'] = clientId;
   }
 
-  const bulkRes = await fetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
+  const bulkRes = await octFetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
     method: 'POST',
     headers,
     body: JSON.stringify(plan.bulkPayload)
