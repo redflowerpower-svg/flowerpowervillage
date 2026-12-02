@@ -24,6 +24,8 @@ export interface OtaVerificationDetails {
   checkOut: string;
   nights: number;
   guests: number;
+  infants: number;
+  totalPeople: number;
   breakfastIncluded: boolean;
   acMode: AcMode;
   lang: OtaGuestLang;
@@ -80,8 +82,7 @@ const AC_INCLUDED_PLAN_IDS = new Set<number>([
 ]);
 
 for (const pair of JUNGLE_RATE_PAIRS) {
-  const lowerLabel = pair.label.toLowerCase();
-  if (lowerLabel.includes('bnb')) {
+  if (/\bbnb\b/i.test(pair.label)) {
     BREAKFAST_PLAN_IDS.add(pair.jungleId);
     BREAKFAST_PLAN_IDS.add(pair.fpvId);
   }
@@ -173,8 +174,10 @@ export function resolveOtaRoomAndPlanDetails(booking: any): OtaVerificationDetai
 
   const adults = Number(booking.adults || booking.rooms?.[0]?.adults || 0);
   const children = Number(booking.children || booking.rooms?.[0]?.children || 0);
+  const infants = Math.max(0, Number(booking.totalInfants || booking.infants || booking.rooms?.[0]?.infants || 0));
   const totalGuest = Number(booking.totalGuest || booking.pax || booking.guestsCount || 0);
   const guests = totalGuest > 0 ? totalGuest : (adults + children > 0 ? adults + children : 2);
+  const totalPeople = guests + infants;
 
   const productId = Number(
     booking.product ||
@@ -231,6 +234,8 @@ export function resolveOtaRoomAndPlanDetails(booking: any): OtaVerificationDetai
     checkOut,
     nights,
     guests,
+    infants,
+    totalPeople,
     breakfastIncluded,
     acMode,
     lang: detectOtaGuestLang(booking)
@@ -248,15 +253,16 @@ interface LangCopy {
   datesLabel: string;
   nightsWord: string;
   guestsLabel: string;
+  guestsValue: (guests: number, infants: number, totalPeople: number) => string;
   breakfastLabel: string;
-  breakfastIncludedVal: (guests: number) => string;
+  breakfastIncludedVal: (guests: number, infants?: number) => string;
   breakfastNotIncludedVal: string;
   acLabel: string;
   acIncludedVal: string;
   acPayPerUseVal: string;
   acNotAvailableVal: string;
   extraGuestsLabel: string;
-  extraGuestsVal: (guests: number) => string;
+  extraGuestsVal: (guests: number, infants?: number) => string;
   warningTitle: string;
   warningLead: string;
   bullet1: (channel: string, room: string) => string;
@@ -279,15 +285,25 @@ const LANG_COPIES: Record<OtaGuestLang, LangCopy> = {
     datesLabel: 'Check-in / Check-out',
     nightsWord: 'nights',
     guestsLabel: 'Confirmed Number of Guests',
+    guestsValue: (g, inf, total) =>
+      inf > 0
+        ? `${total} (${g} paying guest${g === 1 ? '' : 's'} + ${inf} infant${inf === 1 ? '' : 's'} - infant${inf === 1 ? ' stays' : 's stay'} free)`
+        : String(g),
     breakfastLabel: 'Breakfast',
-    breakfastIncludedVal: (g) => `INCLUDED for ${g} guest${g === 1 ? '' : 's'}`,
+    breakfastIncludedVal: (g, inf = 0) =>
+      inf > 0
+        ? `INCLUDED for ${g} paying guest${g === 1 ? '' : 's'} (free infant${inf === 1 ? '' : 's'} not included)`
+        : `INCLUDED for ${g} guest${g === 1 ? '' : 's'}`,
     breakfastNotIncludedVal: 'NOT INCLUDED',
     acLabel: 'Air Conditioning',
     acIncludedVal: 'INCLUDED',
     acPayPerUseVal: 'NOT INCLUDED (available on-site on a pay-per-use basis)',
     acNotAvailableVal: 'NOT AVAILABLE (Fan ONLY)',
     extraGuestsLabel: 'Extra Guests',
-    extraGuestsVal: (g) => `Any guest beyond ${g} is NOT included`,
+    extraGuestsVal: (g, inf = 0) =>
+      inf > 0
+        ? `Any guest beyond ${g} paying guest${g === 1 ? '' : 's'} + ${inf} infant${inf === 1 ? '' : 's'} is NOT included`
+        : `Any guest beyond ${g} is NOT included`,
     warningTitle: 'IMPORTANT NOTICE - PLEASE READ CAREFULLY (ESPECIALLY IF YOU BOOKED ON AGODA)',
     warningLead:
       'We do NOT work directly with Agoda. Unfortunately, third-party websites - especially Agoda - frequently resell rooms through Booking.com or Expedia and often transmit wrong room types, outdated photos of rooms that no longer exist, wrong guest counts, missing breakfast, or incorrect air conditioning details.',
@@ -312,15 +328,25 @@ const LANG_COPIES: Record<OtaGuestLang, LangCopy> = {
     datesLabel: 'Check-in / Check-out',
     nightsWord: 'notti',
     guestsLabel: 'Numero di ospiti confermati',
+    guestsValue: (g, inf, total) =>
+      inf > 0
+        ? `${total} (${g} ospit${g === 1 ? 'e pagante' : 'i paganti'} + ${inf} neonat${inf === 1 ? 'o - neonato gratuito' : 'i - neonati gratuiti'})`
+        : String(g),
     breakfastLabel: 'Colazione',
-    breakfastIncludedVal: (g) => `INCLUSA per ${g} ospit${g === 1 ? 'e' : 'i'}`,
+    breakfastIncludedVal: (g, inf = 0) =>
+      inf > 0
+        ? `INCLUSA per ${g} ospit${g === 1 ? 'e pagante' : 'i paganti'} (${inf === 1 ? 'neonato gratuito non incluso' : 'neonati gratuiti non inclusi'})`
+        : `INCLUSA per ${g} ospit${g === 1 ? 'e' : 'i'}`,
     breakfastNotIncludedVal: 'NON INCLUSA',
     acLabel: 'Aria Condizionata',
     acIncludedVal: 'INCLUSA',
     acPayPerUseVal: 'NON INCLUSA (disponibile in loco a consumo)',
     acNotAvailableVal: 'NON PRESENTE (solo ventilatore)',
     extraGuestsLabel: 'Ospiti extra',
-    extraGuestsVal: (g) => `Eventuali ospiti oltre a ${g} NON sono inclusi`,
+    extraGuestsVal: (g, inf = 0) =>
+      inf > 0
+        ? `Eventuali ospiti oltre a ${g} ospit${g === 1 ? 'e pagante' : 'i paganti'} + ${inf} neonat${inf === 1 ? 'o' : 'i'} NON sono inclusi`
+        : `Eventuali ospiti oltre a ${g} NON sono inclusi`,
     warningTitle: 'AVVISO IMPORTANTE - LEGGI CON ATTENZIONE (SOPRATTUTTO SE HAI PRENOTATO SU AGODA)',
     warningLead:
       'Noi NON lavoriamo direttamente con Agoda. Purtroppo alcuni siti terzi - in particolare Agoda - rivendono spesso le camere tramite Booking.com o Expedia trasmettendo frequentemente tipologie di camera sbagliate, foto vecchie di camere che non esistono piu, numero di ospiti errato, colazioni mancanti o informazioni errate sull aria condizionata.',
@@ -345,15 +371,25 @@ const LANG_COPIES: Record<OtaGuestLang, LangCopy> = {
     datesLabel: 'Check-in / Check-out',
     nightsWord: 'Naechte',
     guestsLabel: 'Bestaetigte Personenanzahl',
+    guestsValue: (g, inf, total) =>
+      inf > 0
+        ? `${total} (${g} zahlende ${g === 1 ? 'Gast' : 'Gäste'} + ${inf} ${inf === 1 ? 'Kleinkind – Kleinkind übernachtet kostenfrei' : 'Kleinkinder – Kleinkinder übernachten kostenfrei'})`
+        : String(g),
     breakfastLabel: 'Fruehstueck',
-    breakfastIncludedVal: (g) => `INBEGRIFFEN fuer ${g} Personen`,
+    breakfastIncludedVal: (g, inf = 0) =>
+      inf > 0
+        ? `INKLUSIVE für ${g} zahlende ${g === 1 ? 'Gast' : 'Gäste'} (kostenfreie Kleinkinder nicht inbegriffen)`
+        : `INBEGRIFFEN fuer ${g} Personen`,
     breakfastNotIncludedVal: 'NICHT INBEGRIFFEN',
     acLabel: 'Klimaanlage',
     acIncludedVal: 'INBEGRIFFEN',
     acPayPerUseVal: 'NICHT INBEGRIFFEN (vor Ort nach Verbrauch verfuegbar)',
     acNotAvailableVal: 'NICHT VORHANDEN (nur Ventilator)',
     extraGuestsLabel: 'Zusaetzliche Gaeste',
-    extraGuestsVal: (g) => `Personen ueber ${g} hinaus sind NICHT inbegriffen`,
+    extraGuestsVal: (g, inf = 0) =>
+      inf > 0
+        ? `Jeder Gast über ${g} zahlende ${g === 1 ? 'Gast' : 'Gäste'} + ${inf} ${inf === 1 ? 'Kleinkind' : 'Kleinkinder'} hinaus ist NICHT inbegriffen`
+        : `Personen ueber ${g} hinaus sind NICHT inbegriffen`,
     warningTitle: 'WICHTIGER HINWEIS - BITTE SORGFALTIG LESEN (BESONDERS BEI BUCHUNG UEBER AGODA)',
     warningLead:
       'Wir arbeiten NICHT direkt mit Agoda zusammen. Leider verkaufen Drittanbieter - insbesondere Agoda - Zimmer ueber Booking.com oder Expedia weiter und uebermitteln haeufig falsche Zimmertypen, veraltete Fotos nicht mehr existierender Zimmer, falsche Personenzahlen, fehlendes Fruehstueck oder falsche Angaben zur Klimaanlage.',
@@ -378,15 +414,25 @@ const LANG_COPIES: Record<OtaGuestLang, LangCopy> = {
     datesLabel: 'Arrivee / Depart',
     nightsWord: 'nuits',
     guestsLabel: 'Nombre de personnes confirmees',
+    guestsValue: (g, inf, total) =>
+      inf > 0
+        ? `${total} (${g} client${g === 1 ? '' : 's'} payant${g === 1 ? '' : 's'} + ${inf} bébé${inf === 1 ? ' - le bébé séjourne gratuitement' : 's - les bébés séjournent gratuitement'})`
+        : String(g),
     breakfastLabel: 'Petit-dejeuner',
-    breakfastIncludedVal: (g) => `INCLUS pour ${g} personne${g === 1 ? '' : 's'}`,
+    breakfastIncludedVal: (g, inf = 0) =>
+      inf > 0
+        ? `INCLUS pour ${g} client${g === 1 ? '' : 's'} payant${g === 1 ? '' : 's'} (les bébés gratuits ne sont pas inclus)`
+        : `INCLUS pour ${g} personne${g === 1 ? '' : 's'}`,
     breakfastNotIncludedVal: 'NON INCLUS',
     acLabel: 'Climatisation',
     acIncludedVal: 'INCLUSE',
     acPayPerUseVal: 'NON INCLUSE (disponible sur place selon consommation)',
     acNotAvailableVal: 'NON DISPONIBLE (Ventilateur uniquement)',
     extraGuestsLabel: 'Personnes supplementaires',
-    extraGuestsVal: (g) => `Toute personne au-dela de ${g} n est PAS incluse`,
+    extraGuestsVal: (g, inf = 0) =>
+      inf > 0
+        ? `Tout client au-delà de ${g} client${g === 1 ? '' : 's'} payant${g === 1 ? '' : 's'} + ${inf} bébé${inf === 1 ? '' : 's'} n'est PAS inclus`
+        : `Toute personne au-dela de ${g} n est PAS incluse`,
     warningTitle: 'AVIS IMPORTANT - A LIRE ATTENTIVEMENT (SURTOUT SI VOUS AVEZ RESERVE SUR AGODA)',
     warningLead:
       'Nous ne travaillons PAS directement avec Agoda. Malheureusement, certains sites tiers - en particulier Agoda - revendent souvent des chambres via Booking.com ou Expedia en transmettant des types de chambres errones, des photos obsoletes de chambres inexistantes, un nombre d invites incorrect, un petit-dejeuner manquant ou des informations erronees sur la climatisation.',
@@ -411,15 +457,25 @@ const LANG_COPIES: Record<OtaGuestLang, LangCopy> = {
     datesLabel: 'วันเช็คอิน / เช็คเอาท์',
     nightsWord: 'คืน',
     guestsLabel: 'จำนวนผู้เข้าพักที่ยืนยัน',
+    guestsValue: (g, inf, total) =>
+      inf > 0
+        ? `${total} ท่าน (ผู้เข้าพักที่ชำระเงิน ${g} ท่าน + ทารก ${inf} ท่าน - ทารกเข้าพักฟรี)`
+        : String(g),
     breakfastLabel: 'อาหารเช้า',
-    breakfastIncludedVal: (g) => `รวมอาหารเช้าสำหรับ ${g} ท่าน`,
+    breakfastIncludedVal: (g, inf = 0) =>
+      inf > 0
+        ? `รวมอาหารเช้าสำหรับผู้เข้าพักที่ชำระเงิน ${g} ท่าน (ไม่รวมทารกที่เข้าพักฟรี)`
+        : `รวมอาหารเช้าสำหรับ ${g} ท่าน`,
     breakfastNotIncludedVal: 'ไม่รวมอาหารเช้า',
     acLabel: 'เครื่องปรับอากาศ (แอร์)',
     acIncludedVal: 'รวมอยู่ในราคาห้องพัก',
     acPayPerUseVal: 'ไม่รวมอยู่ในราคาห้องพัก (สามารถใช้งานได้โดยคิดค่าไฟตามการใช้งานจริง)',
     acNotAvailableVal: 'ไม่มีเครื่องปรับอากาศ (ห้องพัดลมเท่านั้น)',
     extraGuestsLabel: 'ผู้เข้าพักเพิ่มเติม',
-    extraGuestsVal: (g) => `ผู้เข้าพักเกินจาก ${g} ท่าน ไม่รวมอยู่ในราคา`,
+    extraGuestsVal: (g, inf = 0) =>
+      inf > 0
+        ? `ผู้เข้าพักเกินกว่า ${g} ท่านที่ชำระเงิน + ทารก ${inf} ท่าน ไม่รวมอยู่ในแพ็กเกจ`
+        : `ผู้เข้าพักเกินจาก ${g} ท่าน ไม่รวมอยู่ในราคา`,
     warningTitle: 'ประกาศสำคัญ - กรุณาอ่านอย่างละเอียด (โดยเฉพาะหากจองผ่าน AGODA)',
     warningLead:
       'ทางรีสอร์ทไม่ได้ร่วมงานโดยตรงกับ Agoda แต่บ่อยครั้งที่เว็บไซต์บุคคลที่สาม โดยเฉพาะ Agoda นำห้องพักจาก Booking.com หรือ Expedia ไปขายต่อพร้อมข้อมูลที่ผิดพลาด เช่น ประเภทห้องพักไม่ตรง รูปภาพเก่าของห้องที่ไม่มีอยู่จริง จำนวนผู้เข้าพักผิด ไม่มีอาหารเช้า หรือข้อมูลแอร์ไม่ถูกต้อง',
@@ -466,14 +522,15 @@ function resolveWarningTexts(details: OtaVerificationDetails, copy: LangCopy): {
 
 function buildSectionPlainText(details: OtaVerificationDetails, copy: LangCopy): string {
   const warning = resolveWarningTexts(details, copy);
+  const guestsDisplay = copy.guestsValue(details.guests, details.infants, details.totalPeople);
   const includedLines: string[] = [
     `- ${copy.agencyLabel}: ${details.channelName}`,
     `- ${copy.roomLabel}: ${details.roomName} (${details.roomDescription})`,
     `- ${copy.datesLabel}: ${formatDateDMY(details.checkIn)} -> ${formatDateDMY(details.checkOut)} (${details.nights} ${copy.nightsWord})`,
-    `- ${copy.guestsLabel}: ${details.guests}`
+    `- ${copy.guestsLabel}: ${guestsDisplay}`
   ];
   if (details.breakfastIncluded) {
-    includedLines.push(`- ${copy.breakfastLabel}: ${copy.breakfastIncludedVal(details.guests)}`);
+    includedLines.push(`- ${copy.breakfastLabel}: ${copy.breakfastIncludedVal(details.guests, details.infants)}`);
   }
   if (details.acMode === 'included') {
     includedLines.push(`- ${copy.acLabel}: ${copy.acIncludedVal}`);
@@ -488,7 +545,7 @@ function buildSectionPlainText(details: OtaVerificationDetails, copy: LangCopy):
   if (!details.breakfastIncluded) {
     notIncludedLines.push(`- ${copy.breakfastLabel}: ${copy.breakfastNotIncludedVal}`);
   }
-  notIncludedLines.push(`- ${copy.extraGuestsLabel}: ${copy.extraGuestsVal(details.guests)}`);
+  notIncludedLines.push(`- ${copy.extraGuestsLabel}: ${copy.extraGuestsVal(details.guests, details.infants)}`);
 
   return [
     copy.greeting(details.guestName),
@@ -516,14 +573,15 @@ function buildSectionPlainText(details: OtaVerificationDetails, copy: LangCopy):
 
 function buildSectionHtml(details: OtaVerificationDetails, copy: LangCopy): string {
   const warning = resolveWarningTexts(details, copy);
+  const guestsDisplay = copy.guestsValue(details.guests, details.infants, details.totalPeople);
   const includedItems: string[] = [
     `<li><strong>${escapeHtml(copy.agencyLabel)}:</strong> ${escapeHtml(details.channelName)}</li>`,
     `<li><strong>${escapeHtml(copy.roomLabel)}:</strong> <strong>${escapeHtml(details.roomName)}</strong> <span style="color:#57534e;">(${escapeHtml(details.roomDescription)})</span></li>`,
     `<li><strong>${escapeHtml(copy.datesLabel)}:</strong> ${escapeHtml(formatDateDMY(details.checkIn))} &rarr; ${escapeHtml(formatDateDMY(details.checkOut))} (${details.nights} ${escapeHtml(copy.nightsWord)})</li>`,
-    `<li><strong>${escapeHtml(copy.guestsLabel)}:</strong> <strong>${details.guests}</strong></li>`
+    `<li><strong>${escapeHtml(copy.guestsLabel)}:</strong> <strong>${escapeHtml(guestsDisplay)}</strong></li>`
   ];
   if (details.breakfastIncluded) {
-    includedItems.push(`<li><strong>${escapeHtml(copy.breakfastLabel)}:</strong> <strong style="color:#047857;">${escapeHtml(copy.breakfastIncludedVal(details.guests))}</strong></li>`);
+    includedItems.push(`<li><strong>${escapeHtml(copy.breakfastLabel)}:</strong> <strong style="color:#047857;">${escapeHtml(copy.breakfastIncludedVal(details.guests, details.infants))}</strong></li>`);
   }
   if (details.acMode === 'included') {
     includedItems.push(`<li><strong>${escapeHtml(copy.acLabel)}:</strong> <strong style="color:#047857;">${escapeHtml(copy.acIncludedVal)}</strong></li>`);
@@ -538,7 +596,7 @@ function buildSectionHtml(details: OtaVerificationDetails, copy: LangCopy): stri
   if (!details.breakfastIncluded) {
     notIncludedItems.push(`<li><strong>${escapeHtml(copy.breakfastLabel)}:</strong> <strong style="color:#b91c1c;">${escapeHtml(copy.breakfastNotIncludedVal)}</strong></li>`);
   }
-  notIncludedItems.push(`<li><strong>${escapeHtml(copy.extraGuestsLabel)}:</strong> ${escapeHtml(copy.extraGuestsVal(details.guests))}</li>`);
+  notIncludedItems.push(`<li><strong>${escapeHtml(copy.extraGuestsLabel)}:</strong> ${escapeHtml(copy.extraGuestsVal(details.guests, details.infants))}</li>`);
 
   return `
     <div style="margin-bottom: 24px;">
@@ -861,19 +919,24 @@ export async function sendOtaVerificationShield(
         : details.acMode === 'pay_per_use'
           ? 'A/C NON inclusa (a consumo)'
           : 'Solo Ventilatore (NO A/C)';
-    const bkfSummary = details.breakfastIncluded ? `Colazione Inclusa (${details.guests})` : 'Colazione NON inclusa';
+    const bkfSummary = details.breakfastIncluded
+      ? (details.infants > 0 ? `Colazione Inclusa (${details.guests} paganti)` : `Colazione Inclusa (${details.guests})`)
+      : 'Colazione NON inclusa';
+    const tgGuestSummary = details.infants > 0
+      ? `${details.totalPeople} ospiti (${details.guests} paganti + ${details.infants} neonat${details.infants === 1 ? 'o' : 'i'})`
+      : `${details.guests} ospiti`;
 
     const tgMsg = emailSent
       ? `🛡️ <b>[SCUDO VERIFICA OTA INVIATO]</b>\n` +
         `👤 <b>Ospite:</b> ${escapeHtml(details.guestName)} (<code>#${escapeHtml(details.reservationId)}</code>)\n` +
         `🌐 <b>Canale:</b> ${escapeHtml(details.channelName)} | 🗣️ <b>Lingua:</b> ${details.lang}\n` +
-        `🏨 <b>Alloggio:</b> ${escapeHtml(details.roomName)} | 👥 <b>${details.guests} ospiti</b>\n` +
+        `🏨 <b>Alloggio:</b> ${escapeHtml(details.roomName)} | 👥 <b>${escapeHtml(tgGuestSummary)}</b>\n` +
         `❄️ <b>${acSummary}</b> | ☕ <b>${bkfSummary}</b>\n` +
         `📧 <b>Inviata a:</b> <code>${escapeHtml(details.guestEmail)}</code>\n` +
         `📝 <b>Nota Octorate:</b> ${noteUpdated ? '✅ Registrata' : '⚠️ Non aggiornata'}`
       : `⚠️ <b>[SCUDO OTA: NESSUNA EMAIL DA ${escapeHtml(details.channelName.toUpperCase())}]</b>\n` +
         `👤 <b>Ospite:</b> ${escapeHtml(details.guestName)} (<code>#${escapeHtml(details.reservationId)}</code>)\n` +
-        `🏨 <b>Alloggio:</b> ${escapeHtml(details.roomName)} | 👥 <b>${details.guests} ospiti</b>\n` +
+        `🏨 <b>Alloggio:</b> ${escapeHtml(details.roomName)} | 👥 <b>${escapeHtml(tgGuestSummary)}</b>\n` +
         `❄️ <b>${acSummary}</b> | ☕ <b>${bkfSummary}</b>\n` +
         `📋 <i>Copia e incolla questo testo nella chat di ${escapeHtml(details.channelName)}:</i>\n\n` +
         `<code>${escapeHtml(content.text.slice(0, 3200))}</code>`;

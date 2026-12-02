@@ -294,6 +294,52 @@ export interface MirrorParams {
   color?: string | null;
   totalGross?: number | null;
   origPrivateNotes?: string | null;
+  totalGuest?: number | null;
+  totalChildren?: number | null;
+  totalInfants?: number | null;
+  arrivalTime?: string | null;
+  ratePlan?: number | null;
+}
+
+export const OCTORATE_RATE_PLAN_IDS: Record<JungleSourceStructureId, { roomOnly: number; breakfast: number }> = {
+  '366879': { roomOnly: 31385, breakfast: 31386 },
+  '807324': { roomOnly: 119704, breakfast: 119705 }
+};
+
+/**
+ * Risolve il piano tariffario (Breakfast Included vs Room Only) sulla struttura target
+ * in base al ratePlan originale o al tipo di tariffa gemella (es. *bnb*).
+ */
+export function resolveMirrorTargetRatePlanId(
+  targetStructureId: JungleSourceStructureId,
+  targetProductId: number | string | null | undefined,
+  sourceRatePlanId?: number | string | null
+): number {
+  const plans = OCTORATE_RATE_PLAN_IDS[targetStructureId];
+  const srcRp = Number(sourceRatePlanId || 0);
+  const pair = getJungleTwinPairByRateId(targetProductId);
+  const isBnb =
+    srcRp === 119705 ||
+    srcRp === 31386 ||
+    Boolean(pair?.label && /\bbnb\b/i.test(pair.label));
+  return isBnb ? plans.breakfast : plans.roomOnly;
+}
+
+/**
+ * Risolve il product ID esatto sulla struttura target preservando il piano tariffario gemello
+ * (es. JVL Main bnb-7d 496001 <-> 960417) con fallback alla camera Madre solo se non mappato.
+ */
+export function resolveMirrorTargetProductId(
+  sourceProductId: number | string | null | undefined,
+  targetStructureId: JungleSourceStructureId,
+  twin: JungleTwinRoom
+): number {
+  const fallbackMotherId = targetStructureId === '366879' ? twin.fpvMotherId : twin.jungleMotherId;
+  const pair = getJungleTwinPairByRateId(sourceProductId);
+  if (pair && pair.key === twin.key) {
+    return targetStructureId === '366879' ? pair.fpvId : pair.jungleId;
+  }
+  return fallbackMotherId;
 }
 
 /**
@@ -504,7 +550,12 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
     channelName,
     color,
     totalGross,
-    origPrivateNotes
+    origPrivateNotes,
+    totalGuest,
+    totalChildren,
+    totalInfants,
+    arrivalTime,
+    ratePlan
   } = params;
 
   const srcStruct = String(sourceStructureId);
@@ -637,10 +688,32 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
 
   const numChannelId = Number(channelId || 233);
 
+  let effectiveProductId = productId;
+  let effectiveRoomName = roomName;
   let effectiveColor = color;
   let effectiveGross = totalGross;
   let effectiveOrigNotes = origPrivateNotes;
-  if (!isCancelled && (!effectiveColor || effectiveGross === undefined || effectiveGross === null || !effectiveOrigNotes)) {
+  let effectiveTotalGuest = totalGuest;
+  let effectiveTotalChildren = totalChildren;
+  let effectiveTotalInfants = totalInfants;
+  let effectiveArrivalTime = arrivalTime;
+  let effectiveRatePlan = ratePlan;
+
+  const needsSourceHydration =
+    !effectiveColor ||
+    effectiveGross === undefined ||
+    effectiveGross === null ||
+    !effectiveOrigNotes ||
+    effectiveTotalGuest === undefined ||
+    effectiveTotalGuest === null ||
+    effectiveTotalChildren === undefined ||
+    effectiveTotalChildren === null ||
+    effectiveTotalInfants === undefined ||
+    effectiveTotalInfants === null ||
+    effectiveRatePlan === undefined ||
+    effectiveRatePlan === null;
+
+  if (!isCancelled && needsSourceHydration) {
     try {
       const srcRes = await fetch(
         `https://api.octorate.com/connect/rest/v1/reservation/${srcStruct}/${sourceReservationId}`,
@@ -649,6 +722,12 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       if (srcRes && srcRes.ok) {
         const srcData: any = await srcRes.json().catch(() => null);
         if (srcData) {
+          if (!effectiveProductId && srcData.product) {
+            effectiveProductId = srcData.product;
+          }
+          if (!effectiveRoomName && srcData.roomName) {
+            effectiveRoomName = String(srcData.roomName);
+          }
           if (!effectiveColor && srcData.color) {
             effectiveColor = String(srcData.color);
           }
@@ -659,12 +738,35 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
           if (!effectiveOrigNotes && srcData.privateNotes) {
             effectiveOrigNotes = String(srcData.privateNotes);
           }
+          if ((effectiveTotalGuest === undefined || effectiveTotalGuest === null) && srcData.totalGuest !== undefined && srcData.totalGuest !== null) {
+            effectiveTotalGuest = Number(srcData.totalGuest);
+          }
+          if ((effectiveTotalChildren === undefined || effectiveTotalChildren === null) && srcData.totalChildren !== undefined && srcData.totalChildren !== null) {
+            effectiveTotalChildren = Number(srcData.totalChildren);
+          }
+          if ((effectiveTotalInfants === undefined || effectiveTotalInfants === null) && srcData.totalInfants !== undefined && srcData.totalInfants !== null) {
+            effectiveTotalInfants = Number(srcData.totalInfants);
+          }
+          if (!effectiveArrivalTime && srcData.arrivalTime) {
+            effectiveArrivalTime = String(srcData.arrivalTime);
+          }
+          if ((effectiveRatePlan === undefined || effectiveRatePlan === null) && srcData.ratePlan !== undefined && srcData.ratePlan !== null) {
+            effectiveRatePlan = Number(srcData.ratePlan);
+          }
         }
       }
     } catch {
       // fallback ai valori già passati
     }
   }
+
+  const targetProductId = resolveMirrorTargetProductId(effectiveProductId, targetStructureId, twin);
+  const targetRatePlanId = resolveMirrorTargetRatePlanId(targetStructureId, targetProductId, effectiveRatePlan);
+  const sourcePair = getJungleTwinPairByRateId(effectiveProductId);
+  const hasKnownGuestCounts = effectiveTotalGuest !== undefined && effectiveTotalGuest !== null && Number(effectiveTotalGuest) > 0;
+  const resolvedTotalGuest = hasKnownGuestCounts ? Number(effectiveTotalGuest) : 2;
+  const resolvedTotalChildren = Math.max(0, Number(effectiveTotalChildren ?? 0));
+  const resolvedTotalInfants = Math.max(0, Number(effectiveTotalInfants ?? 0));
 
   let cleanOrigNotes = String(effectiveOrigNotes || '').trim();
   if (cleanOrigNotes.includes(MIRROR_TAG)) {
@@ -677,7 +779,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
   const numericGross = effectiveGross && Number(effectiveGross) > 0 ? Number(effectiveGross) : 0;
 
   if (existingMirrorId) {
-    // Verifica se la copia esistente ha ancora stesse date, stessa villa, canale OTA, colore e importo allineati
+    // Verifica se la copia esistente ha ancora stesse date, stessa villa/tariffa, ospiti, canale OTA, colore e importo allineati
     const checkRes = await fetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
       { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
@@ -692,19 +794,31 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       const exCh = Number(existingData?.channelId || 233);
       const exColor = String(existingData?.color || '').trim().toLowerCase();
       const exGross = Number(existingData?.totalGross ?? existingData?.roomGross ?? 0);
+      const exTotalGuest = Number(existingData?.totalGuest ?? 0);
+      const exTotalChildren = Number(existingData?.totalChildren ?? 0);
+      const exTotalInfants = Number(existingData?.totalInfants ?? 0);
+      const exRatePlan = Number(existingData?.ratePlan ?? 0);
 
       const isColorAligned = !hasValidEffectiveColor || exColor === normEffectiveColor;
       const isGrossAligned = numericGross <= 0 || Math.abs(exGross - numericGross) < 0.01;
+      const isGuestsAligned =
+        !hasKnownGuestCounts ||
+        (exTotalGuest === resolvedTotalGuest &&
+          exTotalChildren === resolvedTotalChildren &&
+          exTotalInfants === resolvedTotalInfants);
+      const isRatePlanAligned = exRatePlan === targetRatePlanId;
 
       const isUpToDate =
         exStatus !== 'CANCELLED' &&
         exStatus !== 'CANCELED' &&
         exIn === checkInDate &&
         exOut === checkOutDate &&
-        exProd === targetMotherId &&
+        exProd === targetProductId &&
         (exCh === numChannelId || numChannelId === 233) &&
         isColorAligned &&
-        isGrossAligned;
+        isGrossAligned &&
+        isGuestsAligned &&
+        isRatePlanAligned;
 
       if (isUpToDate) {
         return {
@@ -717,7 +831,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       }
     }
 
-    // Se date, villa, canale, colore o prezzo sono cambiati, rimuove la vecchia copia prima di ricrearla aggiornata
+    // Se date, villa, tariffa, ospiti, canale, colore o prezzo sono cambiati, rimuove la vecchia copia prima di ricrearla aggiornata
     await cancelExistingMirrorReservation({
       supabaseAdmin,
       accessToken,
@@ -725,7 +839,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       sourceReservationId: String(sourceReservationId),
       targetStructureId,
       existingMirrorId,
-      reasonNote: 'Updated dates/room/channel/style from'
+      reasonNote: 'Updated dates/room/rate/guests/channel/style from'
     });
   }
 
@@ -738,7 +852,8 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       ? String(effectiveColor).trim()
       : undefined;
 
-  const baseMirrorNotes = `${MIRROR_TAG} Agency: ${channelName || 'Direct'} | Ref: ${channelRefer || sourceReservationId} | Orig: ${srcStruct} #${sourceReservationId} (${twin.name})`;
+  const rateLabel = sourcePair?.label || effectiveRoomName || twin.name;
+  const baseMirrorNotes = `${MIRROR_TAG} Agency: ${channelName || 'Direct'} | Ref: ${channelRefer || sourceReservationId} | Orig: ${srcStruct} #${sourceReservationId} (${rateLabel})`;
   const fullMirrorNotes = cleanOrigNotes
     ? `${baseMirrorNotes} | Notes: ${cleanOrigNotes.replace(/\r?\n/g, ' / ')}`
     : baseMirrorNotes;
@@ -757,12 +872,14 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         ]
       }
       : {}),
-    product: targetMotherId,
+    product: targetProductId,
+    ratePlan: targetRatePlanId,
     checkin: `${checkInDate}T14:00:00Z`,
     checkout: `${checkOutDate}T12:00:00Z`,
     createTime: nowIso,
     updateTime: nowIso,
     privateNotes: fullMirrorNotes,
+    ...(effectiveArrivalTime ? { arrivalTime: String(effectiveArrivalTime) } : {}),
     guests: [
       {
         type: 'BOOKER',
@@ -772,9 +889,9 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         checkout: checkOutDate
       }
     ],
-    totalGuest: 2,
-    totalChildren: 0,
-    totalInfants: 0
+    totalGuest: resolvedTotalGuest,
+    totalChildren: resolvedTotalChildren,
+    totalInfants: resolvedTotalInfants
   };
 
   let res = await fetch(
@@ -840,6 +957,30 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         })
       }
     );
+
+    if (!res.ok && res.status === 400 && targetProductId !== targetMotherId) {
+      console.warn(
+        `[JUNGLE MIRROR] POST su tariffa derivata ${targetProductId} rifiutato (400) per #${sourceReservationId}: fallback difensivo a Madre ${targetMotherId} per bloccare disponibilità.`
+      );
+      const fallbackSuffix = Date.now().toString(36).slice(-3);
+      res = await fetch(
+        `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify({
+            ...basePayload,
+            product: targetMotherId,
+            refer: `MIRROR-${sourceReservationId}-${fallbackSuffix}`.slice(0, 25),
+            ...(channelRefer ? { channelRefer: `${channelRefer}-M` } : {})
+          })
+        }
+      );
+    }
   }
 
   const json = await res.json().catch(() => ({}));
@@ -1991,6 +2132,11 @@ interface TwinReservationLite {
   origSourceId?: string;
   totalGross?: number;
   privateNotes?: string;
+  totalGuest?: number;
+  totalChildren?: number;
+  totalInfants?: number;
+  arrivalTime?: string;
+  ratePlan?: number;
 }
 
 async function fetchTwinActiveReservations(
@@ -2055,7 +2201,12 @@ async function fetchTwinActiveReservations(
         createTime: r.createTime ? String(r.createTime) : undefined,
         origSourceId,
         totalGross: Number(r.totalGross ?? r.roomGross ?? 0),
-        privateNotes: notesStr || undefined
+        privateNotes: notesStr || undefined,
+        totalGuest: r.totalGuest !== undefined && r.totalGuest !== null ? Number(r.totalGuest) : undefined,
+        totalChildren: r.totalChildren !== undefined && r.totalChildren !== null ? Number(r.totalChildren) : undefined,
+        totalInfants: r.totalInfants !== undefined && r.totalInfants !== null ? Number(r.totalInfants) : undefined,
+        arrivalTime: r.arrivalTime ? String(r.arrivalTime) : undefined,
+        ratePlan: r.ratePlan !== undefined && r.ratePlan !== null ? Number(r.ratePlan) : undefined
       });
     }
 
@@ -2459,13 +2610,41 @@ export async function verifyAndRepairTwinReservationsBeforeSwitch(
   ) => {
     for (const r of srcRealList) {
       const existing = dstBySig.get(sig(r));
+      const rTwin = resolveTwinByProductOrName(r.productId, r.roomName);
+      const expectedTargetProd = rTwin ? resolveMirrorTargetProductId(r.productId, dstStruct, rTwin) : null;
+      const expectedTargetRatePlan = expectedTargetProd !== null
+        ? resolveMirrorTargetRatePlanId(dstStruct, expectedTargetProd, r.ratePlan)
+        : null;
       const needsAgencyUpgrade =
         existing &&
         existing.isMirror &&
         Number(existing.channelId || 233) === 233 &&
         Number(r.channelId || 233) !== 233;
+      const needsRateUpgrade =
+        existing &&
+        existing.isMirror &&
+        expectedTargetProd !== null &&
+        Number(existing.productId || 0) !== expectedTargetProd;
+      const needsRatePlanUpgrade =
+        existing &&
+        existing.isMirror &&
+        expectedTargetRatePlan !== null &&
+        Number(existing.ratePlan || 0) !== expectedTargetRatePlan;
+      const needsGuestUpgrade =
+        existing &&
+        existing.isMirror &&
+        r.totalGuest !== undefined &&
+        r.totalGuest > 0 &&
+        (Number(existing.totalGuest ?? 0) !== Number(r.totalGuest) ||
+          Number(existing.totalChildren ?? 0) !== Number(r.totalChildren ?? 0) ||
+          Number(existing.totalInfants ?? 0) !== Number(r.totalInfants ?? 0));
 
-      if (needsAgencyUpgrade && existing) {
+      if ((needsAgencyUpgrade || needsRateUpgrade || needsRatePlanUpgrade || needsGuestUpgrade) && existing) {
+        const reason = needsAgencyUpgrade
+          ? upgradeReason
+          : (needsRateUpgrade || needsRatePlanUpgrade)
+            ? 'Upgrading mirror to preserve exact rate plan'
+            : 'Syncing guest counts to mirror';
         await cancelExistingMirrorReservation({
           supabaseAdmin,
           accessToken,
@@ -2473,7 +2652,7 @@ export async function verifyAndRepairTwinReservationsBeforeSwitch(
           sourceReservationId: r.id,
           targetStructureId: dstStruct,
           existingMirrorId: existing.id,
-          reasonNote: upgradeReason
+          reasonNote: reason
         });
         dstBySig.delete(sig(r));
         repairedCancelled++;
@@ -2496,7 +2675,12 @@ export async function verifyAndRepairTwinReservationsBeforeSwitch(
           channelName: r.channelName,
           color: r.color,
           totalGross: r.totalGross && r.totalGross > 0 ? r.totalGross : undefined,
-          origPrivateNotes: r.privateNotes || undefined
+          origPrivateNotes: r.privateNotes || undefined,
+          totalGuest: r.totalGuest,
+          totalChildren: r.totalChildren,
+          totalInfants: r.totalInfants,
+          arrivalTime: r.arrivalTime,
+          ratePlan: r.ratePlan
         });
         if (mRes.mirrored && mRes.action === 'created') {
           repairedCreated++;
