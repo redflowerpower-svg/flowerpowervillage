@@ -543,7 +543,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
 
     return res.status(200).json({ status: "location_updated", latitude, longitude });
   }
-  // 3b. AI Booking Concierge message handling (Village Supergroup / Topic 'Booking Offers')
+  // 3b. AI Booking Concierge message handling (Village Supergroup)
   const incomingMsg = update.message;
   if (incomingMsg && incomingMsg.text) {
     const deptQuery = String(req.query?.dept || '').toLowerCase();
@@ -1015,16 +1015,6 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
               '📊 <b>Topic: Daily Report</b>',
               '',
               'Questo topic riceve il riepilogo giornaliero di arrivi, partenze e occupazione.',
-              '',
-              '🤖 <b>Comandi disponibili in questo topic:</b>',
-              '• <b>/menu</b> — Mostra questo riepilogo.',
-              '• <i>Comandi AI Concierge:</i> <b>/messaggio</b>, <b>/richiesta</b>, <b>/mod</b>, <b>/mod2</b>, <b>/input</b>, <b>/dati</b>, <b>/cancel</b>'
-            ].join('\n');
-          } else if (threadId === VILLAGE_TOPICS.BOOKING_OFFERS) {
-            welcomeText = [
-              '🏷️ <b>Topic: Booking Offers</b>',
-              '',
-              'Questo topic gestisce le notifiche sulle offerte e tariffe speciali.',
               '',
               '🤖 <b>Comandi disponibili in questo topic:</b>',
               '• <b>/menu</b> — Mostra questo riepilogo.',

@@ -551,7 +551,12 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                     channelName: preResolvedTargetBooking.channelName,
                     color: preResolvedTargetBooking.color,
                     totalGross: Number(preResolvedTargetBooking.totalGross ?? preResolvedTargetBooking.roomGross ?? 0) || undefined,
-                    origPrivateNotes: preResolvedTargetBooking.privateNotes || undefined
+                    origPrivateNotes: preResolvedTargetBooking.privateNotes || undefined,
+                    totalGuest: preResolvedTargetBooking.totalGuest !== undefined && preResolvedTargetBooking.totalGuest !== null ? Number(preResolvedTargetBooking.totalGuest) : undefined,
+                    totalChildren: preResolvedTargetBooking.totalChildren !== undefined && preResolvedTargetBooking.totalChildren !== null ? Number(preResolvedTargetBooking.totalChildren) : undefined,
+                    totalInfants: preResolvedTargetBooking.totalInfants !== undefined && preResolvedTargetBooking.totalInfants !== null ? Number(preResolvedTargetBooking.totalInfants) : undefined,
+                    arrivalTime: preResolvedTargetBooking.arrivalTime || undefined,
+                    ratePlan: preResolvedTargetBooking.ratePlan !== undefined && preResolvedTargetBooking.ratePlan !== null ? Number(preResolvedTargetBooking.ratePlan) : undefined
                   });
                   earlyMirrorHandled = true;
                   if (earlyMirrorRes.targetReservationId) {
@@ -1137,7 +1142,12 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                       channelName: targetBooking.channelName,
                       color: targetBooking.color,
                       totalGross: Number(targetBooking.totalGross ?? targetBooking.roomGross ?? 0) || undefined,
-                      origPrivateNotes: targetBooking.privateNotes || undefined
+                      origPrivateNotes: targetBooking.privateNotes || undefined,
+                      totalGuest: targetBooking.totalGuest !== undefined && targetBooking.totalGuest !== null ? Number(targetBooking.totalGuest) : undefined,
+                      totalChildren: targetBooking.totalChildren !== undefined && targetBooking.totalChildren !== null ? Number(targetBooking.totalChildren) : undefined,
+                      totalInfants: targetBooking.totalInfants !== undefined && targetBooking.totalInfants !== null ? Number(targetBooking.totalInfants) : undefined,
+                      arrivalTime: targetBooking.arrivalTime || undefined,
+                      ratePlan: targetBooking.ratePlan !== undefined && targetBooking.ratePlan !== null ? Number(targetBooking.ratePlan) : undefined
                     });
                     if (mirrorOutcome.mirrored) {
                       console.log(`[OCTORATE WEBHOOK] 🔄 Mirroring ${mirrorOutcome.action} su ${mirrorOutcome.targetStructureId} (#${mirrorOutcome.targetReservationId})`);
