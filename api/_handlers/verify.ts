@@ -486,7 +486,10 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                 channelId: 233,
                 channelName: isKsher ? "Website Direct (Ksher)" : "Website Direct (Stripe)",
                 totalGross: finalTotalAmt,
-                origPrivateNotes: privateNotes
+                origPrivateNotes: privateNotes,
+                totalGuest,
+                totalChildren: 0,
+                totalInfants: 0
               });
             } catch (mirrorErr) {
               console.warn("[Verify API] Jungle mirror non-fatal warning:", mirrorErr);
