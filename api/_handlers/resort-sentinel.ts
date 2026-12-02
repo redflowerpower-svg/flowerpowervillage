@@ -3,18 +3,23 @@ import { createClient } from "@supabase/supabase-js";
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { calculateServerDynamicMinStay } from "../_helpers/octorate-minstay.js";
 import {
+  AGODA_BUNGALOW_AC_IDS,
   ALL_ACCOMMODATIONS_MAP,
   FAKE_BUNGALOW_MOTHER_IDS,
+  PERMANENTLY_CLOSED_AC_RATE_IDS,
+  buildAcHardCloseValues,
   getCompanionRateId,
   getJungleTwinPairByRateId,
+  isAgodaHighSeasonDate,
   isMirrorReservation,
   JUNGLE_RATE_PAIRS,
   MOTHER_ROOM_INFOS,
-  REAL_PRODUCTS_BY_PLAN
+  REAL_PRODUCTS_BY_PLAN,
+  splitPayloadIntoAcWaves
 } from "../_helpers/octorate-catalog.js";
 export { MOTHER_ROOM_INFOS, FAKE_BUNGALOW_MOTHER_IDS };
 import { checkAndSyncCascadeLastMinute, loadCascadeLedger, getThailandTodayStr } from "../_helpers/octorate-cascade-sync.js";
-import { ALL_OCTORATE_STRUCTURE_IDS, OCTORATE_STRUCTURES } from "../_helpers/octorate-structures.js";
+import { ALL_OCTORATE_STRUCTURE_IDS, OCTORATE_STRUCTURES, getOctorateStructureByRoomId } from "../_helpers/octorate-structures.js";
 import { clearOctorateGridCache } from "./octorate.js";
 import {
   ensurePerpetualPostSeasonClosure,
@@ -72,6 +77,7 @@ export interface SentinelAuditResult {
     warnings: string[];
     details: string;
   };
+  stillOpenAfterHeal?: Array<{ id: number; name: string; date: string }>;
 }
 
 /**
@@ -142,7 +148,7 @@ async function auditOtaConnections(token: string): Promise<NonNullable<SentinelA
  * 2. Soggiorno Minimo Dinamico (Gap-Fill dei buchi residui & Baseline MinStay su Octorate + Fake Bungalows)
  * 3. Sistema Last Minute (Sconti a cascata su Tariffe Madri per date odierne + Sync prezzi portale web)
  */
-export async function runResortSentinelAudit(options?: { sendTelegram?: boolean; forceReport?: boolean }): Promise<SentinelAuditResult> {
+export async function runResortSentinelAudit(options?: { sendTelegram?: boolean; forceReport?: boolean; alertOnly?: boolean }): Promise<SentinelAuditResult> {
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     throw new Error("Configurazione Supabase mancante per il Sentinel.");
@@ -241,33 +247,27 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     { label: 'Post High Season Aprile', from: '2027-04-05', to: '2027-04-06' }
   ];
 
-  // Regole del Sacro Graal da verificare:
+  // Regole del Sacro Graal da verificare (fonte unica da octorate-catalog.ts):
   // UNICHE 6 tariffe AC ammesse (esclusivamente Agoda in High Season 16 Dic - 31 Mar): Red, Green, Yellow AGD AC-7d / AC-14d
-  const agodaBungalowAcIds = new Set([
-    921878, 921879, // Yellow AGD AC-7d, Yellow AGD AC-14d
-    921880, 921881, // Red AGD AC-7d, Red AGD AC-14d
-    921882, 921883  // Green AGD AC-7d, Green AGD AC-14d
-  ]);
+  const agodaBungalowAcIds = AGODA_BUNGALOW_AC_IDS;
 
   const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
 
-  // Tariffe AC delle Ville e Piani Standard AC categoricamente CHIUSI SEMPRE per tutta la stagione (entrambe le strutture)
-  const fpvClosedAcIds = JUNGLE_RATE_PAIRS.filter(p => p.isClosedAc).map(p => p.fpvId);
-  const jungleClosedAcIds = JUNGLE_RATE_PAIRS.filter(p => p.isClosedAc).map(p => p.jungleId);
+  // Tariffe AC delle Ville e Piani Standard AC categoricamente CHIUSI SEMPRE per tutta la stagione (tutte le 3 strutture)
+  const fullyClosedIds = PERMANENTLY_CLOSED_AC_RATE_IDS;
 
-  const fullyClosedIds = new Set([
-    ...(REAL_PRODUCTS_BY_PLAN.ac_7d || []),
-    ...(REAL_PRODUCTS_BY_PLAN.ac_14d || []),
-    ...(REAL_PRODUCTS_BY_PLAN.ac_bnb_7d || []),
-    ...(REAL_PRODUCTS_BY_PLAN.ac_bnb_14d || []),
-    ...(REAL_PRODUCTS_BY_PLAN.airbnb_ac || []),
-    ...jungleClosedAcIds,
-    ...fpvClosedAcIds,
-    // Tutti gli AGD AC non-Bungalow (sempre chiusi al 100%)
-    921868, 921869, 921870, 921871, 921872, 921873, 921874, 921875, 921876, 921877,
-    921884, 921885, 921886, 921887, 921889, 921890, 921891, 921892, 921893, 921894,
-    921895, 921896, 921897, 921898, 921899, 921900
-  ]);
+  const flaggedClosedAcSpotIds = new Set<number>();
+  const flaggedAgodaPreHighIds = new Set<number>();
+  const flaggedAgodaPostHighIds = new Set<number>();
+  const healedAcTargets = new Map<number, { name: string; sampleDates: Set<string> }>();
+  const recordHealedAcTarget = (idNum: number, name: string, dateStr: string) => {
+    const existing = healedAcTargets.get(idNum);
+    if (existing) {
+      existing.sampleDates.add(dateStr);
+    } else {
+      healedAcTargets.set(idNum, { name, sampleDates: new Set([dateStr]) });
+    }
+  };
 
   const stdIds = new Set([
     ...(REAL_PRODUCTS_BY_PLAN['7d'] || []),
@@ -333,12 +333,14 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
           // Regola 1: Tariffe Spente devono essere SEMPRE StopSell: true
           if (fullyClosedIds.has(idNum) && !isStopSell) {
+            flaggedClosedAcSpotIds.add(idNum);
+            recordHealedAcTarget(idNum, name, ad.from);
             anomalies.push({ id: idNum, name, issue: 'Tariffa AC spenta risultava APERTA (stopSells: false)', date: ad.from });
             healPayload.push({
               room: idNum,
               dateFrom: todayStr,
               dateTo: '2027-10-31',
-              values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
+              values: buildAcHardCloseValues()
             });
           }
 
@@ -350,7 +352,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
                 room: idNum,
                 dateFrom: todayStr,
                 dateTo: '2027-10-31',
-                values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
+                values: buildAcHardCloseValues()
               });
             }
             // Se Jungle Villas (807324) è in standby, tutte le sue 52 tariffe devono restare 100% chiuse fuori dalla finestra Keep-Alive di Luglio
@@ -372,7 +374,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
                   room: idNum,
                   dateFrom: seg.dateFrom,
                   dateTo: seg.dateTo,
-                  values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
+                  values: buildAcHardCloseValues()
                 });
               }
             }
@@ -381,14 +383,17 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
           // Regola 1B: Agoda AC Red, Green, Yellow Bungalow deve essere CHIUSA fuori da High Season (16 Dic - 31 Mar)
           if (agodaBungalowAcIds.has(idNum)) {
-            const isHighSeason = ad.from >= '2026-12-16' && ad.from <= '2027-03-31';
+            const isHighSeason = isAgodaHighSeasonDate(ad.from);
             if (!isHighSeason && !isStopSell) {
+              if (ad.from < '2026-12-16') flaggedAgodaPreHighIds.add(idNum);
+              else flaggedAgodaPostHighIds.add(idNum);
+              recordHealedAcTarget(idNum, name, ad.from);
               anomalies.push({ id: idNum, name, issue: 'Agoda AC Bungalow risultava APERTA fuori da High Season', date: ad.from });
               healPayload.push({
                 room: idNum,
                 dateFrom: ad.from < '2026-12-16' ? todayStr : '2027-04-01',
                 dateTo: ad.from < '2026-12-16' ? '2026-12-15' : '2027-10-31',
-                values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
+                values: buildAcHardCloseValues()
               });
             }
           }
@@ -513,6 +518,82 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
           }
         }
         calDayMapById.set(idNum, dayMap);
+      }
+    }
+
+    // 🛡️ AUDIT FULL-SEASON TARIFFE AC SU TUTTE E 3 LE STRUTTURE (OGNI SINGOLO GIORNO FINO AL 2027-10-31)
+    for (const ci of liveCalendarItems) {
+      const idNum = Number(ci?.id);
+      if (!idNum) continue;
+      const name = String(ci?.name || `Rate #${idNum}`);
+      const dayMap = calDayMapById.get(idNum);
+      if (!dayMap) continue;
+
+      if (fullyClosedIds.has(idNum)) {
+        const openDates: string[] = [];
+        for (const [dStr, dObj] of dayMap.entries()) {
+          if (dStr < todayStr || dStr > endSeasonStr) continue;
+          const isClosed = dObj?.stopSells === true || dObj?.closed === true;
+          if (!isClosed) openDates.push(dStr);
+        }
+        if (openDates.length > 0 && !flaggedClosedAcSpotIds.has(idNum)) {
+          openDates.sort();
+          recordHealedAcTarget(idNum, name, openDates[0]);
+          anomalies.push({
+            id: idNum,
+            name,
+            issue: `Tariffa AC spenta risultava APERTA su ${openDates.length} date stagionali (es. ${openDates.slice(0, 3).join(', ')})`,
+            date: openDates[0]
+          });
+          healPayload.push({
+            room: idNum,
+            dateFrom: todayStr,
+            dateTo: endSeasonStr,
+            values: buildAcHardCloseValues()
+          });
+        }
+      } else if (agodaBungalowAcIds.has(idNum)) {
+        const openPreHigh: string[] = [];
+        const openPostHigh: string[] = [];
+        for (const [dStr, dObj] of dayMap.entries()) {
+          if (dStr < todayStr || dStr > endSeasonStr || isAgodaHighSeasonDate(dStr)) continue;
+          const isClosed = dObj?.stopSells === true || dObj?.closed === true;
+          if (isClosed) continue;
+          if (dStr < '2026-12-16') openPreHigh.push(dStr);
+          else if (dStr > '2027-03-31') openPostHigh.push(dStr);
+        }
+        if (openPreHigh.length > 0 && !flaggedAgodaPreHighIds.has(idNum)) {
+          openPreHigh.sort();
+          recordHealedAcTarget(idNum, name, openPreHigh[0]);
+          anomalies.push({
+            id: idNum,
+            name,
+            issue: `Agoda AC Bungalow risultava APERTA prima della High Season su ${openPreHigh.length} date (es. ${openPreHigh.slice(0, 3).join(', ')})`,
+            date: openPreHigh[0]
+          });
+          healPayload.push({
+            room: idNum,
+            dateFrom: todayStr,
+            dateTo: '2026-12-15',
+            values: buildAcHardCloseValues()
+          });
+        }
+        if (openPostHigh.length > 0 && !flaggedAgodaPostHighIds.has(idNum)) {
+          openPostHigh.sort();
+          recordHealedAcTarget(idNum, name, openPostHigh[0]);
+          anomalies.push({
+            id: idNum,
+            name,
+            issue: `Agoda AC Bungalow risultava APERTA dopo la High Season su ${openPostHigh.length} date (es. ${openPostHigh.slice(0, 3).join(', ')})`,
+            date: openPostHigh[0]
+          });
+          healPayload.push({
+            room: idNum,
+            dateFrom: '2027-04-01',
+            dateTo: endSeasonStr,
+            values: buildAcHardCloseValues()
+          });
+        }
       }
     }
 
@@ -1050,23 +1131,80 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   const uniqueHealList = Array.from(uniqueHealMap.values());
 
   let healedCount = 0;
+  const stillOpenAfterHeal: Array<{ id: number; name: string; date: string }> = [];
   if (uniqueHealList.length > 0) {
-    console.info(`[Resort Sentinel] 🚨 Rilevate ${anomalies.length} anomalie. Avvio Auto-Guarigione per ${uniqueHealList.length} blocchi tariffe/minStay...`);
+    console.info(`[Resort Sentinel] 🚨 Rilevate ${anomalies.length} anomalie. Avvio Auto-Guarigione a 2 Wave per ${uniqueHealList.length} blocchi tariffe/minStay...`);
     const BATCH_SIZE = 200;
-    const chunks: any[][] = [];
-    for (let i = 0; i < uniqueHealList.length; i += BATCH_SIZE) {
-      chunks.push(uniqueHealList.slice(i, i + BATCH_SIZE));
+    const { wave1: phase1Items, wave2: phase2Items } = splitPayloadIntoAcWaves(uniqueHealList);
+    const orderedPhases = [phase1Items, phase2Items].filter(p => p.length > 0);
+
+    for (let pIdx = 0; pIdx < orderedPhases.length; pIdx++) {
+      if (pIdx > 0) {
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+      const phaseItems = orderedPhases[pIdx];
+      const chunks: any[][] = [];
+      for (let i = 0; i < phaseItems.length; i += BATCH_SIZE) {
+        chunks.push(phaseItems.slice(i, i + BATCH_SIZE));
+      }
+      const { succeededItems } = await postOctorateCalendarBulkWithRetry(headers, chunks, {
+        interBatchDelayMs: 1200,
+        quotaRetryDelayMs: 2500,
+        maxQuotaRetries: 2,
+        logPrefix: `[Resort Sentinel][Wave ${pIdx + 1}]`
+      });
+      healedCount += succeededItems;
     }
-    const { succeededItems } = await postOctorateCalendarBulkWithRetry(headers, chunks, {
-      interBatchDelayMs: 1200,
-      quotaRetryDelayMs: 2500,
-      maxQuotaRetries: 2,
-      logPrefix: '[Resort Sentinel]'
-    });
-    healedCount = succeededItems;
+
     if (healedCount > 0) {
       clearOctorateGridCache();
       console.info(`[Resort Sentinel] ✅ Auto-Guarigione completata: ${healedCount}/${uniqueHealList.length} blocchi risigillati/aggiornati su Octorate.`);
+
+      // 🔍 VERIFICA POST-CHIUSURA (READ-BACK) per certificare che le tariffe AC riparate risultino effettivamente chiuse
+      if (healedAcTargets.size > 0) {
+        try {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          const datesByStructure = new Map<string, Set<string>>();
+          for (const [acId, info] of healedAcTargets.entries()) {
+            const structId = getOctorateStructureByRoomId(acId).id;
+            let dateSet = datesByStructure.get(structId);
+            if (!dateSet) {
+              dateSet = new Set<string>();
+              datesByStructure.set(structId, dateSet);
+            }
+            for (const d of Array.from(info.sampleDates).slice(0, 2)) {
+              dateSet.add(d);
+            }
+          }
+
+          for (const [structId, dateSet] of datesByStructure.entries()) {
+            for (const checkDate of dateSet) {
+              for (let page = 0; page < 25; page++) {
+                const verifyUrl = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?dateFrom=${checkDate}&dateTo=${checkDate}&size=50&page=${page}`;
+                const vRes = await fetch(verifyUrl, { headers });
+                if (!vRes.ok) break;
+                const vJson = await vRes.json();
+                const vItems = Array.isArray(vJson) ? vJson : (vJson?.data || vJson?.calendar || []);
+                if (!vItems.length) break;
+
+                for (const vit of vItems) {
+                  const vid = Number(vit?.id);
+                  const target = healedAcTargets.get(vid);
+                  if (!target || !target.sampleDates.has(checkDate)) continue;
+                  const vDay = Array.isArray(vit?.days) ? vit.days[0] : null;
+                  const vClosed = vDay?.stopSells === true || vDay?.closed === true;
+                  if (!vClosed && !stillOpenAfterHeal.some(s => s.id === vid && s.date === checkDate)) {
+                    stillOpenAfterHeal.push({ id: vid, name: target.name, date: checkDate });
+                  }
+                }
+                if (vItems.length < 50) break;
+              }
+            }
+          }
+        } catch (readBackErr) {
+          console.warn('[Resort Sentinel] Read-back post-heal verification warning:', readBackErr);
+        }
+      }
     }
   }
 
@@ -1158,7 +1296,8 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       : `⚠️ Rilevate ${anomalies.length} anomalie: ${healedCount} blocchi/tariffe sono stati auto-riparati e risigillati immediatamente su Octorate.`,
     dynamicMinStay: dynamicMinStayResult,
     lastMinute: lastMinuteResult,
-    otaConnections: otaConnectionsResult
+    otaConnections: otaConnectionsResult,
+    ...(stillOpenAfterHeal.length > 0 ? { stillOpenAfterHeal } : {})
   };
 
   // -------------------------------------------------------------
@@ -1195,8 +1334,13 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     if (!allClear) {
       const anomalyLines = anomalies.slice(0, 5).map(a => `• <b>${a.name}</b> (${a.id}): ${a.issue}`).join('\n');
       const extraNotice = anomalies.length > 5 ? `\n<i>...e altre ${anomalies.length - 5} anomalie rilevate.</i>` : '';
+      const readBackLine = stillOpenAfterHeal.length > 0
+        ? `\n🚨 <b>VERIFICA POST-CHIUSURA FALLITA:</b> ${stillOpenAfterHeal.length} tariffe AC risultano <b>ANCORA APERTE</b> dopo la rilettura (possibile ereditarietà R attiva sul portale Octorate): ${stillOpenAfterHeal.slice(0, 5).map(s => `${s.name} (#${s.id}, ${s.date})`).join(', ')} — scollegare l'ereditarietà Restrizioni su Octorate!`
+        : (healedAcTargets.size > 0 && healedCount > 0
+            ? `\n🔍 <b>Verifica post-chiusura (read-back):</b> tutte le ${healedAcTargets.size} tariffe AC risultano effettivamente <b>CHIUSE</b> su Octorate.`
+            : '');
       const actionLine = healedCount > 0
-        ? `🛠️ <b>Azione Eseguita:</b> L'Auto-Healer ha inviato l'aggiornamento a Octorate (${healedCount} blocchi aggiornati).\n✅ <b>Stato Attuale:</b> Le falle sono state sanate e tutte le OTA sono ora protette e allineate.`
+        ? `🛠️ <b>Azione Eseguita:</b> L'Auto-Healer ha inviato l'aggiornamento a Octorate (${healedCount} blocchi aggiornati).\n✅ <b>Stato Attuale:</b> ${stillOpenAfterHeal.length > 0 ? 'Alcune tariffe richiedono scollegamento ereditarietà su Octorate!' : 'Le falle sono state sanate e tutte le OTA sono ora protette e allineate.'}${readBackLine}`
         : `⚠️ <b>Attenzione:</b> L'Auto-Healer non ha potuto completare il push su Octorate (0 blocchi aggiornati). Verificare subito manualmente!`;
       const alertMsg = `🚨 <b>RESORT SENTINEL — ANOMALIA RILEVATA</b>\n\n` +
         `Rilevate le seguenti discrepanze su Octorate:\n${anomalyLines}${extraNotice}\n\n` +
@@ -1205,7 +1349,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
         `${otaSectionStr}\n\n` +
         `${actionLine}`;
       await sendDepartmentTelegramMessage('village', alertMsg, { topic: 'ALERTS_OVERBOOKING', isCritical: true });
-    } else if (options?.forceReport || allClear) {
+    } else if (!options?.alertOnly && (options?.forceReport || allClear)) {
       const okMsg = `🛡️ <b>FPV RESORT SENTINEL — REPORT DI CONFORMITÀ GLOBALE</b>\n\n` +
         `✅ <b>1. SACRO GRAAL & TARIFFE DERIVATE OTA</b>\n` +
         `• Tariffe AC (7d/14d/bnb & Airbnb AC): <b>100% Blindate in Stop-Sell</b>\n` +
@@ -1247,11 +1391,12 @@ export async function handleResortSentinel(req: VercelRequest, res: VercelRespon
 
   try {
     const isCron = req.headers['x-vercel-cron'] === '1' || req.query?.cron === '1';
-    const forceReport = req.query?.report === '1' || req.body?.report === true || isCron;
+    const alertOnly = req.query?.alertOnly === '1' || req.query?.alert_only === '1' || req.body?.alertOnly === true;
+    const forceReport = alertOnly ? false : (req.query?.report === '1' || req.body?.report === true || isCron);
     const sendTelegram = req.query?.notify !== '0' && req.body?.notify !== false;
 
-    console.info(`[handleResortSentinel] Avvio audit (Cron: ${isCron}, Report: ${forceReport})...`);
-    const audit = await runResortSentinelAudit({ sendTelegram, forceReport });
+    console.info(`[handleResortSentinel] Avvio audit (Cron: ${isCron}, Report: ${forceReport}, AlertOnly: ${alertOnly})...`);
+    const audit = await runResortSentinelAudit({ sendTelegram, forceReport, alertOnly });
 
     return res.status(200).json({
       success: true,

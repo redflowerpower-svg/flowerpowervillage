@@ -427,10 +427,11 @@ export async function sealLockedRoomRangeOnOctorate(params: {
 }
 
 /**
- * Catalogo globale dei 207 Product ID Octorate (strutture 366879 e 807324)
+ * Catalogo globale dei Product ID Octorate di tutte e 3 le strutture (366879, 807324, 619403)
  * per la blindatura post-stagione continua.
  */
-export const ALL_OCTORATE_PRODUCT_IDS: number[] = [
+export const ALL_OCTORATE_PRODUCT_IDS: number[] = Array.from(new Set([
+  ...LOCKABLE_ROOMS.flatMap(r => r.productIds),
   960411, 960412, 960409, 960410, 960407, 960408, 960405, 960406, 960403, 960404,
   960401, 960402, 960399, 960400, 960397, 960398, 960427, 960428, 960425, 960426,
   960423, 960424, 960421, 960422, 960419, 960420, 960417, 960418, 960415, 960416,
@@ -452,7 +453,7 @@ export const ALL_OCTORATE_PRODUCT_IDS: number[] = [
   495580, 495575, 916816, 495587, 495980, 495979, 495978, 495593, 495976, 529781,
   529783, 529784, 495982, 529788, 529773, 495609, 529778, 529780, 921868, 496002,
   496001, 529801, 496010, 529792, 496009, 495549, 494840
-];
+]));
 
 const PERPETUAL_CLOSURE_LOCK_ID = 'post_season_perpetual_closure_lock_v1';
 const PERPETUAL_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 giorni cooldown

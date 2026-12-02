@@ -10,7 +10,13 @@ import {
   REAL_PRODUCT_IDS,
   TEST_PRODUCTS_BY_PLAN,
   TEST_PRODUCT_IDS,
-  MOTHER_ACCOMMODATION_IDS
+  MOTHER_ACCOMMODATION_IDS,
+  PERMANENTLY_CLOSED_AC_RATE_IDS,
+  REAL_AIRBNB_AC_RATE_IDS,
+  REAL_AIRBNB_FAN_RATE_IDS,
+  buildAcHardCloseValues,
+  splitPayloadIntoAcWaves,
+  validateRestrictionWritePayload
 } from "../_helpers/octorate-catalog.js";
 export {
   isTestProduct,
@@ -21,6 +27,7 @@ export {
   MOTHER_ACCOMMODATION_IDS
 };
 import { getActiveJungleSource } from "../_helpers/octorate-jungle-mirror.js";
+import { postOctorateCalendarBulkWithRetry } from "../_helpers/octorate-client.js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
@@ -159,33 +166,30 @@ export async function handleUpdateRestriction(req: VercelRequest, res: VercelRes
         if (isTabulaRasa) {
           // 🧹 FASE 0: Tabula Rasa di reset stagionale esplicito (01/10/2026 - 31/10/2027)
           // NOTA: minStay è tassativamente escluso dal reset automatico perché gestito dalla corsia dedicata
-          const resetValues: any = {};
-          if (resetPreferences?.stopSells) resetValues.stopSells = false;
-          if (resetPreferences?.closed) resetValues.closed = false;
-          if (resetPreferences?.closedArrival) resetValues.closedArrival = false;
-          if (resetPreferences?.closedDeparture) resetValues.closedDeparture = false;
-
-          if (Object.keys(resetValues).length > 0) {
+          // Se il piano è stopsell o appartiene a una tariffa AC permanentemente chiusa, NON inviare mai stopSells: false prima della chiusura!
+          const forceHardClose = strategy === 'stopsell' || stopSell || PERMANENTLY_CLOSED_AC_RATE_IDS.has(Number(roomId));
+          if (forceHardClose) {
             bulkPayload.push({
               room: roomId,
               dateFrom: dateFrom || '2026-10-01',
               dateTo: dateTo || '2027-10-31',
-              values: resetValues
+              values: buildAcHardCloseValues()
             });
-          }
+          } else {
+            const resetValues: any = {};
+            if (resetPreferences?.stopSells) resetValues.stopSells = false;
+            if (resetPreferences?.closed) resetValues.closed = false;
+            if (resetPreferences?.closedArrival) resetValues.closedArrival = false;
+            if (resetPreferences?.closedDeparture) resetValues.closedDeparture = false;
 
-          if (strategy === 'stopsell' || stopSell) {
-            bulkPayload.push({
-              room: roomId,
-              dateFrom: dateFrom || '2026-10-01',
-              dateTo: dateTo || '2027-10-31',
-              values: {
-                stopSells: true,
-                closed: true,
-                closedArrival: true,
-                closedDeparture: true
-              }
-            });
+            if (Object.keys(resetValues).length > 0) {
+              bulkPayload.push({
+                room: roomId,
+                dateFrom: dateFrom || '2026-10-01',
+                dateTo: dateTo || '2027-10-31',
+                values: resetValues
+              });
+            }
           }
         } else if (strategy === 'minstay' || (minStayNum !== null && minStayNum > 0)) {
           // 🌙 GESTIONE NOTTI MINIME (MIN STAY) SULLA TARIFFA MADRE
@@ -206,12 +210,7 @@ export async function handleUpdateRestriction(req: VercelRequest, res: VercelRes
               room: roomId,
               dateFrom,
               dateTo,
-              values: {
-                stopSells: true,
-                closed: true,
-                closedArrival: true,
-                closedDeparture: true
-              }
+              values: buildAcHardCloseValues()
             });
           } else {
             // 🟢 APERTURA STANDARD (da dateFrom a dateTo)
@@ -247,31 +246,78 @@ export async function handleUpdateRestriction(req: VercelRequest, res: VercelRes
         }
       }
 
-      const bulkUrl = 'https://api.octorate.com/connect/rest/v1/calendar/bulk';
-      const bulkRes = await fetch(bulkUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(bulkPayload)
-      });
-
-      const bulkText = await bulkRes.text();
-
-      if (!bulkRes.ok) {
-        return res.status(bulkRes.status).json({
-          error: `Octorate API call failed: ${bulkText.slice(0, 150)}`
+      // 🛡️ FIREWALL SERVER-SIDE: blocca qualsiasi tentativo di aprire tariffe AC permanentemente chiuse
+      const firewallCheck = validateRestrictionWritePayload(bulkPayload);
+      if (!firewallCheck.ok) {
+        console.warn('[update-restriction] 🛡️ AC_FIREWALL_BLOCKED:', JSON.stringify(firewallCheck.violations.slice(0, 5)));
+        return res.status(403).json({
+          success: false,
+          error: 'AC_FIREWALL_BLOCKED: Impossibile aprire tariffe AC permanentemente chiuse.',
+          violations: firewallCheck.violations
         });
       }
 
-      let bulkJson = null;
-      try {
-        bulkJson = JSON.parse(bulkText);
-      } catch (e) {
-        // Ok if empty response
+      const { wave1, wave2 } = splitPayloadIntoAcWaves(bulkPayload);
+      const sendBulkChunk = async (payloadChunk: any[]) => {
+        const bulkUrl = 'https://api.octorate.com/connect/rest/v1/calendar/bulk';
+        const bulkRes = await fetch(bulkUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payloadChunk)
+        });
+        const bulkText = await bulkRes.text();
+        let bulkJson: any = null;
+        try {
+          bulkJson = JSON.parse(bulkText);
+        } catch {
+          // Ok if empty response
+        }
+        return { bulkRes, bulkText, bulkJson };
+      };
+
+      const orderedWaves = (strategy === 'stopsell' || stopSell)
+        ? [wave1, wave2].filter(w => w.length > 0)
+        : [bulkPayload];
+
+      for (let wIdx = 0; wIdx < orderedWaves.length; wIdx++) {
+        if (wIdx > 0) {
+          await new Promise(resolve => setTimeout(resolve, 1200));
+        }
+        const { bulkRes, bulkText, bulkJson } = await sendBulkChunk(orderedWaves[wIdx]);
+
+        if (!bulkRes.ok) {
+          return res.status(bulkRes.status).json({
+            error: `Octorate API call failed: ${bulkText.slice(0, 150)}`
+          });
+        }
+
+        if (bulkJson && (bulkJson.error || bulkJson.success === false)) {
+          return res.status(400).json({
+            error: bulkJson.error || bulkJson.message || 'Aggiornamento restrizioni rifiutato da Octorate'
+          });
+        }
       }
 
-      if (bulkJson && (bulkJson.error || bulkJson.success === false)) {
-        return res.status(400).json({
-          error: bulkJson.error || bulkJson.message || 'Aggiornamento restrizioni rifiutato da Octorate'
+      // 🔒 AUTO-RE-SEAL AIRBNB AC: dopo ogni aggiornamento su AirBnB Fan, risigilla AirBnB AC in Wave 2
+      const touchesAirbnbFan =
+        !testOnly &&
+        !isMinStay &&
+        !stopSell &&
+        (planKey === 'airbnb' || roomsToUpdate.some((id) => REAL_AIRBNB_FAN_RATE_IDS.has(Number(id))));
+
+      if (touchesAirbnbFan && REAL_AIRBNB_AC_RATE_IDS.length > 0) {
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        const resealPayload = REAL_AIRBNB_AC_RATE_IDS.map((acId) => ({
+          room: acId,
+          dateFrom: todayStr,
+          dateTo: '2027-10-31',
+          values: buildAcHardCloseValues()
+        }));
+        await postOctorateCalendarBulkWithRetry(headers, [resealPayload], {
+          interBatchDelayMs: 1200,
+          quotaRetryDelayMs: 2500,
+          maxQuotaRetries: 2,
+          logPrefix: '[update-restriction][AIRBNB-AC-RESEAL]'
         });
       }
 
