@@ -194,13 +194,17 @@ interface ResortAdminState {
   recalculateLastMinuteItems: () => void;
   autoAdvanceDailyLastMinute: () => Promise<void>;
 
-  // Standard Rates OTA Automation State & Actions
+  // Standard Rates OTA Automation State & Actions (Cloud 24/7 via Supabase + Resort Sentinel)
   standardProtectionActive: boolean;
   standardProtectionExecutionMode: DiscountExecutionMode;
   standardSeasonStartDate: string;
   standardSeasonEndDate: string;
   standardDaysTriggerLimit: number;
   standardDaysOpenDuration: number;
+  standardReducePeakMinStay: boolean;
+  standardReducedPeakMinStayNights: number;
+  standardProtectionCloudLoaded: boolean;
+  standardProtectionCloudUpdatedAt: string | null;
   standardProtectionRunning: boolean;
   standardProtectionExecuting: boolean;
   standardProtectionResetting: boolean;
@@ -213,7 +217,10 @@ interface ResortAdminState {
   setStandardSeasonEndDate: (date: string) => void;
   setStandardDaysTriggerLimit: (days: number) => void;
   setStandardDaysOpenDuration: (days: number) => void;
-  executeStandardProtectionStrategy: (resetToOpen?: boolean) => Promise<void>;
+  setStandardReducePeakMinStay: (enabled: boolean) => void;
+  setStandardReducedPeakMinStayNights: (nights: number) => void;
+  loadStandardOtaConfigFromCloud: () => Promise<void>;
+  executeStandardProtectionStrategy: (resetToSacredGrail?: boolean) => Promise<void>;
   autoAdvanceDailyStandardProtection: () => Promise<void>;
   saveStandardRatesSnapshot: () => void;
   rollbackStandardRatesSnapshot: () => { success: boolean; message: string };
@@ -402,13 +409,17 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
   seasonDownloadProgress: 0,
   seasonDownloadMessage: '',
 
-  // Standard Rates OTA Automation State (Persistent in localStorage)
-  standardProtectionActive: typeof window !== 'undefined' ? (localStorage.getItem('fp_standard_active') === 'true') : false,
-  standardProtectionExecutionMode: typeof window !== 'undefined' ? ((localStorage.getItem('fp_standard_mode') as DiscountExecutionMode) || 'test_bungalows') : 'test_bungalows',
-  standardSeasonStartDate: typeof window !== 'undefined' ? (localStorage.getItem('fp_standard_season_start') || '2026-12-15') : '2026-12-15',
-  standardSeasonEndDate: typeof window !== 'undefined' ? (localStorage.getItem('fp_standard_season_end') || '2027-03-31') : '2027-03-31',
-  standardDaysTriggerLimit: typeof window !== 'undefined' ? (Number(localStorage.getItem('fp_standard_trigger')) || 15) : 15,
-  standardDaysOpenDuration: typeof window !== 'undefined' ? (Number(localStorage.getItem('fp_standard_open_duration')) || 10) : 10,
+  // Standard Rates OTA Automation State (Cloud-Synced via Supabase + Resort Sentinel 24/7)
+  standardProtectionActive: false,
+  standardProtectionExecutionMode: 'production',
+  standardSeasonStartDate: '2026-12-16',
+  standardSeasonEndDate: '2027-03-31',
+  standardDaysTriggerLimit: 15,
+  standardDaysOpenDuration: 10,
+  standardReducePeakMinStay: false,
+  standardReducedPeakMinStayNights: 3,
+  standardProtectionCloudLoaded: false,
+  standardProtectionCloudUpdatedAt: null,
   standardProtectionRunning: false,
   standardProtectionExecuting: false,
   standardProtectionResetting: false,
@@ -416,80 +427,141 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
   standardProtectionUpdates: [],
 
   setStandardProtectionActive: (active: boolean) => {
-    if (typeof window !== 'undefined') localStorage.setItem('fp_standard_active', String(active));
     set({ standardProtectionActive: active });
   },
   setStandardProtectionExecutionMode: (mode: DiscountExecutionMode) => {
-    if (typeof window !== 'undefined') localStorage.setItem('fp_standard_mode', mode);
     set({ standardProtectionExecutionMode: mode });
   },
   setStandardSeasonStartDate: (date: string) => {
-    if (typeof window !== 'undefined') localStorage.setItem('fp_standard_season_start', date);
     set({ standardSeasonStartDate: date });
   },
   setStandardSeasonEndDate: (date: string) => {
-    if (typeof window !== 'undefined') localStorage.setItem('fp_standard_season_end', date);
     set({ standardSeasonEndDate: date });
   },
   setStandardDaysTriggerLimit: (days: number) => {
-    if (typeof window !== 'undefined') localStorage.setItem('fp_standard_trigger', String(days));
-    set({ standardDaysTriggerLimit: days });
+    set({ standardDaysTriggerLimit: Math.max(1, Math.min(60, Math.round(days || 15))) });
   },
   setStandardDaysOpenDuration: (days: number) => {
-    if (typeof window !== 'undefined') localStorage.setItem('fp_standard_open_duration', String(days));
-    set({ standardDaysOpenDuration: days });
+    set({ standardDaysOpenDuration: Math.max(0, Math.min(30, Math.round(days ?? 10))) });
+  },
+  setStandardReducePeakMinStay: (enabled: boolean) => {
+    set({ standardReducePeakMinStay: Boolean(enabled) });
+  },
+  setStandardReducedPeakMinStayNights: (nights: number) => {
+    set({ standardReducedPeakMinStayNights: Math.max(2, Math.min(5, Math.round(nights || 3))) });
   },
 
-  executeStandardProtectionStrategy: async (resetToOpen: boolean = false) => {
+  loadStandardOtaConfigFromCloud: async () => {
+    try {
+      const res = await fetch('/api/resort-sentinel?action=standard-ota-config');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success && data?.config) {
+        const cfg = data.config;
+        set({
+          standardProtectionActive: Boolean(cfg.enabled),
+          standardProtectionExecutionMode: 'production',
+          standardSeasonStartDate: cfg.seasonStartDate || '2026-12-16',
+          standardSeasonEndDate: cfg.seasonEndDate || '2027-03-31',
+          standardDaysTriggerLimit: Number(cfg.openDays ?? 15),
+          standardDaysOpenDuration: Number(cfg.onlyCheckOutDays ?? 10),
+          standardReducePeakMinStay: Boolean(cfg.reducePeakMinStay5to3),
+          standardReducedPeakMinStayNights: Number(cfg.reducedPeakMinStayNights ?? 3),
+          standardProtectionCloudLoaded: true,
+          standardProtectionCloudUpdatedAt: cfg.updatedAt || null
+        });
+      }
+    } catch (err) {
+      console.warn('[useResortAdminStore] Impossibile caricare configurazione cloud Standard OTA:', err);
+    }
+  },
+
+  executeStandardProtectionStrategy: async (resetToSacredGrail: boolean = false) => {
     const {
+      standardProtectionActive,
       standardSeasonStartDate,
       standardSeasonEndDate,
       standardDaysTriggerLimit,
       standardDaysOpenDuration,
-      standardProtectionExecutionMode,
-      octorateDetails
+      standardReducePeakMinStay,
+      standardReducedPeakMinStayNights
     } = get();
 
-    if (resetToOpen) {
+    if (resetToSacredGrail) {
       set({ standardProtectionResetting: true, standardProtectionRunning: true });
     } else {
       set({ standardProtectionExecuting: true, standardProtectionRunning: true });
     }
 
-    const calculatedUpdates = calculateStandardProtectionUpdates({
-      seasonStartDate: standardSeasonStartDate,
-      seasonEndDate: standardSeasonEndDate,
-      daysTriggerLimit: standardDaysTriggerLimit,
-      daysOpenDuration: standardDaysOpenDuration,
-      executionMode: standardProtectionExecutionMode
-    });
+    const nextEnabled = resetToSacredGrail ? false : standardProtectionActive;
+    const nextReduceMinStay = resetToSacredGrail ? false : standardReducePeakMinStay;
 
     try {
-      const result = await updateStandardProtectionStrategy(
-        octorateDetails?.structureId || '366879',
-        standardSeasonStartDate,
-        standardSeasonEndDate,
-        standardDaysTriggerLimit,
-        standardDaysOpenDuration,
-        standardProtectionExecutionMode,
-        resetToOpen
-      );
+      const res = await fetch('/api/resort-sentinel?action=standard-ota-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'standard-ota-config',
+          config: {
+            enabled: nextEnabled,
+            seasonStartDate: standardSeasonStartDate,
+            seasonEndDate: standardSeasonEndDate,
+            openDays: standardDaysTriggerLimit,
+            onlyCheckOutDays: standardDaysOpenDuration,
+            reducePeakMinStay5to3: nextReduceMinStay,
+            reducedPeakMinStayNights: standardReducedPeakMinStayNights
+          },
+          applyNow: true,
+          syncMinStay: true,
+          updatedBy: 'admin_dashboard'
+        })
+      });
 
-      const newActiveState = !resetToOpen;
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('fp_standard_active', String(newActiveState));
-        if (newActiveState) {
-          localStorage.setItem('fp_standard_protection_sync_date', toThailandDateStr(new Date()));
-        }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Errore durante il salvataggio e la sincronizzazione su Octorate');
+      }
+
+      const applied = data.applied || {};
+      const cfg = data.config || {};
+      const summaryParts: string[] = [];
+      if (resetToSacredGrail) {
+        summaryParts.push(
+          `🔄 Sacro Graal ripristinato su Octorate (${applied.standard7dBlocksSent ?? 0} blocchi su ${applied.standard7dRoomsCount ?? 18} alloggi).`
+        );
+      } else {
+        summaryParts.push(
+          cfg.enabled
+            ? `✅ Finestra Standard 7d ATTIVA in Cloud 24/7 (${cfg.openDays}gg aperti + ${cfg.onlyCheckOutDays}gg Only Check-Out · ${applied.standard7dBlocksSent ?? 0} blocchi inviati su ${applied.standard7dRoomsCount ?? 18} alloggi).`
+            : `✅ Standard 7d mantenuta chiusa (Sacro Graal · ${applied.standard7dBlocksSent ?? 0} blocchi verificati).`
+        );
+      }
+
+      if (applied.minStayBlocksSent > 0) {
+        summaryParts.push(
+          cfg.reducePeakMinStay5to3
+            ? `MinStay Peak ridotto 5➔${cfg.reducedPeakMinStayNights} notti (${applied.minStayBlocksSent} blocchi aggiornati).`
+            : `MinStay Peak ripristinato a 5 notti (${applied.minStayBlocksSent} blocchi aggiornati).`
+        );
+      } else if (cfg.reducePeakMinStay5to3) {
+        summaryParts.push(`MinStay Peak 5➔${cfg.reducedPeakMinStayNights} notti attivo e già allineato.`);
       }
 
       set({
         standardProtectionRunning: false,
         standardProtectionExecuting: false,
         standardProtectionResetting: false,
-        standardProtectionResult: result,
-        standardProtectionUpdates: calculatedUpdates,
-        standardProtectionActive: newActiveState
+        standardProtectionActive: Boolean(cfg.enabled),
+        standardReducePeakMinStay: Boolean(cfg.reducePeakMinStay5to3),
+        standardReducedPeakMinStayNights: Number(cfg.reducedPeakMinStayNights ?? standardReducedPeakMinStayNights),
+        standardProtectionCloudLoaded: true,
+        standardProtectionCloudUpdatedAt: cfg.updatedAt || new Date().toISOString(),
+        standardProtectionResult: {
+          success: true,
+          message: summaryParts.join(' '),
+          dateUpdated: cfg.updatedAt || new Date().toISOString(),
+          details: data
+        }
       });
     } catch (err: any) {
       set({
@@ -506,66 +578,27 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
   },
 
   autoAdvanceDailyStandardProtection: async () => {
+    // Lo scorrimento giornaliero gira 100% lato server sul cron notturno Resort Sentinel.
+    // Lato Dashboard ci limitiamo ad idratare lo stato aggiornato da Supabase senza inviare push duplicati.
+    await get().loadStandardOtaConfigFromCloud();
+  },
+
+  saveStandardRatesSnapshot: () => {
     const {
-      standardProtectionActive,
-      standardProtectionExecutionMode,
       standardSeasonStartDate,
       standardSeasonEndDate,
       standardDaysTriggerLimit,
       standardDaysOpenDuration,
-      octorateDetails,
-      standardProtectionRunning
+      standardReducePeakMinStay,
+      standardReducedPeakMinStayNights
     } = get();
-
-    if (!standardProtectionActive || standardProtectionExecutionMode === 'simulation' || standardProtectionRunning) {
-      return;
-    }
-
-    const todayStr = toThailandDateStr(new Date());
-    const lastSyncDate = typeof window !== 'undefined' ? localStorage.getItem('fp_standard_protection_sync_date') : '';
-
-    if (todayStr && todayStr !== lastSyncDate) {
-      console.log(`[useResortAdminStore] 🔄 Daily Auto-Advance detected: Shifting Standard 7d OTA window for ${todayStr} (Last sync: ${lastSyncDate})`);
-      try {
-        const res = await updateStandardProtectionStrategy(
-          octorateDetails?.structureId || '366879',
-          standardSeasonStartDate,
-          standardSeasonEndDate,
-          standardDaysTriggerLimit,
-          standardDaysOpenDuration,
-          standardProtectionExecutionMode,
-          false
-        );
-
-        if (res.success) {
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('fp_standard_protection_sync_date', todayStr);
-          }
-          set({
-            standardProtectionResult: res,
-            standardProtectionUpdates: calculateStandardProtectionUpdates({
-              seasonStartDate: standardSeasonStartDate,
-              seasonEndDate: standardSeasonEndDate,
-              daysTriggerLimit: standardDaysTriggerLimit,
-              daysOpenDuration: standardDaysOpenDuration,
-              executionMode: standardProtectionExecutionMode
-            })
-          });
-          console.log(`[useResortAdminStore] ✅ Daily Auto-Advance sync for Standard 7d OTA completed for ${todayStr}`);
-        }
-      } catch (e: any) {
-        console.error('[useResortAdminStore] ❌ Daily Auto-Advance Standard 7d OTA sync error:', e);
-      }
-    }
-  },
-
-  saveStandardRatesSnapshot: () => {
-    const { standardSeasonStartDate, standardSeasonEndDate, standardDaysTriggerLimit, standardDaysOpenDuration } = get();
     const snapshot = {
       startDate: standardSeasonStartDate,
       endDate: standardSeasonEndDate,
       triggerLimit: standardDaysTriggerLimit,
       openDuration: standardDaysOpenDuration,
+      reducePeakMinStay: standardReducePeakMinStay,
+      reducedPeakMinStayNights: standardReducedPeakMinStayNights,
       savedAt: new Date().toISOString()
     };
     if (typeof window !== 'undefined') {
@@ -581,24 +614,28 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
         const parsed = JSON.parse(raw);
         if (parsed.startDate) get().setStandardSeasonStartDate(parsed.startDate);
         if (parsed.endDate) get().setStandardSeasonEndDate(parsed.endDate);
-        if (parsed.triggerLimit) get().setStandardDaysTriggerLimit(parsed.triggerLimit);
-        if (parsed.openDuration) get().setStandardDaysOpenDuration(parsed.openDuration);
+        if (parsed.triggerLimit !== undefined) get().setStandardDaysTriggerLimit(parsed.triggerLimit);
+        if (parsed.openDuration !== undefined) get().setStandardDaysOpenDuration(parsed.openDuration);
+        if (parsed.reducePeakMinStay !== undefined) get().setStandardReducePeakMinStay(Boolean(parsed.reducePeakMinStay));
+        if (parsed.reducedPeakMinStayNights !== undefined) get().setStandardReducedPeakMinStayNights(parsed.reducedPeakMinStayNights);
         return {
           success: true,
-          message: `⏪ Configurazione di default ripristinata: ${parsed.startDate} ➔ ${parsed.endDate} (Trigger: ${parsed.triggerLimit}gg, Durata: ${parsed.openDuration}gg)`
+          message: `⏪ Default ripristinato: ${parsed.startDate} ➔ ${parsed.endDate} (${parsed.triggerLimit}gg aperti + ${parsed.openDuration}gg Only Check-Out)`
         };
       } catch (e) {
         console.error('[useResortAdminStore] Failed to parse saved standard snapshot:', e);
       }
     }
     // Fallback defaults
-    get().setStandardSeasonStartDate('2026-12-15');
+    get().setStandardSeasonStartDate('2026-12-16');
     get().setStandardSeasonEndDate('2027-03-31');
     get().setStandardDaysTriggerLimit(15);
     get().setStandardDaysOpenDuration(10);
+    get().setStandardReducePeakMinStay(false);
+    get().setStandardReducedPeakMinStayNights(3);
     return {
       success: true,
-      message: '⏪ Configurazione di default ripristinata (15-12-2026 ➔ 31-03-2027, Trigger: 15gg, Durata: 10gg)'
+      message: '⏪ Default ripristinato (16-12-2026 ➔ 31-03-2027 · 15gg aperti + 10gg Only Check-Out · MinStay Peak 3 notti)'
     };
   },
 
@@ -779,8 +816,29 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
           });
         });
       } else {
+        // Assicura che lo stato cloud Peak MinStay 5->3 sia idratato prima di calcolare il MinStay dinamico lato browser
+        if (!get().standardProtectionCloudLoaded) {
+          await get().loadStandardOtaConfigFromCloud();
+        }
+        const {
+          standardReducePeakMinStay,
+          standardDaysTriggerLimit,
+          standardReducedPeakMinStayNights
+        } = get();
         // Calcolo Assoluto basato sulle prenotazioni reali stagionali e disponibilità della griglia in memoria con enabled = true
-        updates = calculateDynamicMinStay(poolToUse, { start: todayISO, end: endISO, enabled: true }, rawOctorateGridItems);
+        updates = calculateDynamicMinStay(
+          poolToUse,
+          { start: todayISO, end: endISO, enabled: true },
+          rawOctorateGridItems,
+          standardReducePeakMinStay
+            ? {
+                enabled: true,
+                todayStr: todayISO,
+                openDays: standardDaysTriggerLimit,
+                reducedMinStay: standardReducedPeakMinStayNights
+              }
+            : undefined
+        );
       }
 
       // Se la modalità è simulation o dynamicMinStayGapFill è false, dryRun = true
