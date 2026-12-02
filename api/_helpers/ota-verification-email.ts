@@ -912,40 +912,40 @@ export async function sendOtaVerificationShield(
   // Notifica Telegram di conferma o fallback copia-incolla per Expedia senza email
   let telegramNotified = false;
   if (!context.skipTelegram) {
-  try {
-    const acSummary =
-      details.acMode === 'included'
-        ? 'A/C Inclusa'
-        : details.acMode === 'pay_per_use'
-          ? 'A/C NON inclusa (a consumo)'
-          : 'Solo Ventilatore (NO A/C)';
-    const bkfSummary = details.breakfastIncluded
-      ? (details.infants > 0 ? `Colazione Inclusa (${details.guests} paganti)` : `Colazione Inclusa (${details.guests})`)
-      : 'Colazione NON inclusa';
-    const tgGuestSummary = details.infants > 0
-      ? `${details.totalPeople} ospiti (${details.guests} paganti + ${details.infants} neonat${details.infants === 1 ? 'o' : 'i'})`
-      : `${details.guests} ospiti`;
+    try {
+      const acSummary =
+        details.acMode === 'included'
+          ? 'A/C Inclusa'
+          : details.acMode === 'pay_per_use'
+            ? 'A/C NON inclusa (a consumo)'
+            : 'Solo Ventilatore (NO A/C)';
+      const bkfSummary = details.breakfastIncluded
+        ? (details.infants > 0 ? `Colazione Inclusa (${details.guests} paganti)` : `Colazione Inclusa (${details.guests})`)
+        : 'Colazione NON inclusa';
+      const tgGuestSummary = details.infants > 0
+        ? `${details.totalPeople} ospiti (${details.guests} paganti + ${details.infants} neonat${details.infants === 1 ? 'o' : 'i'})`
+        : `${details.guests} ospiti`;
 
-    const tgMsg = emailSent
-      ? `🛡️ <b>[SCUDO VERIFICA OTA INVIATO]</b>\n` +
+      const tgMsg = emailSent
+        ? `🛡️ <b>[SCUDO VERIFICA OTA INVIATO]</b>\n` +
         `👤 <b>Ospite:</b> ${escapeHtml(details.guestName)} (<code>#${escapeHtml(details.reservationId)}</code>)\n` +
         `🌐 <b>Canale:</b> ${escapeHtml(details.channelName)} | 🗣️ <b>Lingua:</b> ${details.lang}\n` +
         `🏨 <b>Alloggio:</b> ${escapeHtml(details.roomName)} | 👥 <b>${escapeHtml(tgGuestSummary)}</b>\n` +
         `❄️ <b>${acSummary}</b> | ☕ <b>${bkfSummary}</b>\n` +
         `📧 <b>Inviata a:</b> <code>${escapeHtml(details.guestEmail)}</code>\n` +
         `📝 <b>Nota Octorate:</b> ${noteUpdated ? '✅ Registrata' : '⚠️ Non aggiornata'}`
-      : `⚠️ <b>[SCUDO OTA: NESSUNA EMAIL DA ${escapeHtml(details.channelName.toUpperCase())}]</b>\n` +
+        : `⚠️ <b>[SCUDO OTA: NESSUNA EMAIL DA ${escapeHtml(details.channelName.toUpperCase())}]</b>\n` +
         `👤 <b>Ospite:</b> ${escapeHtml(details.guestName)} (<code>#${escapeHtml(details.reservationId)}</code>)\n` +
         `🏨 <b>Alloggio:</b> ${escapeHtml(details.roomName)} | 👥 <b>${escapeHtml(tgGuestSummary)}</b>\n` +
         `❄️ <b>${acSummary}</b> | ☕ <b>${bkfSummary}</b>\n` +
         `📋 <i>Copia e incolla questo testo nella chat di ${escapeHtml(details.channelName)}:</i>\n\n` +
         `<code>${escapeHtml(content.text.slice(0, 3200))}</code>`;
 
-    const tgRes = await sendDepartmentTelegramMessage('village', tgMsg, { topic: 'NEW_BOOKINGS' });
-    telegramNotified = Boolean(tgRes?.success);
-  } catch (tgErr) {
-    console.warn(`[OTA Shield] Errore notifica Telegram per #${details.reservationId}:`, tgErr);
-  }
+      const tgRes = await sendDepartmentTelegramMessage('village', tgMsg, { topic: 'NEW_BOOKINGS' });
+      telegramNotified = Boolean(tgRes?.success);
+    } catch (tgErr) {
+      console.warn(`[OTA Shield] Errore notifica Telegram per #${details.reservationId}:`, tgErr);
+    }
   }
 
   // Salva chiave deduplica su Supabase

@@ -506,9 +506,9 @@ export function buildPriceSelectionText(selectedKeys: string[]): string {
 
   const selectedBlock = names.length > 0
     ? `\n\n━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `✅ <b>ALLOGGI SELEZIONATI (${names.length}):</b>\n` +
-      names.join('\n') +
-      `\n━━━━━━━━━━━━━━━━━━━━━━`
+    `✅ <b>ALLOGGI SELEZIONATI (${names.length}):</b>\n` +
+    names.join('\n') +
+    `\n━━━━━━━━━━━━━━━━━━━━━━`
     : `\n\n👇 <i>Tocca uno o più alloggi (o un gruppo rapido): quelli attivi diventano <b>🟢✓ IN MAIUSCOLO</b>.</i>`;
 
   return (
@@ -888,10 +888,10 @@ export async function prepareTelegramPricePlan(
   newBasePrice: number
 ): Promise<
   | {
-      ok: true;
-      plan: TelegramPricePlanOutput;
-      octFetch: (url: string, init?: RequestInit) => Promise<Response>;
-    }
+    ok: true;
+    plan: TelegramPricePlanOutput;
+    octFetch: (url: string, init?: RequestInit) => Promise<Response>;
+  }
   | { ok: false; error: string }
 > {
   const todayStr = getThailandTodayStr();
