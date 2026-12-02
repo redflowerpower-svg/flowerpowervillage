@@ -36,6 +36,10 @@ import {
   DynamicMinStayUpdate,
   calculateServerDynamicMinStay
 } from "../_helpers/octorate-minstay.js";
+import {
+  buildPeakMinStayOverride,
+  loadStandardOtaConfig
+} from "../_helpers/octorate-standard-ota-window.js";
 export {
   ALL_ACCOMMODATIONS_MAP,
   DynamicMinStayUpdate,
@@ -606,6 +610,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
 
         const { activeSource: activeJungleSource, switchedAtMs: activeJungleSwitchedAtMs } =
           await getActiveJungleSourceWithMeta(supabaseAdmin);
+        const standardOtaConfig = await loadStandardOtaConfig(supabaseAdmin);
         const nonMirrorBookings = bookingsData.filter(b => !isMirrorReservation(b));
 
         // 🔓 Dopo cancellazione su villa gemella: riapre le date liberate sulla struttura attiva e patcha calendarItems in memoria a latenza zero
@@ -621,7 +626,8 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               checkOutDate: earlyCancelledTwin.checkOut,
               nonMirrorBookings,
               calendarItems,
-              closedLocks: earlyClosedLocks
+              closedLocks: earlyClosedLocks,
+              standardOtaContext: { todayStr: todayISO, config: standardOtaConfig }
             });
             if (reopenRes.blocksSent > 0) {
               clearOctorateGridCache();
@@ -636,7 +642,8 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           nonMirrorBookings,
           { start: todayISO, end: endISO },
           calendarItems,
-          activeJungleSource
+          activeJungleSource,
+          buildPeakMinStayOverride(todayISO, standardOtaConfig)
         );
 
         calculatedUpdatesCount = calculatedUpdates.length;

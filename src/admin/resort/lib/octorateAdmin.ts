@@ -325,10 +325,18 @@ export interface DynamicMinStayUpdate {
  * - Per ogni camera, calcola la distanza in giorni basandosi sul VERO prev_checkout e il VERO next_checkin della prenotazione successiva.
  * - NUOVA REGOLA D'ORO OCTORATE: Le restrizioni (MinStay) colpiscono direttamente gli ID delle tariffe derivate slegate (7d/14d OTA).
  */
+export interface PeakMinStayOverrideFrontend {
+  enabled: boolean;
+  todayStr: string;
+  openDays: number;
+  reducedMinStay?: number;
+}
+
 export function calculateDynamicMinStay(
   bookingsInput?: Array<{ accommodation_name?: string; accommodation_id?: string; check_in: string; check_out: string; status?: string; product?: string; roomName?: string }>,
   dateRange?: { start?: string; end?: string; enabled?: boolean },
-  calendarItems?: any[]
+  calendarItems?: any[],
+  peakMinStayOverride?: PeakMinStayOverrideFrontend
 ): DynamicMinStayUpdate[] {
   const updates: DynamicMinStayUpdate[] = [];
 
@@ -376,6 +384,28 @@ export function calculateDynamicMinStay(
     const parts = isoStr.split('-').map(Number);
     const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + n));
     return d.toISOString().slice(0, 10);
+  }
+
+  const peakOverrideToday = peakMinStayOverride?.enabled
+    ? String(peakMinStayOverride.todayStr || '').slice(0, 10)
+    : '';
+  const peakOverrideEnd = peakOverrideToday
+    ? addDaysISO(peakOverrideToday, Math.max(1, Math.round(peakMinStayOverride?.openDays || 15)))
+    : '';
+  const peakReducedNights = Math.max(2, Math.min(5, Math.round(peakMinStayOverride?.reducedMinStay || 3)));
+
+  function getEffectiveBaselineMinStay(dateStr: string): number {
+    const base = getBaselineMinStay(dateStr);
+    if (
+      peakOverrideToday &&
+      peakOverrideEnd &&
+      base >= 5 &&
+      dateStr >= peakOverrideToday &&
+      dateStr <= peakOverrideEnd
+    ) {
+      return Math.min(base, peakReducedNights);
+    }
+    return base;
   }
 
   // 2b. Integrazione Giorni a Disponibilità 0 / Stop Sell dalla Griglia Octorate (Stato Inventario Reale)
@@ -543,16 +573,17 @@ export function calculateDynamicMinStay(
         if (gapDays > 0) {
           let cur = gapStart;
           let blockStart = cur;
-          let blockMinStay = Math.min(gapDays, getBaselineMinStay(cur));
+          let blockMinStay = Math.min(gapDays, getEffectiveBaselineMinStay(cur));
 
           while (cur < gapEnd) {
-            const baseline = getBaselineMinStay(cur);
+            const baseline = getEffectiveBaselineMinStay(cur);
             const target = Math.min(gapDays, baseline);
 
             if (target !== blockMinStay) {
               const curParts = parseThailandDateParts(cur);
               const prevDayTime = curParts ? Date.UTC(curParts.year, curParts.month - 1, curParts.day - 1) : 0;
               const blockEndInclusive = toThailandDateStr(new Date(prevDayTime));
+              const blockBase = getEffectiveBaselineMinStay(blockStart);
 
               targetIds.forEach(targetId => {
                 updates.push({
@@ -562,7 +593,7 @@ export function calculateDynamicMinStay(
                   dateFrom: blockStart,
                   dateTo: blockEndInclusive,
                   minStay: blockMinStay,
-                  reason: gapDays < getBaselineMinStay(blockStart)
+                  reason: gapDays < blockBase
                     ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
                     : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`
                 });
@@ -583,6 +614,7 @@ export function calculateDynamicMinStay(
 
           const lastDateInclusive = toThailandDateStr(new Date(nextInTime - 86400000));
           if (blockStart <= lastDateInclusive) {
+            const blockBase = getEffectiveBaselineMinStay(blockStart);
             targetIds.forEach(targetId => {
               updates.push({
                 roomTypeId: targetId,
@@ -591,7 +623,7 @@ export function calculateDynamicMinStay(
                 dateFrom: blockStart,
                 dateTo: lastDateInclusive,
                 minStay: blockMinStay,
-                reason: gapDays < getBaselineMinStay(blockStart)
+                reason: gapDays < blockBase
                   ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
                   : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`
               });
@@ -609,10 +641,10 @@ export function calculateDynamicMinStay(
 
       let cur = clampedStart;
       let blockStart = cur;
-      let blockMinStay = getBaselineMinStay(cur);
+      let blockMinStay = getEffectiveBaselineMinStay(cur);
 
       while (cur < clampedEnd) {
-        const target = getBaselineMinStay(cur);
+        const target = getEffectiveBaselineMinStay(cur);
         if (target !== blockMinStay) {
           const blockEndInclusive = addDaysISO(cur, -1);
           targetIds.forEach(targetId => {

@@ -125,6 +125,7 @@ export function ResortDashboard() {
     isDynamicCalculationEnabled,
     setIsDynamicCalculationEnabled,
     standardProtectionActive,
+    standardReducePeakMinStay,
     cachedImportTime,
     loadFromCache,
     saveToCache
@@ -1554,8 +1555,8 @@ export function ResortDashboard() {
             >
               <Bed className="w-4 h-4 text-cyan-400" />
               <span>TARIFFE STANDARD OTA</span>
-              {standardProtectionActive && (
-                <span className="relative flex h-2.5 w-2.5 ml-1" title="Tariffe Standard OTA Attive">
+              {(standardProtectionActive || standardReducePeakMinStay) && (
+                <span className="relative flex h-2.5 w-2.5 ml-1" title="Tariffe Standard OTA / MinStay Peak Attivi">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                 </span>

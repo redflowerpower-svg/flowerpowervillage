@@ -38,6 +38,247 @@ import {
   shouldTwinRateStayClosedOnDate,
   syncActiveToStandbyCalendar
 } from "../_helpers/octorate-jungle-mirror.js";
+import {
+  PEAK_MIN_STAY_END_DATE,
+  StandardOtaWindowConfig,
+  buildPeakMinStayOverride,
+  buildStandard7dBulkPayload,
+  computeStandardOtaRanges,
+  getStandard7dDateMode,
+  isDateAllowedNotStopSellForStandard7d,
+  loadStandardOtaConfig,
+  saveStandardOtaConfig
+} from "../_helpers/octorate-standard-ota-window.js";
+
+async function resolveValidOctorateSession(supabaseAdmin: any): Promise<{
+  token: string;
+  clientId: string;
+  headers: Record<string, string>;
+}> {
+  const { data: tokenData, error: tokenError } = await supabaseAdmin
+    .from('octorate_tokens')
+    .select('access_token, refresh_token')
+    .eq('id', 'singleton')
+    .maybeSingle();
+
+  if (tokenError || !tokenData?.access_token) {
+    throw new Error("Nessun token Octorate disponibile nel database per il Sentinel.");
+  }
+
+  let token = tokenData.access_token;
+  const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID || '';
+  const clientSecret = process.env.VITE_OCTORATE_CLIENT_SECRET || process.env.OCTORATE_CLIENT_SECRET || '';
+  const structureId = process.env.VITE_OCTORATE_STRUCTURE_ID || '366879';
+
+  try {
+    const probeRes = await fetch(
+      `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?dateFrom=${getThailandTodayStr()}&dateTo=${getThailandTodayStr()}&size=1&page=0`,
+      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }
+    );
+    if ((probeRes.status === 401 || probeRes.status === 403) && tokenData.refresh_token && clientId && clientSecret) {
+      const refreshBody = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: tokenData.refresh_token
+      });
+      const refreshRes = await fetch('https://api.octorate.com/connect/rest/v1/identity/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: refreshBody.toString()
+      });
+      if (refreshRes.ok) {
+        const refreshed = await refreshRes.json();
+        if (refreshed?.access_token) {
+          token = refreshed.access_token;
+          await supabaseAdmin.from('octorate_tokens').upsert({
+            id: 'singleton',
+            access_token: refreshed.access_token,
+            refresh_token: refreshed.refresh_token || tokenData.refresh_token,
+            updated_at: new Date().toISOString()
+          });
+          console.info('[Resort Sentinel] 🔄 Token Octorate rinnovato automaticamente.');
+        }
+      }
+    }
+  } catch (refreshErr) {
+    console.warn('[Resort Sentinel] Token probe/refresh warning:', refreshErr);
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+  if (clientId) headers['Octorate-Api-Key'] = clientId;
+
+  return { token, clientId, headers };
+}
+
+/**
+ * Applica immediatamente su Octorate la configurazione Standard 7d OTA (18 camere attive)
+ * e, se nel periodo Peak (<= 2027-01-15), riallinea subito il MinStay sulle Madri (diff-only).
+ */
+export async function applyStandardOtaConfigLive(
+  supabaseAdmin: any,
+  config: StandardOtaWindowConfig,
+  options?: { syncMinStay?: boolean }
+): Promise<{
+  todayStr: string;
+  standard7dBlocksSent: number;
+  standard7dRoomsCount: number;
+  minStayBlocksSent: number;
+  ranges: ReturnType<typeof computeStandardOtaRanges>;
+}> {
+  const todayStr = getThailandTodayStr();
+  const { headers } = await resolveValidOctorateSession(supabaseAdmin);
+  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+  const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
+
+  const built = buildStandard7dBulkPayload({
+    todayStr,
+    config,
+    activeJungleSource,
+    closedLocks,
+    diffOnly: false
+  });
+
+  let standard7dBlocksSent = 0;
+  if (built.payload.length > 0) {
+    const chunks: any[][] = [];
+    for (let i = 0; i < built.payload.length; i += 200) {
+      chunks.push(built.payload.slice(i, i + 200));
+    }
+    const pushRes = await postOctorateCalendarBulkWithRetry(headers, chunks, {
+      interBatchDelayMs: 900,
+      quotaRetryDelayMs: 2500,
+      maxQuotaRetries: 2,
+      logPrefix: '[Standard OTA Live Push]'
+    });
+    standard7dBlocksSent = pushRes.succeededItems;
+  }
+
+  let minStayBlocksSent = 0;
+  if (options?.syncMinStay !== false && todayStr <= PEAK_MIN_STAY_END_DATE) {
+    try {
+      const bookingsData: any[] = [];
+      const liveCalendarItems: any[] = [];
+
+      await Promise.all(
+        ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
+          let resPage = 0;
+          while (resPage <= 6) {
+            const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${todayStr}&endDate=${PEAK_MIN_STAY_END_DATE}&size=100&page=${resPage}`;
+            const bRes = await fetch(resUrl, { headers });
+            if (!bRes.ok) break;
+            const bJson = await bRes.json();
+            const items = Array.isArray(bJson?.data) ? bJson.data : (Array.isArray(bJson) ? bJson : (bJson?.reservations || []));
+            if (!items.length) break;
+            bookingsData.push(...items);
+            if (items.length < 100) break;
+            resPage++;
+          }
+
+          let calPage = 0;
+          while (calPage <= 8) {
+            const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?dateFrom=${todayStr}&dateTo=${PEAK_MIN_STAY_END_DATE}&size=50&page=${calPage}`;
+            const cRes = await fetch(calUrl, { headers });
+            if (!cRes.ok) break;
+            const cJson = await cRes.json();
+            const cItems = Array.isArray(cJson?.data) ? cJson.data : (Array.isArray(cJson) ? cJson : []);
+            if (!cItems.length) break;
+            liveCalendarItems.push(...cItems);
+            if (cItems.length < 50) break;
+            calPage++;
+          }
+        })
+      );
+
+      const nonMirrorBookings = bookingsData.filter(b => !isMirrorReservation(b));
+      const calDayMapById = new Map<number, Map<string, any>>();
+      for (const ci of liveCalendarItems) {
+        const idNum = Number(ci?.id);
+        if (!idNum || calDayMapById.has(idNum)) continue;
+        const dMap = new Map<string, any>();
+        for (const d of ci?.days || []) {
+          const dStr = String(d?.date || d?.day || '').slice(0, 10);
+          if (dStr) dMap.set(dStr, d);
+        }
+        calDayMapById.set(idNum, dMap);
+      }
+
+      const peakUpdates = calculateServerDynamicMinStay(
+        nonMirrorBookings,
+        { start: todayStr, end: PEAK_MIN_STAY_END_DATE },
+        liveCalendarItems,
+        activeJungleSource,
+        buildPeakMinStayOverride(todayStr, config)
+      );
+
+      const minStayBulk: Array<{ room: number; dateFrom: string; dateTo: string; values: { minstay: number } }> = [];
+      const seenKey = new Set<string>();
+      const pushExpanded = (roomId: number, dateFrom: string, dateTo: string, minStay: number) => {
+        if (calDayMapById.size > 0 && !calDayMapById.has(roomId)) return;
+        const segs = expandMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, minStay, activeJungleSource);
+        for (const seg of segs) {
+          const dayMap = calDayMapById.get(seg.room);
+          let hasDiff = !dayMap;
+          if (dayMap) {
+            for (const [dStr, dObj] of dayMap.entries()) {
+              if (dStr < seg.dateFrom || dStr > seg.dateTo) continue;
+              const obs = Number(dObj?.minStay ?? dObj?.minstay ?? dObj?.minNights ?? 0);
+              if (obs !== seg.values.minstay) {
+                hasDiff = true;
+                break;
+              }
+            }
+          }
+          if (!hasDiff) continue;
+          const k = `${seg.room}_${seg.dateFrom}_${seg.dateTo}_${seg.values.minstay}`;
+          if (seenKey.has(k)) continue;
+          seenKey.add(k);
+          minStayBulk.push(seg);
+        }
+      };
+
+      for (const u of peakUpdates) {
+        const primaryId = Number(u.roomTypeId);
+        const ms = Number(u.minStay);
+        pushExpanded(primaryId, u.dateFrom, u.dateTo, ms);
+        const companionId = getCompanionRateId(primaryId);
+        if (companionId) pushExpanded(companionId, u.dateFrom, u.dateTo, ms);
+      }
+
+      if (minStayBulk.length > 0) {
+        const msChunks: any[][] = [];
+        for (let i = 0; i < minStayBulk.length; i += 200) {
+          msChunks.push(minStayBulk.slice(i, i + 200));
+        }
+        const msPush = await postOctorateCalendarBulkWithRetry(headers, msChunks, {
+          interBatchDelayMs: 900,
+          quotaRetryDelayMs: 2500,
+          maxQuotaRetries: 2,
+          logPrefix: '[Standard OTA Peak MinStay Push]'
+        });
+        minStayBlocksSent = msPush.succeededItems;
+      }
+    } catch (msErr) {
+      console.warn('[Standard OTA Live Push] Peak MinStay sync warning (non-blocking):', msErr);
+    }
+  }
+
+  if (standard7dBlocksSent > 0 || minStayBlocksSent > 0) {
+    clearOctorateGridCache();
+  }
+
+  return {
+    todayStr,
+    standard7dBlocksSent,
+    standard7dRoomsCount: built.rooms.length,
+    minStayBlocksSent,
+    ranges: built.ranges
+  };
+}
 
 function getSupabaseAdmin() {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
@@ -154,64 +395,13 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     throw new Error("Configurazione Supabase mancante per il Sentinel.");
   }
 
-  const { data: tokenData, error: tokenError } = await supabaseAdmin
-    .from('octorate_tokens')
-    .select('access_token, refresh_token')
-    .eq('id', 'singleton')
-    .maybeSingle();
-
-  if (tokenError || !tokenData?.access_token) {
-    throw new Error("Nessun token Octorate disponibile nel database per il Sentinel.");
-  }
-
-  let token = tokenData.access_token;
-  const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID || '';
-  const clientSecret = process.env.VITE_OCTORATE_CLIENT_SECRET || process.env.OCTORATE_CLIENT_SECRET || '';
-  const structureId = process.env.VITE_OCTORATE_STRUCTURE_ID || '366879';
-
-  // Auto-refresh token se scaduto (evita 401 silenziosi nel cron notturno)
-  try {
-    const probeRes = await fetch(`https://api.octorate.com/connect/rest/v1/calendar/${structureId}?dateFrom=${getThailandTodayStr()}&dateTo=${getThailandTodayStr()}&size=1&page=0`, {
-      headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' }
-    });
-    if (probeRes.status === 401 && tokenData.refresh_token && clientId && clientSecret) {
-      const refreshBody = new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        grant_type: 'refresh_token',
-        refresh_token: tokenData.refresh_token
-      });
-      const refreshRes = await fetch('https://api.octorate.com/connect/rest/v1/identity/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: refreshBody.toString()
-      });
-      if (refreshRes.ok) {
-        const refreshed = await refreshRes.json();
-        if (refreshed?.access_token) {
-          token = refreshed.access_token;
-          await supabaseAdmin.from('octorate_tokens').upsert({
-            id: 'singleton',
-            access_token: refreshed.access_token,
-            refresh_token: refreshed.refresh_token || tokenData.refresh_token,
-            updated_at: new Date().toISOString()
-          });
-          console.info('[Resort Sentinel] 🔄 Token Octorate rinnovato automaticamente.');
-        }
-      }
-    }
-  } catch (refreshErr) {
-    console.warn('[Resort Sentinel] Token probe/refresh warning:', refreshErr);
-  }
-
-  const headers: Record<string, string> = {
-    'Authorization': `Bearer ${token}`,
-    'Content-Type': 'application/json',
-    'Accept': 'application/json'
-  };
-  if (clientId) headers['Octorate-Api-Key'] = clientId;
+  const { token, clientId, headers } = await resolveValidOctorateSession(supabaseAdmin);
 
   const todayStr = getThailandTodayStr();
+  const standardOtaConfig = await loadStandardOtaConfig(supabaseAdmin);
+  const standardOtaRanges = computeStandardOtaRanges(todayStr, standardOtaConfig);
+  const standardOtaContext = { todayStr, config: standardOtaConfig };
+  let standardOtaRolledBlocks = 0;
   const anomalies: Array<{ id: number; name: string; issue: string; date: string }> = [];
   const healPayload: any[] = [];
 
@@ -398,15 +588,28 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
             }
           }
 
-          // Regola 2: Standard 7d a Gennaio/Febbraio deve essere StopSell: true
-          if (stdIds.has(idNum) && (ad.label === 'Capodanno' || ad.label === 'Febbraio High Season') && !isStopSell) {
-            anomalies.push({ id: idNum, name, issue: 'Standard 7d risultava APERTA in piena High Season', date: ad.from });
-            healPayload.push({
-              room: idNum,
-              dateFrom: '2026-12-26',
-              dateTo: '2027-03-31',
-              values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
-            });
+          // Regola 2: Standard 7d a Gennaio/Febbraio deve essere StopSell: true fuori dalla Finestra Dinamica attiva
+          if (
+            stdIds.has(idNum) &&
+            (ad.label === 'Capodanno' || ad.label === 'Febbraio High Season') &&
+            !isStopSell &&
+            !isDateAllowedNotStopSellForStandard7d(ad.from, todayStr, standardOtaConfig)
+          ) {
+            anomalies.push({ id: idNum, name, issue: 'Standard 7d risultava APERTA fuori dalla finestra consentita in High Season', date: ad.from });
+            const healFrom = standardOtaConfig.enabled
+              ? (standardOtaRanges.closedRange?.dateFrom || '2026-12-26')
+              : '2026-12-26';
+            const healTo = standardOtaConfig.enabled
+              ? (standardOtaRanges.closedRange?.dateTo || standardOtaConfig.seasonEndDate)
+              : '2027-03-31';
+            if (healFrom <= healTo) {
+              healPayload.push({
+                room: idNum,
+                dateFrom: healFrom,
+                dateTo: healTo,
+                values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
+              });
+            }
           }
 
           // Regola 3: Main bnb-14d a Febbraio deve essere StopSell: true (aperta solo a Capodanno)
@@ -657,7 +860,13 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
           let anyRateOrphanClosed = false;
           for (const pair of activePairs) {
-            if (shouldTwinRateStayClosedOnDate(pair, dStr)) continue;
+            if (shouldTwinRateStayClosedOnDate(pair, dStr, standardOtaContext)) continue;
+            if (
+              pair.isStandard7d &&
+              getStandard7dDateMode(dStr, todayStr, standardOtaConfig) === 'only_checkout'
+            ) {
+              continue;
+            }
             const rateId = activeJungleSource === '366879' ? pair.fpvId : pair.jungleId;
             const rDay = calDayMapById.get(rateId)?.get(dStr);
             const rClosed = rDay ? (rDay.stopSells === true || rDay.closed === true) : false;
@@ -738,11 +947,45 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       }
     }
 
+    // 🌊 FINESTRA DINAMICA STANDARD 7D OTA (CLOUD 24/7): scorrimento giornaliero diff-only senza falsi allarmi
+    if (standardOtaConfig.enabled) {
+      try {
+        const std7dDiff = buildStandard7dBulkPayload({
+          todayStr,
+          config: standardOtaConfig,
+          activeJungleSource,
+          closedLocks,
+          calDayMapById,
+          diffOnly: true
+        });
+        if (std7dDiff.payload.length > 0) {
+          const stdChunks: any[][] = [];
+          for (let i = 0; i < std7dDiff.payload.length; i += 200) {
+            stdChunks.push(std7dDiff.payload.slice(i, i + 200));
+          }
+          const stdRes = await postOctorateCalendarBulkWithRetry(headers, stdChunks, {
+            interBatchDelayMs: 900,
+            quotaRetryDelayMs: 2500,
+            maxQuotaRetries: 2,
+            logPrefix: '[Resort Sentinel][Standard 7d Rolling]'
+          });
+          standardOtaRolledBlocks = stdRes.succeededItems;
+          if (standardOtaRolledBlocks > 0) {
+            clearOctorateGridCache();
+            console.info(`[Resort Sentinel] 🌊 Finestra Standard 7d aggiornata automaticamente (${standardOtaRolledBlocks} blocchi diff-only su ${std7dDiff.rooms.length} alloggi).`);
+          }
+        }
+      } catch (stdErr) {
+        console.warn('[Resort Sentinel] Standard 7d rolling sync warning:', stdErr);
+      }
+    }
+
     const gapUpdates = calculateServerDynamicMinStay(
       nonMirrorBookings,
       { start: todayStr, end: endSeasonStr },
       liveCalendarItems,
-      activeJungleSource
+      activeJungleSource,
+      buildPeakMinStayOverride(todayStr, standardOtaConfig)
     );
 
     // Filtra i buchi residui (gapDays < baseline)
@@ -992,23 +1235,36 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
         });
         subBlocksCount++;
 
-        const existingRoomAnomaly = minStayAnomaliesByRoom.get(seg.accommodationName);
-        if (existingRoomAnomaly) {
-          existingRoomAnomaly.segmentsCount += subBlocksCount;
-          if (mismatchDate < existingRoomAnomaly.firstDate) {
-            existingRoomAnomaly.firstDate = mismatchDate;
-            existingRoomAnomaly.observed = mismatchObserved;
-            existingRoomAnomaly.expected = seg.values.minstay;
+        const isRoutinePeakMinStayShift =
+          standardOtaConfig.reducePeakMinStay5to3 &&
+          Boolean(standardOtaRanges.minStayReducedRange) &&
+          seg.values.minstay === standardOtaConfig.reducedPeakMinStayNights &&
+          mismatchEntries.every(
+            m =>
+              m.observed === 5 &&
+              m.date >= standardOtaRanges.minStayReducedRange!.dateFrom &&
+              m.date <= standardOtaRanges.minStayReducedRange!.dateTo
+          );
+
+        if (!isRoutinePeakMinStayShift) {
+          const existingRoomAnomaly = minStayAnomaliesByRoom.get(seg.accommodationName);
+          if (existingRoomAnomaly) {
+            existingRoomAnomaly.segmentsCount += subBlocksCount;
+            if (mismatchDate < existingRoomAnomaly.firstDate) {
+              existingRoomAnomaly.firstDate = mismatchDate;
+              existingRoomAnomaly.observed = mismatchObserved;
+              existingRoomAnomaly.expected = seg.values.minstay;
+            }
+          } else {
+            minStayAnomaliesByRoom.set(seg.accommodationName, {
+              id: seg.room,
+              name: seg.accommodationName,
+              segmentsCount: subBlocksCount,
+              firstDate: mismatchDate,
+              observed: mismatchObserved,
+              expected: seg.values.minstay
+            });
           }
-        } else {
-          minStayAnomaliesByRoom.set(seg.accommodationName, {
-            id: seg.room,
-            name: seg.accommodationName,
-            segmentsCount: subBlocksCount,
-            firstDate: mismatchDate,
-            observed: mismatchObserved,
-            expected: seg.values.minstay
-          });
         }
       }
     }
@@ -1350,15 +1606,25 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
         `${actionLine}`;
       await sendDepartmentTelegramMessage('village', alertMsg, { topic: 'ALERTS_OVERBOOKING', isCritical: true });
     } else if (!options?.alertOnly && (options?.forceReport || allClear)) {
+      const std7dReportLine = standardOtaConfig.enabled
+        ? `• Standard 7d High Season: <b>Finestra Dinamica ATTIVA (${standardOtaConfig.openDays}gg + ${standardOtaConfig.onlyCheckOutDays}gg Only Check-Out)</b>` +
+          `${standardOtaRanges.openRange ? ` · Aperto ${standardOtaRanges.openRange.dateFrom}➔${standardOtaRanges.openRange.dateTo}` : ''}` +
+          `${standardOtaRanges.onlyCheckOutRange ? ` · Only Check-Out ${standardOtaRanges.onlyCheckOutRange.dateFrom}➔${standardOtaRanges.onlyCheckOutRange.dateTo}` : ''}` +
+          `${standardOtaRolledBlocks > 0 ? ` (${standardOtaRolledBlocks} blocchi avanzati oggi)` : ''}`
+        : `• Standard 7d High Season: <b>Bloccata (Sacro Graal · 26 Dic - 31 Mar)</b>`;
+      const peakMinStayLine = standardOtaConfig.reducePeakMinStay5to3
+        ? `\n• Riduzione MinStay Peak: <b>ATTIVA (5 ➔ ${standardOtaConfig.reducedPeakMinStayNights} notti fino al ${standardOtaRanges.openUntilDate})</b>`
+        : '';
+
       const okMsg = `🛡️ <b>FPV RESORT SENTINEL — REPORT DI CONFORMITÀ GLOBALE</b>\n\n` +
         `✅ <b>1. SACRO GRAAL & TARIFFE DERIVATE OTA</b>\n` +
         `• Tariffe AC (7d/14d/bnb & Airbnb AC): <b>100% Blindate in Stop-Sell</b>\n` +
-        `• Standard 7d High Season: <b>Bloccata (16 Dic - 31 Mar)</b>\n` +
+        `${std7dReportLine}\n` +
         `• Main bnb-14d / 7d: <b>Finestre temporali allineate con precisione</b>\n` +
         `• Checkpoints verificati: <b>${totalAudited} controlli superati</b>\n\n` +
         `📏 <b>2. SOGGIORNO MINIMO DINAMICO (GAP-FILL)</b>\n` +
         `• Stato: <b>ATTIVO & CONFORME SU OCTORATE</b>\n` +
-        `${gapSectionStr}\n` +
+        `${gapSectionStr}${peakMinStayLine}\n` +
         `• Alloggi monitorati: <b>${motherRoomsAudited.length} alloggi monitorati</b>\n\n` +
         `⚡ <b>3. SISTEMA LAST MINUTE (SCONTI A CASCATA)</b>\n` +
         `• Stato: <b>ATTIVO & APPLICATO SU OCTORATE</b>\n` +
@@ -1390,6 +1656,64 @@ export async function handleResortSentinel(req: VercelRequest, res: VercelRespon
   }
 
   try {
+    const action = String(req.query?.action || req.body?.action || '').trim();
+    if (action === 'standard-ota-config') {
+      const supabaseAdmin = getSupabaseAdmin();
+      if (!supabaseAdmin) {
+        return res.status(500).json({ success: false, error: 'Configurazione Supabase mancante.' });
+      }
+
+      const todayStr = getThailandTodayStr();
+      if (req.method === 'GET') {
+        const config = await loadStandardOtaConfig(supabaseAdmin);
+        const ranges = computeStandardOtaRanges(todayStr, config);
+        return res.status(200).json({
+          success: true,
+          todayStr,
+          config,
+          ranges
+        });
+      }
+
+      if (req.method === 'POST') {
+        const rawPayload = req.body?.config && typeof req.body.config === 'object' ? req.body.config : (req.body || {});
+        const savedConfig = await saveStandardOtaConfig(
+          supabaseAdmin,
+          rawPayload,
+          String(req.body?.updatedBy || 'admin_dashboard')
+        );
+
+        const applyNow = req.body?.applyNow !== false;
+        const syncMinStay = req.body?.syncMinStay !== false;
+
+        let applied: {
+          standard7dBlocksSent: number;
+          standard7dRoomsCount: number;
+          minStayBlocksSent: number;
+        } | null = null;
+
+        if (applyNow) {
+          const liveRes = await applyStandardOtaConfigLive(supabaseAdmin, savedConfig, { syncMinStay });
+          applied = {
+            standard7dBlocksSent: liveRes.standard7dBlocksSent,
+            standard7dRoomsCount: liveRes.standard7dRoomsCount,
+            minStayBlocksSent: liveRes.minStayBlocksSent
+          };
+        }
+
+        const ranges = computeStandardOtaRanges(todayStr, savedConfig);
+        return res.status(200).json({
+          success: true,
+          todayStr,
+          config: savedConfig,
+          ranges,
+          applied
+        });
+      }
+
+      return res.status(405).json({ success: false, error: 'Metodo non consentito' });
+    }
+
     const isCron = req.headers['x-vercel-cron'] === '1' || req.query?.cron === '1';
     const alertOnly = req.query?.alertOnly === '1' || req.query?.alert_only === '1' || req.body?.alertOnly === true;
     const forceReport = alertOnly ? false : (req.query?.report === '1' || req.body?.report === true || isCron);

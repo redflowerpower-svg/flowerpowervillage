@@ -14,6 +14,10 @@
 import { toThailandDateStr } from './date-formatter.js';
 import { postOctorateCalendarBulkWithRetry, parseOctorateTimestampMs } from './octorate-client.js';
 import {
+  getStandard7dDateMode,
+  StandardOtaWindowConfig
+} from './octorate-standard-ota-window.js';
+import {
   JungleSourceStructureId,
   JungleTwinRoom,
   JUNGLE_TWIN_ROOMS,
@@ -934,12 +938,27 @@ function compressDailyBulkItems(entries: DailyBulkEntry[]): CompressedBulkBlock[
   return blocks;
 }
 
+export interface StandardOtaContext {
+  todayStr: string;
+  config: Partial<StandardOtaWindowConfig> | null | undefined;
+}
+
 /**
  * Restituisce true se la tariffa della villa gemella deve restare chiusa (Stop Sell) per regola di canale o alta stagione.
+ * Se è attiva la Finestra Dinamica Standard 7d OTA (`standardOtaContext`), rispetta la finestra rolling al posto del blocco statico.
  */
-export function shouldTwinRateStayClosedOnDate(pair: JungleRatePair, dateStr: string): boolean {
+export function shouldTwinRateStayClosedOnDate(
+  pair: JungleRatePair,
+  dateStr: string,
+  standardOtaContext?: StandardOtaContext | null
+): boolean {
   if (pair.isClosedAc) return true;
-  if (pair.isStandard7d && dateStr >= '2026-12-26' && dateStr <= '2027-03-31') return true;
+  if (pair.isStandard7d) {
+    if (standardOtaContext?.config?.enabled) {
+      return getStandard7dDateMode(dateStr, standardOtaContext.todayStr, standardOtaContext.config) === 'closed';
+    }
+    if (dateStr >= '2026-12-26' && dateStr <= '2027-03-31') return true;
+  }
   if (pair.label.includes('Main bnb-14d') && dateStr >= '2027-01-26' && dateStr <= '2027-05-31') return true;
   return false;
 }
@@ -1047,8 +1066,9 @@ export function patchCalendarItemsForFreedTwinDates(params: {
   nonMirrorBookings: any[];
   calendarItems: any[];
   closedLocks?: Array<{ roomKey: string; dateFrom: string; dateTo: string; enabled?: boolean }>;
+  standardOtaContext?: StandardOtaContext | null;
 }): CompressedBulkBlock[] {
-  const { activeJungleSource, twinKey, checkInDate, checkOutDate, nonMirrorBookings, calendarItems, closedLocks } = params;
+  const { activeJungleSource, twinKey, checkInDate, checkOutDate, nonMirrorBookings, calendarItems, closedLocks, standardOtaContext } = params;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate) || checkInDate >= checkOutDate) {
     return [];
   }
@@ -1082,12 +1102,15 @@ export function patchCalendarItemsForFreedTwinDates(params: {
     while (cur < checkOutDate && guard++ < 800) {
       if (!isTwinKeyOccupiedOnDate(occupied, key, cur) && !isTwinKeyLockedOnDate(closedLocks, key, cur)) {
         for (const pair of pairs) {
-          if (shouldTwinRateStayClosedOnDate(pair, cur)) continue;
+          if (shouldTwinRateStayClosedOnDate(pair, cur, standardOtaContext)) continue;
           const rateId = activeJungleSource === '366879' ? pair.fpvId : pair.jungleId;
           const dayObj = dayByRateDate.get(`${rateId}_${cur}`);
 
           const curAvail = dayObj ? Number(dayObj.availability ?? 0) : 0;
           const curClosed = dayObj ? (dayObj.stopSells === true || dayObj.closed === true) : true;
+          const std7dOnlyCheckOut =
+            Boolean(pair.isStandard7d && standardOtaContext?.config) &&
+            getStandard7dDateMode(cur, standardOtaContext!.todayStr, standardOtaContext!.config) === 'only_checkout';
 
           if (pair.isMother) {
             const needsAvail = curAvail <= 0;
@@ -1113,6 +1136,10 @@ export function patchCalendarItemsForFreedTwinDates(params: {
             if (dayObj) {
               dayObj.stopSells = false;
               dayObj.closed = false;
+              if (std7dOnlyCheckOut) {
+                dayObj.closedArrival = true;
+                dayObj.closeToArrival = true;
+              }
             }
             if (curClosed) {
               entries.push({
@@ -1121,7 +1148,9 @@ export function patchCalendarItemsForFreedTwinDates(params: {
                 values: {
                   stopSells: false,
                   closed: false,
-                  closeToArrival: false,
+                  closedArrival: std7dOnlyCheckOut,
+                  closeToArrival: std7dOnlyCheckOut,
+                  closedDeparture: false,
                   closeToDeparture: false
                 }
               });
@@ -1150,6 +1179,7 @@ export async function reopenFreedTwinDatesOnActiveStructure(params: {
   nonMirrorBookings: any[];
   calendarItems: any[];
   closedLocks?: Array<{ roomKey: string; dateFrom: string; dateTo: string; enabled?: boolean }>;
+  standardOtaContext?: StandardOtaContext | null;
 }): Promise<{ blocksSent: number }> {
   const blocks = patchCalendarItemsForFreedTwinDates(params);
   if (blocks.length === 0) {
