@@ -1,26 +1,29 @@
 import { createClient } from "@supabase/supabase-js";
 import { sendDepartmentTelegramMessage } from "./telegram.js";
 import { formatDateDMY } from "./date-formatter.js";
+import { buildAcHardCloseValues, splitPayloadIntoAcWaves } from "./octorate-catalog.js";
+import { postOctorateCalendarBulkWithRetry } from "./octorate-client.js";
 
 /**
  * Mappatura completa e autoritativa dei Rate ID derivati da chiudere TASSATIVAMENTE (Stop Sell forzato)
  * per ciascun alloggio fisico del resort.
+ * NOTA: Esclude intenzionalmente i 6 Agoda Bungalow AC (921878-921883) ammessi in High Season (16 Dic - 31 Mar).
  */
 export const ACCOMMODATION_DISABLED_DERIVED_RATES: Record<string, number[]> = {
   // Peace & Love Villa 2 (807324: 494840 / 883596) + Peace & Love Villa (366879: 960383)
-  pl: [495552, 495565, 495587, 495593, 495609, 960399, 960400, 960401, 960402, 960398],
+  pl: [495552, 495565, 495587, 495593, 495609, 921874, 921875, 960399, 960400, 960401, 960402, 960398, 960395, 960396],
 
   // Jungle Villa Left 2 (807324: 495795 / 883597) + Jungle Villa Left (366879: 960385)
-  jvl: [495805, 495806, 496022, 496031, 496057, 960423, 960424, 960425, 960426, 960422],
+  jvl: [495805, 495806, 496022, 496031, 496057, 921870, 921871, 960423, 960424, 960425, 960426, 960422, 960419, 960420],
 
   // Jungle Villa Right 2 (807324: 495796 / 883598) + Jungle Villa Right (366879: 960387)
-  jvr: [495978, 495979, 496021, 496030, 496056, 960435, 960436, 960437, 960438, 960434],
+  jvr: [495978, 495979, 496021, 496030, 496056, 921872, 921873, 960435, 960436, 960437, 960438, 960434, 960431, 960432],
 
   // Jungle Villa 2 Master (807324: 529773 / 883972 / 883595) + Jungle Villa (366879: 960389)
-  jv: [529780, 529781, 916816, 529801, 529813, 960411, 960412, 960413, 960414, 960410],
+  jv: [529780, 529781, 916816, 529801, 529813, 921868, 921869, 960411, 960412, 960413, 960414, 960410, 960407, 960408],
 
   // Penthouse Villa (421511 / 883594)
-  pent: [421522, 421527, 421525, 421530, 421533],
+  pent: [421522, 421527, 421525, 421530, 421533, 921876, 921877],
 
   // Yellow Bungalow (293957 / 294662 / 883592)
   yellow: [331921, 331922, 332057, 332060, 340198],
@@ -32,28 +35,28 @@ export const ACCOMMODATION_DISABLED_DERIVED_RATES: Record<string, number[]> = {
   red: [330964, 330970, 332035, 332036, 340196],
 
   // Internal room (293942 / 294670 / 883589)
-  inter: [340367, 421998, 916840, 916838, 422147],
+  inter: [340367, 421998, 916840, 916838, 422147, 921898, 921899],
 
   // Room 1 (293963 / 294673 / 883584)
-  r1: [331976, 331977, 916818, 916402, 421505],
+  r1: [331976, 331977, 916818, 916402, 421505, 921889, 921890],
 
   // Room 2 (293959 / 294674 / 883585)
-  r2: [331966, 331967, 332119, 332134, 421506],
+  r2: [331966, 331967, 332119, 332134, 421506, 921891, 921900],
 
   // Room 3 (293948 / 294676 / 883586)
-  r3: [331968, 331969, 332121, 332136, 421507],
+  r3: [331968, 331969, 332121, 332136, 421507, 921892, 921893],
 
   // Room 4 (293945 / 294677 / 883587)
-  r4: [331970, 331971, 332123, 332138, 421508],
+  r4: [331970, 331971, 332123, 332138, 421508, 921894, 921895],
 
   // Room 5 (293943 / 294678 / 883588)
-  r5: [331972, 331973, 332125, 332140, 421509],
+  r5: [331972, 331973, 332125, 332140, 421509, 921896, 921897],
 
   // Lodge 1 (293951 / 883590)
-  lodge1: [331974, 422157, 332142],
+  lodge1: [331974, 332129, 422157, 332142, 421510, 921884, 921885],
 
   // Lodge 2 (883795 / 883600)
-  lodge2: [916114, 916105, 916829, 916830],
+  lodge2: [916114, 916105, 916829, 916830, 916104, 921886, 921887],
 
   // Fake Bungalow 1 (Test)
   fb1: [932248, 932249, 932253, 932254, 932255],
@@ -221,30 +224,33 @@ export async function executeAutoShieldForReservation(params: {
     room: rateId,
     dateFrom: cleanCheckIn,
     dateTo: cleanCheckOut,
-    values: {
-      stopSells: true,
-      closed: true,
-      closedArrival: true,
-      closedDeparture: true
-    }
+    values: buildAcHardCloseValues()
   }));
 
   try {
-    const res = await fetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify(bulkPayload)
-    });
+    const reqHeaders = {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      'Accept': 'application/json'
+    };
+    const { wave1, wave2 } = splitPayloadIntoAcWaves(bulkPayload);
+    const waves = [wave1, wave2].filter(w => w.length > 0);
 
-    const resText = await res.text();
-    let resJson: any = null;
-    try { resJson = JSON.parse(resText); } catch { }
+    let lastStatus = 200;
+    let totalSucceeded = 0;
+    for (let wIdx = 0; wIdx < waves.length; wIdx++) {
+      if (wIdx > 0) await new Promise(resolve => setTimeout(resolve, 1200));
+      const { lastStatus: waveStatus, succeededItems } = await postOctorateCalendarBulkWithRetry(reqHeaders, [waves[wIdx]], {
+        interBatchDelayMs: 1200,
+        quotaRetryDelayMs: 2500,
+        maxQuotaRetries: 2,
+        logPrefix: `[AUTO-SHIELD][Wave ${wIdx + 1}]`
+      });
+      lastStatus = waveStatus;
+      totalSucceeded += succeededItems;
+    }
 
-    const isOk = res.ok && resJson?.success !== false;
+    const isOk = totalSucceeded > 0;
 
     if (isOk) {
       console.log(`🛡️ [AUTO-SHIELD] Successo: ${rateIdsToClose.length} tariffe derivate sigillate su Octorate per ${cleanCheckIn} -> ${cleanCheckOut}.`);
@@ -289,11 +295,11 @@ export async function executeAutoShieldForReservation(params: {
         message: `Auto-Shield applicato con successo per ${rateIdsToClose.length} tariffe derivate.`
       };
     } else {
-      console.warn(`⚠️ [AUTO-SHIELD] Octorate ha risposto con errore: HTTP ${res.status} | ${resText.slice(0, 150)}`);
+      console.warn(`⚠️ [AUTO-SHIELD] Octorate ha risposto con errore: HTTP ${lastStatus}`);
       return {
         success: false,
         closedRatesCount: 0,
-        message: `Errore Octorate: ${resText.slice(0, 100)}`
+        message: `Errore Octorate: HTTP ${lastStatus}`
       };
     }
   } catch (err: any) {

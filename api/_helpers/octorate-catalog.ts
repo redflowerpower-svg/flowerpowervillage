@@ -561,3 +561,165 @@ export const MOTHER_ROOM_INFOS: Record<number, { name: string; basePrice: number
 };
 
 export const FAKE_BUNGALOW_MOTHER_IDS = [649669, 921799] as const;
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 🛡️ REGISTRO UNICO AUTORITATIVO TARIFFE AC & FIREWALL CHIUSURA PERMANENTE
+// ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Uniche 6 tariffe AC ammesse (esclusivamente Agoda Bungalows in High Season 16 Dic - 31 Mar):
+ * Yellow AGD AC-7d/14d, Red AGD AC-7d/14d, Green AGD AC-7d/14d.
+ */
+export const AGODA_BUNGALOW_AC_IDS = new Set<number>([
+  921878, 921879, // Yellow AGD AC-7d, Yellow AGD AC-14d
+  921880, 921881, // Red AGD AC-7d, Red AGD AC-14d
+  921882, 921883  // Green AGD AC-7d, Green AGD AC-14d
+]);
+
+export const AGODA_NON_BUNGALOW_AC_IDS: number[] = Array.from(
+  new Set([
+    ...(REAL_PRODUCTS_BY_PLAN.agd_ac_7d || []),
+    ...(REAL_PRODUCTS_BY_PLAN.agd_ac_14d || []),
+    ...JUNGLE_RATE_PAIRS
+      .filter(p => p.isClosedAc && /agd/i.test(p.label))
+      .flatMap(p => [p.jungleId, p.fpvId])
+  ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id)))
+);
+
+/**
+ * Tariffe AC di Livello 2 con ereditarietà Restrizioni (AMR) su Octorate
+ * (`AC bnb-7d`, `AC bnb-14d`, `AirBnB AC`). Devono essere inviate in Wave 2
+ * dopo le tariffe di Livello 1 per neutralizzare l'ereditarietà da genitori aperti.
+ */
+export const LEVEL2_AMR_AC_RATE_IDS = new Set<number>([
+  ...(REAL_PRODUCTS_BY_PLAN.ac_bnb_7d || []),
+  ...(REAL_PRODUCTS_BY_PLAN.ac_bnb_14d || []),
+  ...(REAL_PRODUCTS_BY_PLAN.airbnb_ac || []),
+  ...JUNGLE_RATE_PAIRS
+    .filter(p => p.isClosedAc && /bnb|airbnb/i.test(p.label))
+    .flatMap(p => [p.jungleId, p.fpvId])
+]);
+
+/**
+ * Tutti gli ID AirBnB AC reali (tutte le 3 strutture, inclusi gemelli 807324 e 366879)
+ * da risigillare automaticamente dopo qualsiasi aggiornamento su AirBnB Fan.
+ */
+export const REAL_AIRBNB_AC_RATE_IDS: number[] = Array.from(
+  new Set([
+    ...(REAL_PRODUCTS_BY_PLAN.airbnb_ac || []),
+    ...JUNGLE_RATE_PAIRS
+      .filter(p => p.isClosedAc && /airbnb/i.test(p.label))
+      .flatMap(p => [p.jungleId, p.fpvId])
+  ])
+);
+
+export const REAL_AIRBNB_FAN_RATE_IDS = new Set<number>([
+  ...(REAL_PRODUCTS_BY_PLAN.airbnb || []),
+  ...JUNGLE_RATE_PAIRS
+    .filter(p => !p.isClosedAc && /airbnb/i.test(p.label))
+    .flatMap(p => [p.jungleId, p.fpvId])
+]);
+
+/**
+ * Fonte unica di verità: tutte le tariffe AC permanentemente chiuse su tutte e 3 le strutture
+ * (`366879` FPV, `807324` Jungle Villas, `619403` Hubitat).
+ * Esclude categoricamente i 6 Agoda Bungalow AC ammessi in High Season.
+ */
+export const PERMANENTLY_CLOSED_AC_RATE_IDS = new Set<number>(
+  [
+    ...(REAL_PRODUCTS_BY_PLAN.ac_7d || []),
+    ...(REAL_PRODUCTS_BY_PLAN.ac_14d || []),
+    ...(REAL_PRODUCTS_BY_PLAN.ac_bnb_7d || []),
+    ...(REAL_PRODUCTS_BY_PLAN.ac_bnb_14d || []),
+    ...(REAL_PRODUCTS_BY_PLAN.airbnb_ac || []),
+    ...JUNGLE_RATE_PAIRS
+      .filter(p => p.isClosedAc)
+      .flatMap(p => [p.jungleId, p.fpvId]),
+    ...AGODA_NON_BUNGALOW_AC_IDS
+  ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id))
+);
+
+export const PERMANENTLY_CLOSED_AC_PLAN_KEYS = new Set<string>([
+  'ac_7d',
+  'ac_14d',
+  'ac_bnb_7d',
+  'ac_bnb_14d',
+  'airbnb_ac'
+]);
+
+export function isAgodaHighSeasonDate(dateStr: string): boolean {
+  const clean = String(dateStr || '').slice(0, 10);
+  return clean >= '2026-12-16' && clean <= '2027-03-31';
+}
+
+export function isRateIdForbiddenToOpenOnDate(rateId: number, dateStr: string): boolean {
+  const idNum = Number(rateId);
+  if (!idNum || isTestProduct(idNum)) return false;
+  if (PERMANENTLY_CLOSED_AC_RATE_IDS.has(idNum)) return true;
+  if (AGODA_BUNGALOW_AC_IDS.has(idNum)) return !isAgodaHighSeasonDate(dateStr);
+  return false;
+}
+
+export function isRangeForbiddenToOpenForRateId(rateId: number, dateFrom: string, dateTo: string): boolean {
+  const idNum = Number(rateId);
+  if (!idNum || isTestProduct(idNum)) return false;
+  if (PERMANENTLY_CLOSED_AC_RATE_IDS.has(idNum)) return true;
+  if (AGODA_BUNGALOW_AC_IDS.has(idNum)) {
+    const cleanFrom = String(dateFrom || '').slice(0, 10);
+    const cleanTo = String(dateTo || cleanFrom).slice(0, 10);
+    if (!cleanFrom || !cleanTo) return true;
+    return cleanFrom < '2026-12-16' || cleanTo > '2027-03-31';
+  }
+  return false;
+}
+
+export function getAcClosureWave(rateId: number): 1 | 2 {
+  return LEVEL2_AMR_AC_RATE_IDS.has(Number(rateId)) ? 2 : 1;
+}
+
+export function buildAcHardCloseValues() {
+  return {
+    stopSells: true,
+    closed: true,
+    closedArrival: true,
+    closedDeparture: true,
+    closeToArrival: true,
+    closeToDeparture: true
+  };
+}
+
+export function splitPayloadIntoAcWaves<T extends { room: number }>(items: T[]): { wave1: T[]; wave2: T[] } {
+  const wave1: T[] = [];
+  const wave2: T[] = [];
+  for (const item of items) {
+    if (getAcClosureWave(item.room) === 2) {
+      wave2.push(item);
+    } else {
+      wave1.push(item);
+    }
+  }
+  return { wave1, wave2 };
+}
+
+export function validateRestrictionWritePayload(
+  bulkPayload: Array<{ room: number; dateFrom: string; dateTo: string; values: Record<string, any> }>
+): { ok: true } | { ok: false; violations: Array<{ room: number; dateFrom: string; dateTo: string; reason: string }> } {
+  const violations: Array<{ room: number; dateFrom: string; dateTo: string; reason: string }> = [];
+  for (const item of bulkPayload || []) {
+    const values = item?.values || {};
+    const attemptsOpen = values.stopSells === false || values.closed === false;
+    if (!attemptsOpen) continue;
+    const roomId = Number(item.room);
+    const dateFrom = String(item.dateFrom || '').slice(0, 10);
+    const dateTo = String(item.dateTo || dateFrom).slice(0, 10);
+    if (isRangeForbiddenToOpenForRateId(roomId, dateFrom, dateTo)) {
+      violations.push({
+        room: roomId,
+        dateFrom,
+        dateTo,
+        reason: `Tariffa AC protetta #${roomId} non apribile nel periodo ${dateFrom}..${dateTo}`
+      });
+    }
+  }
+  return violations.length === 0 ? { ok: true } : { ok: false, violations };
+}

@@ -651,7 +651,7 @@ export const useRestrictionsStore = create<RestrictionsStoreState>()(
         const updated = exists ? current.filter(k => k !== key) : [...current, key];
         set({ disabledRatePlans: updated });
         try {
-          localStorage.setItem('fpv_disabled_plans_v9', JSON.stringify(updated));
+          localStorage.setItem('fpv_disabled_plans_v10', JSON.stringify(updated));
         } catch (e) {
           console.warn('LocalStorage save error:', e);
         }
