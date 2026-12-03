@@ -323,6 +323,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           await Promise.all(ALL_OCTORATE_STRUCTURE_IDS.map(async (structId) => {
             let page = 0;
             let hasMore = true;
+            const seenStructIds = new Set<string>();
             while (hasMore && page <= 10) {
               const octUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${todayISO}&endDate=${endISO}&size=100&page=${page}`;
               const octRes = await fetch(octUrl, {
@@ -336,8 +337,17 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                 const octJson = await octRes.json();
                 const pageData = octJson && Array.isArray(octJson.data) ? octJson.data : (Array.isArray(octJson) ? octJson : (octJson.reservations || []));
                 if (pageData.length > 0) {
-                  bookingsData.push(...pageData);
-                  if (pageData.length < 100) {
+                  let addedOnPage = 0;
+                  for (const item of pageData) {
+                    const itemId = String(item?.id ?? '').trim();
+                    if (itemId) {
+                      if (seenStructIds.has(itemId)) continue;
+                      seenStructIds.add(itemId);
+                    }
+                    bookingsData.push(item);
+                    addedOnPage++;
+                  }
+                  if (pageData.length < 100 || addedOnPage === 0) {
                     hasMore = false;
                   } else {
                     page++;
@@ -350,6 +360,16 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               }
             }
           }));
+
+          // Deduplicazione globale per ID prenotazione tra strutture/pagine
+          const seenGlobalIds = new Set<string>();
+          bookingsData = bookingsData.filter(item => {
+            const itemId = String(item?.id ?? '').trim();
+            if (!itemId) return true;
+            if (seenGlobalIds.has(itemId)) return false;
+            seenGlobalIds.add(itemId);
+            return true;
+          });
         } catch (octErr) {
           console.warn('[OCTORATE WEBHOOK] Failed to fetch live bookings from Octorate:', octErr);
         }

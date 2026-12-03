@@ -80,6 +80,12 @@ function formatThaiDateTime(raw: string): string {
   }
 }
 
+const INACTIVE_STATUSES = new Set([
+  'CANCELLED', 'CANCELED', 'CANCELLATION', 'CANCELLED_BY_GUEST',
+  'DELETED', 'VOID', 'REJECTED', 'NO_SHOW', 'NOSHOW',
+  'EXPIRED', 'REFUSED', 'DENIED', 'FAILED'
+]);
+
 /**
  * Scansiona le prenotazioni attive per rilevare collisioni/overbooking su alloggi identici o collegati,
  * inviando una notifica istantanea su Telegram per ogni nuovo conflitto rilevato (con deduplicazione).
@@ -95,12 +101,12 @@ export async function checkAndNotifyOverbookings(
 
   // 1. Filtra solo prenotazioni attive / confermate, escludendo le prenotazioni specchio [MIRROR_SYNC]
   const activeBookings = bookings.filter(b => {
-    if (isMirrorReservation(b)) return false;
+    if (!b || isMirrorReservation(b)) return false;
     const st = String(b.status || '').toUpperCase().trim();
-    return st !== 'CANCELLED' && st !== 'CANCELED' && st !== 'DELETED' && st !== 'VOID' && st !== 'REJECTED' && !b.cancelled && !b.isCancelled;
+    return !INACTIVE_STATUSES.has(st) && !b.cancelled && !b.isCancelled;
   });
 
-  // 2. Mappa ciascuna prenotazione al suo alloggio canonico
+  // 2. Mappa ciascuna prenotazione al suo alloggio canonico (deduplicando per ID prenotazione)
   interface ResolvedBooking {
     raw: any;
     id: string;
@@ -114,7 +120,12 @@ export async function checkAndNotifyOverbookings(
   }
 
   const mappedList: ResolvedBooking[] = [];
+  const seenIds = new Set<string>();
   for (const b of activeBookings) {
+    const bId = String(b?.id ?? '').trim();
+    if (!bId || seenIds.has(bId)) continue;
+    seenIds.add(bId);
+
     const canonical = resolveCanonicalAccommodation(b, accommodationsMap);
     if (!canonical) continue;
 
@@ -129,7 +140,7 @@ export async function checkAndNotifyOverbookings(
 
     mappedList.push({
       raw: b,
-      id: String(b.id),
+      id: bId,
       canonical,
       checkin: cin,
       checkout: cout,
@@ -148,6 +159,9 @@ export async function checkAndNotifyOverbookings(
     for (let j = i + 1; j < mappedList.length; j++) {
       const b1 = mappedList[i];
       const b2 = mappedList[j];
+
+      // Guardia anti auto-collisione: stessa prenotazione non può mai collidere con se stessa
+      if (b1.id === b2.id) continue;
 
       // Verifichiamo se competono per lo stesso alloggio fisico:
       // Caso A: Stesso alloggio (es. Penthouse vs Penthouse)
