@@ -229,3 +229,114 @@ export async function getCapCutVideos(): Promise<{
     videos
   };
 }
+
+/**
+ * Finds a Google Drive folder by exact name (optionally inside parentFolderId) or creates it if missing.
+ */
+export async function ensureGoogleDriveFolder(
+  folderName: string,
+  parentFolderId?: string
+): Promise<string> {
+  const accessToken = await getGoogleDriveAccessToken();
+  const safeName = folderName.replace(/'/g, "\\'");
+
+  let q = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${safeName}'`;
+  if (parentFolderId) {
+    q += ` and '${parentFolderId}' in parents`;
+  }
+
+  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=5&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+  const searchRes = await fetch(searchUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  const searchData = await searchRes.json();
+  if (searchRes.ok && Array.isArray(searchData.files) && searchData.files.length > 0) {
+    return searchData.files[0].id as string;
+  }
+
+  const metadata: Record<string, any> = {
+    name: folderName,
+    mimeType: "application/vnd.google-apps.folder"
+  };
+  if (parentFolderId) {
+    metadata.parents = [parentFolderId];
+  }
+
+  const createRes = await fetch("https://www.googleapis.com/drive/v3/files?fields=id,name&supportsAllDrives=true", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(metadata)
+  });
+  const createData = await createRes.json();
+  if (!createRes.ok || !createData.id) {
+    throw new Error(`Google Drive folder creation failed (${createRes.status}): ${JSON.stringify(createData)}`);
+  }
+
+  return createData.id as string;
+}
+
+/**
+ * Ensures a nested folder path exists on Google Drive (e.g. ["Flower Power Accounting", "2026-11"]).
+ * Returns the leaf folder ID.
+ */
+export async function ensureGoogleDriveFolderPath(
+  pathParts: string[],
+  rootParentId?: string
+): Promise<string> {
+  let currentParentId = rootParentId;
+  for (const part of pathParts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    currentParentId = await ensureGoogleDriveFolder(trimmed, currentParentId);
+  }
+  if (!currentParentId) {
+    throw new Error("ensureGoogleDriveFolderPath requires at least one non-empty folder name");
+  }
+  return currentParentId;
+}
+
+/**
+ * Uploads a file to Google Drive, or updates it in-place if a file with the same name already exists in folderId.
+ */
+export async function upsertFileToGoogleDrive(options: UploadOptions): Promise<UploadResult> {
+  const accessToken = await getGoogleDriveAccessToken();
+  const config = await getGoogleDriveConfig();
+  const targetFolderId = options.folderId || config.folderId;
+
+  if (!targetFolderId) {
+    throw new Error("Target Google Drive folder ID is missing");
+  }
+
+  const safeName = options.fileName.replace(/'/g, "\\'");
+  const existing = await listGoogleDriveFiles({
+    folderId: targetFolderId,
+    query: `name = '${safeName}'`,
+    pageSize: 5
+  });
+
+  if (existing.length > 0) {
+    const fileId = existing[0].id;
+    const updateRes = await fetch(
+      `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media&fields=id,name,mimeType,size,webViewLink&supportsAllDrives=true`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": options.mimeType || "application/octet-stream",
+          "Content-Length": options.buffer.length.toString()
+        },
+        body: new Uint8Array(options.buffer)
+      }
+    );
+    const updateData = await updateRes.json();
+    if (!updateRes.ok || !updateData.id) {
+      throw new Error(`Google Drive file update failed (${updateRes.status}): ${JSON.stringify(updateData)}`);
+    }
+    return updateData as UploadResult;
+  }
+
+  return uploadFileToGoogleDrive({ ...options, folderId: targetFolderId });
+}

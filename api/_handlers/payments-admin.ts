@@ -5,8 +5,14 @@ import { stripe } from "../_helpers/stripe.js";
 import { signKsherPayload, getKsherAppId, getKsherPrivateKey } from "../_helpers/ksher.js";
 import { generatePromptPayPayload } from "../_helpers/promptpay.js";
 import { getPayPalCredentials, getPayPalAccessToken } from "../_helpers/paypal.js";
-import { retrieveOmiseCharge, createOmiseRefund } from "../_helpers/omise.js";
+import { getOmiseCredentials, retrieveOmiseCharge, createOmiseRefund } from "../_helpers/omise.js";
 import { getPendingBookingAsync } from "../_helpers/pending-bookings.js";
+import {
+  exportMonthlyAccountingToDrive,
+  getCurrentMonthBangkok,
+  getPreviousMonthBangkok
+} from "../_helpers/accounting-export.js";
+import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { finalizeWebsiteBooking } from "./verify.js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
@@ -785,6 +791,67 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
           error: err.message || "Errore durante lo storno su Omise"
         });
       }
+    }
+
+    // 10. ACCOUNTING EXPORT TO GOOGLE DRIVE (JSON + CSV 6-col + PDF/HTML A4)
+    if (action === "accounting-export" || req.query.action === "accounting-export") {
+      const authHeader = String(req.headers.authorization || "");
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!token || !supabase) {
+        return res.status(401).json({ success: false, error: "Autenticazione Admin richiesta." });
+      }
+      const { data: userData, error: authErr } = await supabase.auth.getUser(token);
+      if (authErr || !userData?.user) {
+        return res.status(401).json({ success: false, error: "Sessione Admin non valida o scaduta." });
+      }
+
+      const requestedPeriod = (
+        req.body?.period ||
+        req.body?.month ||
+        req.query.period ||
+        req.query.month ||
+        getCurrentMonthBangkok()
+      ).toString().trim();
+
+      const result = await exportMonthlyAccountingToDrive(requestedPeriod, supabase);
+      return res.status(200).json(result);
+    }
+
+    // 11. ACCOUNTING MONTHLY CRON (1st of every month -> exports previous month to Google Drive)
+    if (action === "accounting-export-cron" || req.query.action === "accounting-export-cron") {
+      const isVercelCron = Boolean(req.headers["x-vercel-cron"]);
+      const authHeader = String(req.headers.authorization || "");
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const cronSecret = process.env.CRON_SECRET || "";
+      const hasValidCronSecret = Boolean(cronSecret && token === cronSecret);
+
+      let hasValidAdminSession = false;
+      if (!isVercelCron && !hasValidCronSecret && token && supabase) {
+        const { data: userData } = await supabase.auth.getUser(token);
+        hasValidAdminSession = Boolean(userData?.user);
+      }
+
+      if (!isVercelCron && !hasValidCronSecret && !hasValidAdminSession) {
+        return res.status(401).json({ success: false, error: "Cron o sessione Admin non autorizzata." });
+      }
+
+      const period = getPreviousMonthBangkok();
+      const result = await exportMonthlyAccountingToDrive(period, supabase);
+
+      try {
+        await sendDepartmentTelegramMessage(
+          "resort",
+          `📊 <b>Chiusura Contabile Automatica (${period})</b>\n` +
+            `Cartella Drive: <code>${result.folderPath}</code>\n` +
+            `Ksher Lordo: <b>${result.payload.ksher.totals.gross.toFixed(2)} THB</b> | Netto: <b>${result.payload.ksher.totals.netToBank.toFixed(2)} THB</b> (${result.payload.ksher.items.length} transazioni)\n` +
+            `Omise Lordo: <b>${result.payload.omise.totals.gross.toFixed(2)} THB</b> | Netto: <b>${result.payload.omise.totals.net.toFixed(2)} THB</b>\n` +
+            `File salvati: ${result.files.map((f) => f.name).join(", ")}`
+        );
+      } catch (tgErr) {
+        console.warn("[AccountingCron] Telegram notify skipped:", tgErr);
+      }
+
+      return res.status(200).json(result);
     }
 
     return res.status(404).json({ error: "Azione non riconosciuta" });

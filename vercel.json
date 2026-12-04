@@ -12,6 +12,10 @@
     {
       "path": "/api/octorate-daily-report",
       "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/payments-admin?action=accounting-export-cron",
+      "schedule": "0 2 1 * *"
     }
   ],
   "redirects": [
