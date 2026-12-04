@@ -237,14 +237,18 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           console.warn('[OCTORATE WEBHOOK] Mirror ID early-lookup warning:', mirrorLookupErr);
         }
       }
-      // 🔄 LAYER 2.5 COALESCING / DEDUP (0 chiamate Octorate): scarta raffiche di webhook identici entro 45s
+      // 🔄 LAYER 2.5 COALESCING / DEDUP (0 chiamate Octorate): raggruppa raffiche per ID + categoria (CANCEL vs ACTIVE) entro 30s
+      // Così RESERVATION_CREATED + RESERVATION_CHANGE + RESERVATION_NOTIFICATION sullo stesso ID in pochi secondi eseguono 1 sola volta!
       if (earlyTargetResId) {
-        const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${upperEventType}`, 45);
+        const dedupCategory = upperEventType.includes('CANCEL') || upperEventType.includes('DELETE') || upperEventType.includes('VOID')
+          ? 'CANCEL'
+          : 'ACTIVE';
+        const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${dedupCategory}`, 30);
         if (isDup) {
-          console.log(`[OCTORATE WEBHOOK 24/7] Coalescing 45s: duplicato #${earlyTargetResId} (${eventType}) ignorato -> 0 chiamate Octorate.`);
+          console.log(`[OCTORATE WEBHOOK 24/7] Coalescing 30s: duplicato #${earlyTargetResId} (${eventType} -> ${dedupCategory}) ignorato -> 0 chiamate Octorate.`);
           return res.status(200).json({
             received: true,
-            skipped: 'duplicate_within_45s_coalescing',
+            skipped: 'duplicate_within_30s_coalescing',
             reservationId: String(earlyTargetResId),
             eventType,
             timestamp: new Date().toISOString()
