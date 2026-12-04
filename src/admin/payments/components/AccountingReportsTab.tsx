@@ -38,83 +38,10 @@ export interface PaymentInvoiceRecord {
   transactionId: string;
   date: string; // ISO string
   status: 'PAID' | 'REFUNDED';
+  reconciled?: boolean;
 }
 
-// Sample initial data showing realistic records for Resort and Pizzeria (100% settled, zero deposit mentions)
-const INITIAL_RECORDS: PaymentInvoiceRecord[] = [
-  {
-    id: 'INV-2026-001',
-    department: 'resort',
-    orderNo: 'FP-RESORT-2026-012',
-    customerName: 'Marco Rossi',
-    customerEmail: 'marco.rossi@example.it',
-    customerPhone: '+39 340 1234567',
-    serviceDescription: 'Jungle Villa (Koh Phayam) - Soggiorno Saldato (2 Notti)',
-    gateway: 'ksher',
-    paymentChannel: 'card',
-    grossAmount: 3600,
-    gatewayFee: 108,
-    netAmount: 3492,
-    currency: 'THB',
-    transactionId: 'KSHER-39593-948172',
-    date: '2026-08-30T10:15:00Z',
-    status: 'PAID'
-  },
-  {
-    id: 'INV-2026-002',
-    department: 'pizza',
-    orderNo: 'FP-PIZZA-2026-045',
-    customerName: 'Somchai Prasert',
-    customerEmail: 'somchai@email.th',
-    customerPhone: '+66 81 234 5678',
-    serviceDescription: '2x Pizza Margherita + 1x Pizza Diavola (Delivery Ranong - Saldato)',
-    gateway: 'ksher',
-    paymentChannel: 'promptpay',
-    grossAmount: 780,
-    gatewayFee: 6.24,
-    netAmount: 773.76,
-    currency: 'THB',
-    transactionId: 'KSHER-PP-882190',
-    date: '2026-08-30T12:30:00Z',
-    status: 'PAID'
-  },
-  {
-    id: 'INV-2026-003',
-    department: 'resort',
-    orderNo: 'FP-RESORT-2026-014',
-    customerName: 'Hans Müller',
-    customerEmail: 'hans.mueller@gmx.de',
-    customerPhone: '+49 170 9876543',
-    serviceDescription: 'Bungalow Vista Mare - Soggiorno Saldato (3 Notti)',
-    gateway: 'paypal',
-    paymentChannel: 'paypal_wallet',
-    grossAmount: 5280, // Total with incorporated costs
-    gatewayFee: 253.44,
-    netAmount: 5026.56,
-    currency: 'THB',
-    transactionId: 'PAYPAL-984019284',
-    date: '2026-08-29T16:45:00Z',
-    status: 'PAID'
-  },
-  {
-    id: 'INV-2026-004',
-    department: 'pizza',
-    orderNo: 'FP-PIZZA-2026-048',
-    customerName: 'Elena Bianchi',
-    customerEmail: 'elena.b@gmail.com',
-    customerPhone: '+39 347 5556677',
-    serviceDescription: 'Pizza 4 Formaggi + Patatine Fritte & Birra Singha (Saldato)',
-    gateway: 'ksher',
-    paymentChannel: 'card',
-    grossAmount: 490,
-    gatewayFee: 14.7,
-    netAmount: 475.3,
-    currency: 'THB',
-    transactionId: 'KSHER-39593-948201',
-    date: '2026-08-29T19:10:00Z',
-    status: 'PAID'
-  }
-];
+const RECONCILED_KSHER_MONTHS = new Set(['2026-11']);
 
 function getMonthBounds(ym: string): { from: string; to: string } {
   const [y, m] = ym.split('-').map(Number);
@@ -167,10 +94,10 @@ export const AccountingReportsTab: React.FC = () => {
   const [dateFrom, setDateFrom] = useState<string>(() => getMonthBounds(getDefaultAccountingMonth()).from);
   const [dateTo, setDateTo] = useState<string>(() => getMonthBounds(getDefaultAccountingMonth()).to);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [records, setRecords] = useState<PaymentInvoiceRecord[]>(INITIAL_RECORDS);
+  const [records, setRecords] = useState<PaymentInvoiceRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(true);
-  const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise'>('ksher');
+  const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise' | 'paypal'>('ksher');
   const [driveExportLoading, setDriveExportLoading] = useState<boolean>(false);
   const [localDownloadLoading, setLocalDownloadLoading] = useState<boolean>(false);
   const [driveExportError, setDriveExportError] = useState<string | null>(null);
@@ -226,14 +153,13 @@ export const AccountingReportsTab: React.FC = () => {
           });
 
         const merged = [...dbRecords, ...omiseRecords];
-        if (merged.length > 0) {
-          setRecords(merged);
-        }
+        setRecords(merged);
       })
       .catch((err) => {
         if (!isMounted) return;
         setLoading(false);
-        console.warn('Could not fetch DB/Omise transactions, using standard records:', err);
+        setRecords([]);
+        console.warn('Could not fetch DB/Omise transactions:', err);
       });
     return () => {
       isMounted = false;
@@ -270,13 +196,10 @@ export const AccountingReportsTab: React.FC = () => {
     (r) => selectedGateway === 'all' || r.gateway === selectedGateway
   );
 
-  // Calculate totals + per-gateway split
-  const totalGross = filteredRecords.reduce((acc, r) => acc + r.grossAmount, 0);
-  const totalFees = filteredRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
-  const totalNet = filteredRecords.reduce((acc, r) => acc + r.netAmount, 0);
-
+  // Per-gateway totals (Ksher, Omise, PayPal separated)
   const ksherPreviewRecords = dateFilteredBase.filter((r) => r.gateway === 'ksher');
   const omisePreviewRecords = dateFilteredBase.filter((r) => r.gateway === 'omise');
+  const paypalPreviewRecords = dateFilteredBase.filter((r) => r.gateway === 'paypal');
 
   const ksherGross = ksherPreviewRecords.reduce((acc, r) => acc + r.grossAmount, 0);
   const ksherFees = ksherPreviewRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
@@ -285,6 +208,10 @@ export const AccountingReportsTab: React.FC = () => {
   const omiseGross = omisePreviewRecords.reduce((acc, r) => acc + r.grossAmount, 0);
   const omiseFees = omisePreviewRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
   const omiseNet = omisePreviewRecords.reduce((acc, r) => acc + r.netAmount, 0);
+
+  const paypalGross = paypalPreviewRecords.reduce((acc, r) => acc + r.grossAmount, 0);
+  const paypalFees = paypalPreviewRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
+  const paypalNet = paypalPreviewRecords.reduce((acc, r) => acc + r.netAmount, 0);
 
   // CSV Exporter Helper
   const handleExportCSV = (gatewayFilter?: 'ksher' | 'omise' | 'paypal') => {
@@ -590,46 +517,102 @@ export const AccountingReportsTab: React.FC = () => {
         )}
       </div>
 
-      {/* KPI Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-5 shadow-lg">
-          <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-            <span>Totale Incassato Lordo (Pagato dai Clienti)</span>
-            <DollarSign className="w-4 h-4 text-emerald-400" />
+      {/* Per-Gateway Summary Cards (Ksher / Omise / PayPal separated) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Ksher Pay Card */}
+        <button
+          type="button"
+          onClick={() => { setPreviewGateway('ksher'); setShowPreview(true); }}
+          className={`text-left bg-stone-900/90 border rounded-3xl p-5 shadow-lg transition-all cursor-pointer ${
+            previewGateway === 'ksher'
+              ? 'border-emerald-500/70 ring-1 ring-emerald-500/40'
+              : 'border-stone-800 hover:border-emerald-500/40'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs mb-2">
+            <span className="font-black text-emerald-400 uppercase tracking-wide flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4" /> Ksher Pay (Resort)
+            </span>
+            <div className="flex items-center gap-1.5">
+              {RECONCILED_KSHER_MONTHS.has(selectedMonth) ? (
+                <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                  ✓ Riconciliato KBank
+                </span>
+              ) : (
+                <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  ⚠ Solo Sito (Da Riconciliare KBank)
+                </span>
+              )}
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                {ksherPreviewRecords.length} tx
+              </span>
+            </div>
           </div>
           <div className="text-2xl font-black font-mono text-white">
-            ฿{totalGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
+            ฿{ksherNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+            <span className="text-[11px] text-emerald-400 font-sans font-bold">Netto Banca</span>
           </div>
-          <span className="text-[11px] text-stone-400 mt-1 block font-mono">
-            Ksher: ฿{ksherGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Omise: ฿{omiseGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>
-        </div>
+          <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[11px] font-mono text-stone-400">
+            <span>Lordo: ฿{ksherGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            <span className="text-amber-400">Fee: -฿{ksherFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          </div>
+        </button>
 
-        <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-5 shadow-lg">
-          <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-            <span>Commissioni Gateway + VAT 7% (Costi Deducibili)</span>
-            <TrendingUp className="w-4 h-4 text-amber-400" />
+        {/* Omise Card */}
+        <button
+          type="button"
+          onClick={() => { setPreviewGateway('omise'); setShowPreview(true); }}
+          className={`text-left bg-stone-900/90 border rounded-3xl p-5 shadow-lg transition-all cursor-pointer ${
+            previewGateway === 'omise'
+              ? 'border-sky-500/70 ring-1 ring-sky-500/40'
+              : 'border-stone-800 hover:border-sky-500/40'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs mb-2">
+            <span className="font-black text-sky-400 uppercase tracking-wide flex items-center gap-1.5">
+              <DollarSign className="w-4 h-4" /> Omise (Pizzeria)
+            </span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/30">
+              {omisePreviewRecords.length} tx
+            </span>
           </div>
-          <div className="text-2xl font-black font-mono text-amber-400">
-            - ฿{totalFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
+          <div className="text-2xl font-black font-mono text-white">
+            ฿{omiseNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+            <span className="text-[11px] text-sky-400 font-sans font-bold">Netto</span>
           </div>
-          <span className="text-[11px] text-stone-400 mt-1 block font-mono">
-            Ksher (3.745%): ฿{ksherFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Omise: ฿{omiseFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>
-        </div>
+          <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[11px] font-mono text-stone-400">
+            <span>Lordo: ฿{omiseGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            <span className="text-amber-400">Fee: -฿{omiseFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          </div>
+        </button>
 
-        <div className="bg-stone-900/90 border border-emerald-500/30 rounded-3xl p-5 shadow-lg bg-emerald-950/10">
-          <div className="flex items-center justify-between text-emerald-400 text-xs mb-1">
-            <span className="font-bold">Netto Accreditato (Dopo le Commissioni)</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+        {/* PayPal Card */}
+        <button
+          type="button"
+          onClick={() => { setPreviewGateway('paypal'); setShowPreview(true); }}
+          className={`text-left bg-stone-900/90 border rounded-3xl p-5 shadow-lg transition-all cursor-pointer ${
+            previewGateway === 'paypal'
+              ? 'border-amber-500/70 ring-1 ring-amber-500/40'
+              : 'border-stone-800 hover:border-amber-500/40'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs mb-2">
+            <span className="font-black text-amber-400 uppercase tracking-wide flex items-center gap-1.5">
+              <TrendingUp className="w-4 h-4" /> PayPal
+            </span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
+              {paypalPreviewRecords.length} tx
+            </span>
           </div>
-          <div className="text-2xl font-black font-mono text-emerald-300">
-            ฿{totalNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
+          <div className="text-2xl font-black font-mono text-white">
+            ฿{paypalNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+            <span className="text-[11px] text-amber-400 font-sans font-bold">Netto</span>
           </div>
-          <span className="text-[11px] text-emerald-400/80 mt-1 block font-mono">
-            Ksher: ฿{ksherNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Omise: ฿{omiseNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>
-        </div>
+          <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[11px] font-mono text-stone-400">
+            <span>Lordo: ฿{paypalGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            <span className="text-amber-400">Fee: -฿{paypalFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          </div>
+        </button>
       </div>
 
       {/* Control Bar: Dropdowns & Filters */}
@@ -846,6 +829,17 @@ export const AccountingReportsTab: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setPreviewGateway('paypal')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                previewGateway === 'paypal'
+                  ? 'bg-amber-500 text-stone-950 font-black'
+                  : 'bg-stone-950 text-stone-300 border border-stone-800 hover:border-amber-500/50'
+              }`}
+            >
+              PayPal ({paypalPreviewRecords.length})
+            </button>
+            <button
+              type="button"
               onClick={() => setShowPreview((p) => !p)}
               className="px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-950 text-stone-300 border border-stone-800 hover:border-stone-600 cursor-pointer"
             >
@@ -855,10 +849,46 @@ export const AccountingReportsTab: React.FC = () => {
         </div>
 
         {showPreview && (() => {
-          const activeList = previewGateway === 'ksher' ? ksherPreviewRecords : omisePreviewRecords;
-          const activeGross = previewGateway === 'ksher' ? ksherGross : omiseGross;
-          const activeFees = previewGateway === 'ksher' ? ksherFees : omiseFees;
-          const activeNet = previewGateway === 'ksher' ? ksherNet : omiseNet;
+          const activeList =
+            previewGateway === 'ksher'
+              ? ksherPreviewRecords
+              : previewGateway === 'omise'
+                ? omisePreviewRecords
+                : paypalPreviewRecords;
+          const activeGross =
+            previewGateway === 'ksher'
+              ? ksherGross
+              : previewGateway === 'omise'
+                ? omiseGross
+                : paypalGross;
+          const activeFees =
+            previewGateway === 'ksher'
+              ? ksherFees
+              : previewGateway === 'omise'
+                ? omiseFees
+                : paypalFees;
+          const activeNet =
+            previewGateway === 'ksher'
+              ? ksherNet
+              : previewGateway === 'omise'
+                ? omiseNet
+                : paypalNet;
+          const gatewayTitle =
+            previewGateway === 'ksher'
+              ? 'Ksher Pay (Merchant ID: mch39593)'
+              : previewGateway === 'omise'
+                ? 'Omise / Opn Payments (Pizzeria Ranong)'
+                : 'PayPal';
+          const badgeTitle =
+            previewGateway === 'ksher'
+              ? 'Ksher Payment Reconciliation Statement'
+              : previewGateway === 'omise'
+                ? 'Omise / Opn Payments Statement'
+                : 'PayPal Payment Statement';
+          const docPrefix =
+            previewGateway === 'ksher' ? 'KSH' : previewGateway === 'omise' ? 'OMI' : 'PPL';
+          const gwLabel =
+            previewGateway === 'ksher' ? 'Ksher' : previewGateway === 'omise' ? 'Omise' : 'PayPal';
           const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
           return (
@@ -871,23 +901,17 @@ export const AccountingReportsTab: React.FC = () => {
                   <p className="text-[11px] text-slate-600">
                     Bank Account: Kasikornbank (Ranong Branch) — A/C No. <strong className="text-slate-900">182-3-50786-7</strong>
                   </p>
-                  <p className="text-[11px] text-slate-600">
-                    {previewGateway === 'ksher'
-                      ? 'Payment Gateway: Ksher Pay (Merchant ID: mch39593)'
-                      : 'Payment Gateway: Omise / Opn Payments (Pizzeria Ranong)'}
-                  </p>
+                  <p className="text-[11px] text-slate-600">Payment Gateway: {gatewayTitle}</p>
                 </div>
                 <div className="sm:text-right">
                   <span className="inline-block bg-slate-900 text-white text-[10px] font-bold px-2.5 py-1 rounded uppercase tracking-wide mb-1.5">
-                    {previewGateway === 'ksher'
-                      ? 'Ksher Payment Reconciliation Statement'
-                      : 'Omise / Opn Payments Statement'}
+                    {badgeTitle}
                   </span>
                   <p className="text-[11px] text-slate-700">
                     <strong>Period:</strong> {formatDDMMYYYY(dateFrom)} – {formatDDMMYYYY(dateTo)}
                   </p>
                   <p className="text-[11px] text-slate-700">
-                    <strong>Document Ref:</strong> {previewGateway === 'ksher' ? `KSH-${selectedMonth}-OP` : `OMI-${selectedMonth}-OP`}
+                    <strong>Document Ref:</strong> {docPrefix}-{selectedMonth}-OP
                   </p>
                   <p className="text-[11px] text-slate-700">
                     <strong>Currency:</strong> THB (Thai Baht)
@@ -899,7 +923,7 @@ export const AccountingReportsTab: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
                 <div className="border border-slate-300 rounded-md p-3 bg-slate-50">
                   <div className="text-[10px] font-bold uppercase text-slate-500">
-                    {previewGateway === 'ksher' ? 'Ksher Gross' : 'Omise Gross'} ({selectedMonth})
+                    {gwLabel} Gross ({selectedMonth})
                   </div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">{fmt(activeGross)} ฿</div>
                   <div className="text-[10px] text-slate-500 mt-0.5">Total Paid by Customers</div>
@@ -908,12 +932,16 @@ export const AccountingReportsTab: React.FC = () => {
                   <div className="text-[10px] font-bold uppercase text-slate-500">Fee + 7% VAT ({selectedMonth})</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">{fmt(activeFees)} ฿</div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    {previewGateway === 'ksher' ? '3.5% MDR + 7% VAT (3.745%)' : 'Gateway Fee + 7% VAT'}
+                    {previewGateway === 'ksher'
+                      ? '3.5% MDR + 7% VAT (3.745%)'
+                      : previewGateway === 'omise'
+                        ? 'Gateway Fee + 7% VAT'
+                        : 'PayPal Processing Fee'}
                   </div>
                 </div>
                 <div className="border border-slate-300 rounded-md p-3 bg-slate-50">
                   <div className="text-[10px] font-bold uppercase text-slate-500">
-                    {previewGateway === 'ksher' ? 'Ksher Net in Bank' : 'Omise Net'} ({selectedMonth})
+                    {previewGateway === 'ksher' ? 'Ksher Net in Bank' : `${gwLabel} Net`} ({selectedMonth})
                   </div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">{fmt(activeNet)} ฿</div>
                   <div className="text-[10px] text-slate-500 mt-0.5">{activeList.length} Transactions Recorded</div>
@@ -922,9 +950,7 @@ export const AccountingReportsTab: React.FC = () => {
 
               {/* Section Title */}
               <div className="text-xs font-extrabold uppercase tracking-wide text-slate-900 border-l-4 border-slate-900 pl-2 mb-2">
-                {previewGateway === 'ksher'
-                  ? `1. Ksher Payment Gateway — Statement (${selectedMonth})`
-                  : `1. Omise / Opn Payments — Statement (${selectedMonth})`}
+                1. {gatewayTitle} — Statement ({selectedMonth})
               </div>
 
               {/* Statement Table */}

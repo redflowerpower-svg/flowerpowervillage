@@ -10,7 +10,8 @@ import { getPendingBookingAsync } from "../_helpers/pending-bookings.js";
 import {
   exportMonthlyAccountingToDrive,
   getCurrentMonthBangkok,
-  getPreviousMonthBangkok
+  getPreviousMonthBangkok,
+  VERIFIED_RECONCILED_KSHER_BY_MONTH
 } from "../_helpers/accounting-export.js";
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { finalizeWebsiteBooking } from "./verify.js";
@@ -439,6 +440,32 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
 
       const txList: any[] = [];
       const seenKeys = new Set<string>();
+      const reconciledMonths = new Set(Object.keys(VERIFIED_RECONCILED_KSHER_BY_MONTH));
+
+      // 0. Inject verified Kasikornbank-reconciled Ksher settlements (e.g. 2026-11)
+      for (const [ym, rows] of Object.entries(VERIFIED_RECONCILED_KSHER_BY_MONTH)) {
+        rows.forEach((r, idx) => {
+          txList.push({
+            id: `KSHER-REC-${ym}-${idx + 1}`,
+            department: "resort",
+            orderNo: r.orderNo,
+            customerName: r.customerDescription,
+            customerEmail: "",
+            customerPhone: "",
+            serviceDescription: r.bankRef,
+            gateway: "ksher",
+            paymentChannel: "card",
+            grossAmount: r.grossPay,
+            gatewayFee: r.fee,
+            netAmount: r.netToBank,
+            currency: "THB",
+            transactionId: r.bankRef,
+            date: r.isoTimestamp,
+            status: "PAID"
+          });
+          seenKeys.add(r.bankRef);
+        });
+      }
 
       try {
         const { data } = await supabase
@@ -448,6 +475,8 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
 
         if (Array.isArray(data)) {
           for (const row of data) {
+            const rowYm = String(row.date || "").slice(0, 7);
+            if (row.gateway === "ksher" && reconciledMonths.has(rowYm)) continue;
             txList.push(row);
             const k = String(row.orderNo || row.transactionId || row.id || "").trim();
             if (k) seenKeys.add(k);
@@ -455,7 +484,7 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
         }
       } catch (_) {}
 
-      // Also include confirmed Ksher bookings from pending_booking_*
+      // Also include confirmed Ksher bookings from pending_booking_* (for months not already bank-reconciled)
       try {
         const { data: kvRows } = await supabase
           .from("telegram_config")
@@ -478,6 +507,14 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
             const isConfirmed = rec.status === "confirmed" || row.chat_id === "confirmed";
             if (!isKsher || !isConfirmed) continue;
 
+            const ts = rec.createdAt || rec.updatedAt || row.updated_at || Date.now();
+            const rowYm = new Intl.DateTimeFormat("en-CA", {
+              timeZone: "Asia/Bangkok",
+              year: "numeric",
+              month: "2-digit"
+            }).format(new Date(ts));
+            if (reconciledMonths.has(rowYm)) continue;
+
             if (seenKeys.has(sessionId) || seenKeys.has(`KSHER-${sessionId}`)) continue;
             seenKeys.add(sessionId);
 
@@ -485,7 +522,6 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
             if (gross <= 0) continue;
             const fee = Math.round(gross * 0.03745 * 100) / 100;
             const net = Math.round((gross - fee) * 100) / 100;
-            const ts = rec.createdAt || rec.updatedAt || row.updated_at || Date.now();
 
             txList.push({
               id: sessionId,

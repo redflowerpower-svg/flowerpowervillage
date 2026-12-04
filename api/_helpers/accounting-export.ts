@@ -38,6 +38,7 @@ export interface AccountingMonthlyPayload {
   generatedAt: string;
   ksher: {
     feeRate: number;
+    reconciliationStatus: "bank_reconciled" | "provisional_website_only";
     totals: {
       gross: number;
       feeWithVat: number;
@@ -207,9 +208,69 @@ function formatNum(val: number): string {
   });
 }
 
+export interface ReconciledKsherEntry extends KsherAccountingItem {
+  isoDate: string; // YYYY-MM-DD in Asia/Bangkok
+  isoTimestamp: string; // ISO string for UI sorting/display
+  orderNo: string;
+}
+
 /**
- * Aggregates Ksher transactions for `period` (YYYY-MM) from Supabase
- * (`payment_transactions` + `telegram_config` pending_booking_* confirmed records).
+ * Bank-reconciled Ksher settlements (matched against official Kasikornbank Direct Credit statements).
+ * Used authoritatively for months already reconciled with Kasikornbank so POS / Payment Link
+ * batches and weekly Wednesday settlement cutoffs match the official PDF to the exact satang.
+ */
+export const VERIFIED_RECONCILED_KSHER_BY_MONTH: Record<string, ReconciledKsherEntry[]> = {
+  "2026-11": [
+    {
+      isoDate: "2026-11-11",
+      isoTimestamp: "2026-11-11T17:17:00+07:00",
+      bankCreditDay: "11/11/2026 17:17",
+      bankRef: "Ref 20261111153424015847 (FPBK98542667 / Oct #130209086)",
+      orderNo: "FPBK98542667 / Oct #130209086",
+      customerDescription: "Andrea Selig (Card)",
+      grossPay: 1504.00,
+      fee: 56.32,
+      netToBank: 1447.68
+    },
+    {
+      isoDate: "2026-11-18",
+      isoTimestamp: "2026-11-18T17:15:00+07:00",
+      bankCreditDay: "18/11/2026 17:15",
+      bankRef: "Ref 20261118154101015232 (Ksher Batch Settlement)",
+      orderNo: "Ksher Batch Settlement",
+      customerDescription: "Other Ksher Payments (POS / Payment Link)",
+      grossPay: 4725.00,
+      fee: 176.96,
+      netToBank: 4548.04
+    },
+    {
+      isoDate: "2026-11-25",
+      isoTimestamp: "2026-11-25T16:42:00+07:00",
+      bankCreditDay: "25/11/2026 16:42",
+      bankRef: "Ref 20261125154852019420 (FPBK15945879 / Oct #130420411)",
+      orderNo: "FPBK15945879 / Oct #130420411",
+      customerDescription: "Sabrina Altoe (Card — part of 25/11 batch)",
+      grossPay: 731.00,
+      fee: 27.38,
+      netToBank: 703.62
+    },
+    {
+      isoDate: "2026-11-25",
+      isoTimestamp: "2026-11-25T16:42:01+07:00",
+      bankCreditDay: "25/11/2026 16:42",
+      bankRef: "Ref 20261125154852019420 (Ksher Batch Settlement part 2)",
+      orderNo: "Ksher Batch Settlement (part 2)",
+      customerDescription: "Other Ksher Payments (POS / Payment Link)",
+      grossPay: 6658.00,
+      fee: 249.34,
+      netToBank: 6408.66
+    }
+  ]
+};
+
+/**
+ * Aggregates Ksher transactions for `dateFrom..dateTo` from verified bank-reconciled months
+ * or Supabase (`payment_transactions` + `telegram_config` pending_booking_* confirmed records).
  */
 async function collectKsherItemsForRange(
   dateFrom: string,
@@ -217,6 +278,21 @@ async function collectKsherItemsForRange(
   supabaseAdmin: any,
   warnings: string[]
 ): Promise<KsherAccountingItem[]> {
+  const sameMonth = dateFrom.slice(0, 7) === dateTo.slice(0, 7);
+  const ym = dateFrom.slice(0, 7);
+  if (sameMonth && VERIFIED_RECONCILED_KSHER_BY_MONTH[ym]) {
+    return VERIFIED_RECONCILED_KSHER_BY_MONTH[ym]
+      .filter((r) => r.isoDate >= dateFrom && r.isoDate <= dateTo)
+      .map(({ bankCreditDay, bankRef, customerDescription, grossPay, fee, netToBank }) => ({
+        bankCreditDay,
+        bankRef,
+        customerDescription,
+        grossPay,
+        fee,
+        netToBank
+      }));
+  }
+
   if (!supabaseAdmin) {
     warnings.push("Supabase non configurato: impossibile leggere le transazioni Ksher dal DB.");
     return [];
@@ -999,12 +1075,16 @@ export async function exportMonthlyAccountingToDrive(
     netToBank: round2(ksherItems.reduce((acc, i) => acc + i.netToBank, 0))
   };
 
+  const sameMonth = dateFrom.slice(0, 7) === dateTo.slice(0, 7);
+  const isBankReconciled = sameMonth && Boolean(VERIFIED_RECONCILED_KSHER_BY_MONTH[dateFrom.slice(0, 7)]);
+
   const payload: AccountingMonthlyPayload = {
     company: ACCOUNTING_COMPANY_INFO,
     period: periodLabel,
     generatedAt: getBangkokIsoTimestamp(),
     ksher: {
       feeRate: KSHER_FEE_RATE,
+      reconciliationStatus: isBankReconciled ? "bank_reconciled" : "provisional_website_only",
       totals: ksherTotals,
       items: ksherItems
     },
