@@ -427,7 +427,7 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
         const fetchFrom = dateFrom < defRange.dateFrom ? dateFrom : defRange.dateFrom;
         const fetchTo = dateTo > defRange.dateTo ? dateTo : defRange.dateTo;
         const pageSize = 100;
-        const maxPages = 20;
+        const maxPages = 25;
         const rawById = new Map<string, { item: any; fetchedStructureId: string }>();
 
         await Promise.all(
@@ -435,7 +435,7 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
             let page = 0;
             let hasMore = true;
             while (hasMore && page < maxPages) {
-              // Filtro ufficiale Octorate `status=CONFIRMED`: salta le ~1.574 cancellazioni evitando troncamenti e tagliando l'83% delle chiamate!
+              // Filtro ufficiale Octorate `status=CONFIRMED`: salta le vecchie cancellazioni evitando troncamenti e tagliando l'83% delle chiamate!
               const octUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&status=CONFIRMED&startDate=${fetchFrom}&endDate=${fetchTo}&size=${pageSize}&page=${page}`;
               const octRes = await octorateFetch(
                 octUrl,
@@ -449,7 +449,8 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
                 {
                   supabaseAdmin,
                   caller: 'octorate-bookings',
-                  priority: forceRefresh ? 'normal' : 'low'
+                  // Il click manuale esplicito dell'Admin (`forceRefresh=1`) non deve mai essere bloccato dal Circuit Breaker!
+                  priority: forceRefresh ? 'critical' : 'low'
                 }
               );
 
@@ -525,6 +526,9 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
           };
         });
 
+        // Tieni solo le prenotazioni confermate in cache Supabase (compatta il DB da ~800KB a ~30KB, 0 vecchie cancellazioni!)
+        const activeBookingsOnly = octorateReservations.filter((b: any) => b.status !== 'cancelled');
+
         await writeCacheRow(
           supabaseAdmin,
           CACHE_KEY_BOOKINGS_MASTER,
@@ -534,11 +538,12 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
             dateTo: fetchTo,
             updatedAt: new Date().toISOString(),
             source: forceRefresh ? 'admin-force-refresh' : 'bookings-warmup',
-            data: octorateReservations,
-            count: octorateReservations.length
+            data: activeBookingsOnly,
+            count: activeBookingsOnly.length
           },
-          { dateFrom: fetchFrom, dateTo: fetchTo, count: octorateReservations.length }
+          { dateFrom: fetchFrom, dateTo: fetchTo, count: activeBookingsOnly.length, rawFetched: octorateReservations.length }
         );
+        octorateReservations = activeBookingsOnly;
       } catch (octErr: any) {
         if (octErr instanceof OctorateBudgetExceededError) {
           const stale = await readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER, true);
@@ -644,7 +649,7 @@ export async function handleOctorateGrid(req: VercelRequest, res: VercelResponse
       dateFrom: fetchFrom,
       dateTo: fetchTo,
       caller: forceRefresh ? 'octorate-grid:force-refresh' : 'octorate-grid:warmup',
-      priority: forceRefresh ? 'normal' : 'low',
+      priority: forceRefresh ? 'critical' : 'low',
       includeStandbyMothers: true,
       includeFakeBungalows: false,
       requestedStructure: requestedStructure || undefined
