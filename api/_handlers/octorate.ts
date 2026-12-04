@@ -28,6 +28,7 @@ import {
 import {
   getOctorateAccessTokenLazy,
   getOctorateDailyCap,
+  getOctorateDiscretionaryCaps,
   getThailandTodayISO,
   OCTORATE_COST_PER_CALL_EUR,
   OctorateBudgetExceededError,
@@ -1189,6 +1190,7 @@ export async function handleOctorateUsage(req: VercelRequest, res: VercelRespons
       costPerCallEur: OCTORATE_COST_PER_CALL_EUR,
       dailyCap,
       dailyCapEur: Number((dailyCap * OCTORATE_COST_PER_CALL_EUR).toFixed(2)),
+      discretionaryCap: getOctorateDiscretionaryCaps(),
       todayCalls,
       todayErrors,
       todayCostEur: Number((todayCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)),
