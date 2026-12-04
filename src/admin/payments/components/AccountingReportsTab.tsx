@@ -13,7 +13,7 @@ import {
   TrendingUp,
   Receipt,
   FileText,
-  CloudUpload,
+  UploadCloud,
   ExternalLink,
   RefreshCw,
   AlertTriangle
@@ -485,7 +485,7 @@ export const AccountingReportsTab: React.FC = () => {
               {driveExportLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
               ) : (
-                <CloudUpload className="w-4 h-4" />
+                <UploadCloud className="w-4 h-4" />
               )}
               <span>
                 {driveExportLoading
