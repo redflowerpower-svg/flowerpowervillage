@@ -71,9 +71,40 @@ export interface MasterBookingsCachePayload {
   count: number;
 }
 
-// Micro-cache in RAM (60s) solo per evitare letture ripetute verso Supabase nella stessa istanza serverless
+// Micro-cache in RAM (10 min) per proteggere il piano gratuito Supabase Egress (5 GB/mese)
 const memCache = new Map<string, { ts: number; payload: any; updatedAt: string }>();
-const MEM_CACHE_TTL_MS = 60_000;
+const MEM_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Compatta un singolo oggetto `day` Octorate tenendo SOLO i campi realmente usati da sito, LM1, admin e Sentinel.
+ * Riduce il peso JSON su Supabase di oltre il 70% proteggendo il piano gratuito (5 GB egress / 500 MB DB).
+ */
+function compactCalendarDay(d: any): Record<string, any> | null {
+  const ds = String(d?.date || d?.day || d?.dateStr || '').slice(0, 10);
+  if (!ds) return null;
+  const out: Record<string, any> = { date: ds };
+  const avail = d?.availability ?? d?.avail;
+  if (avail !== undefined) out.availability = Number(avail);
+  const price = d?.price ?? d?.value ?? d?.amount;
+  if (price !== undefined && Number(price) > 0) out.price = Number(price);
+  const ms = d?.minStay ?? d?.minstay ?? d?.minNights;
+  if (ms !== undefined && Number(ms) > 0) out.minStay = Number(ms);
+  if (d?.stopSells === true || d?.stopSell === true) out.stopSells = true;
+  if (d?.closed === true) out.closed = true;
+  if (d?.closeToArrival === true || d?.closedArrival === true) out.closeToArrival = true;
+  if (d?.closeToDeparture === true || d?.closedDeparture === true) out.closeToDeparture = true;
+  if (d?.bookable === false) out.bookable = false;
+  return out;
+}
+
+function compactCalendarItems(items: any[]): any[] {
+  return (Array.isArray(items) ? items : []).map((it: any) => ({
+    id: Number(it?.id || 0),
+    name: it?.name || '',
+    _structureId: it?._structureId || undefined,
+    days: (Array.isArray(it?.days) ? it.days : []).map(compactCalendarDay).filter(Boolean)
+  }));
+}
 
 export function clearLocalMemoryCache(): void {
   memCache.clear();
@@ -293,8 +324,21 @@ export async function readCacheRow<T = any>(
 
     if (!error && data?.payload && Object.keys(data.payload).length > 0) {
       const updatedAt = data.updated_at || new Date().toISOString();
-      memCache.set(key, { ts: Date.now(), payload: data.payload, updatedAt });
-      return { payload: data.payload as T, updatedAt, meta: data.meta };
+      let hydrated: any = data.payload;
+      // Reidrata in RAM il formato compatto di `grid_master_v1` (memorizzato 1 sola volta su DB invece di 3 copie!)
+      if (key === CACHE_KEY_GRID_MASTER && Array.isArray(data.payload._compactItems)) {
+        hydrated = buildMasterGridPayload({
+          allFetchedItems: data.payload._compactItems,
+          activeJungleSource: data.payload.activeJungleSource || '366879',
+          dateFrom: data.payload.dateFrom,
+          dateTo: data.payload.dateTo,
+          source: data.payload.source || 'supabase-cache',
+          structuresQueried: Number(data.payload.structuresQueried || 2)
+        });
+        hydrated.updatedAt = data.payload.updatedAt || updatedAt;
+      }
+      memCache.set(key, { ts: Date.now(), payload: hydrated, updatedAt });
+      return { payload: hydrated as T, updatedAt, meta: data.meta };
     }
   } catch {
     // Non bloccante se la tabella non è ancora creata
@@ -313,9 +357,29 @@ export async function writeCacheRow(
 
   if (!supabaseAdmin) return;
   try {
+    // Per `grid_master_v1` salva su Supabase SOLO 1 copia compatta (invece di 3 copie data+grid+beGrid): -85% egress Supabase!
+    let dbPayload = payload;
+    if (key === CACHE_KEY_GRID_MASTER && payload && Array.isArray(payload.grid)) {
+      const combined = [...payload.grid, ...(Array.isArray(payload.standbyTwins) ? payload.standbyTwins : [])];
+      const dedupById = new Map<number, any>();
+      for (const it of combined) {
+        const idNum = Number(it?.id || 0);
+        if (idNum && !dedupById.has(idNum)) dedupById.set(idNum, it);
+      }
+      dbPayload = {
+        activeJungleSource: payload.activeJungleSource || '366879',
+        dateFrom: payload.dateFrom,
+        dateTo: payload.dateTo,
+        updatedAt: payload.updatedAt || nowIso,
+        source: payload.source || 'cache',
+        structuresQueried: payload.structuresQueried || 2,
+        _compactItems: compactCalendarItems(Array.from(dedupById.values()))
+      };
+    }
+
     await supabaseAdmin.from('octorate_cache_store').upsert({
       key,
-      payload,
+      payload: dbPayload,
       meta,
       updated_at: nowIso
     });

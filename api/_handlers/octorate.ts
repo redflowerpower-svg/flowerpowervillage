@@ -601,6 +601,12 @@ export async function handleOctorateGrid(req: VercelRequest, res: VercelResponse
   }
 
   const cacheKey = `${requestedStructure || structureId}_${dateFrom}_${dateTo}`;
+  // Cache Edge CDN Vercel (3 min + 10 min SWR) sulle letture pubbliche: azzera sia egress Supabase sia invocazioni serverless!
+  if (!forceRefresh) {
+    res.setHeader('Cache-Control', 'public, s-maxage=180, stale-while-revalidate=600');
+  } else {
+    res.setHeader('Cache-Control', 'no-store');
+  }
   if (!forceRefresh) {
     const memHit = gridCache.get(cacheKey);
     if (memHit && Date.now() - memHit.timestamp < CACHE_TTL_MS) {
