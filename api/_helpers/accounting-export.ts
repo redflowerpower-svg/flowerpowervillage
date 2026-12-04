@@ -72,6 +72,7 @@ export interface AccountingExportResult {
     omiseCsvContent: string;
     htmlContent: string;
     pdfBase64: string;
+    omisePdfBase64: string;
   };
   warnings: string[];
 }
@@ -728,8 +729,148 @@ export function buildAccountingPdfBuffer(payload: AccountingMonthlyPayload): Pro
 }
 
 /**
+ * Generates an official A4 PDF statement for Omise / Opn Payments using PDFKit
+ * (NO signature block).
+ */
+export function buildOmisePdfBuffer(payload: AccountingMonthlyPayload): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 36 });
+    const chunks: Buffer[] = [];
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+
+    const pageWidth = doc.page.width - 72;
+
+    // Header
+    doc.font("Helvetica-Bold").fontSize(14).fillColor("#111827").text(payload.company.name, 36, 36);
+    doc
+      .font("Helvetica")
+      .fontSize(8.5)
+      .fillColor("#374151")
+      .text(payload.company.address, 36, 54)
+      .text(`${payload.company.bank} — A/C No. ${payload.company.accountNumber}`, 36, 66);
+
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(11)
+      .fillColor("#111827")
+      .text("OMISE / OPN PAYMENTS STATEMENT", 36, 36, { align: "right", width: pageWidth });
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(10)
+      .fillColor("#0369a1")
+      .text(`Period: ${payload.period} (THB)`, 36, 51, { align: "right", width: pageWidth });
+
+    doc.moveTo(36, 84).lineTo(36 + pageWidth, 84).lineWidth(1.2).strokeColor("#111827").stroke();
+
+    // 4 Summary boxes
+    const boxY = 96;
+    const boxW = (pageWidth - 24) / 4;
+    const boxes = [
+      { label: "GROSS PAID", val: `${payload.omise.totals.gross.toFixed(2)} THB` },
+      { label: "FEE + VAT", val: `${payload.omise.totals.feeWithVat.toFixed(2)} THB` },
+      { label: "NET", val: `${payload.omise.totals.net.toFixed(2)} THB` },
+      { label: "AVAILABLE BALANCE", val: `${payload.omise.totals.availableBalance.toFixed(2)} THB` }
+    ];
+    boxes.forEach((b, idx) => {
+      const bx = 36 + idx * (boxW + 8);
+      doc.rect(bx, boxY, boxW, 38).fillAndStroke("#f9fafb", "#d1d5db");
+      doc.font("Helvetica-Bold").fontSize(6.8).fillColor("#6b7280").text(b.label, bx + 6, boxY + 7);
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text(b.val, bx + 6, boxY + 19);
+    });
+
+    // Table columns (total width = 523)
+    const cols = [
+      { label: "Date", x: 36, w: 72, align: "left" as const },
+      { label: "Charge ID", x: 108, w: 105, align: "left" as const },
+      { label: "Description", x: 213, w: 132, align: "left" as const },
+      { label: "Source", x: 345, w: 50, align: "left" as const },
+      { label: "Gross Pay", x: 395, w: 44, align: "right" as const },
+      { label: "Fee + VAT", x: 439, w: 40, align: "right" as const },
+      { label: "Net", x: 479, w: 44, align: "right" as const }
+    ];
+
+    const drawTableHeader = (yPos: number) => {
+      doc.rect(36, yPos, pageWidth, 20).fill("#111827");
+      doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#ffffff");
+      for (const c of cols) {
+        doc.text(c.label, c.x + 3, yPos + 6, { width: c.w - 6, align: c.align });
+      }
+      return yPos + 20;
+    };
+
+    let y = drawTableHeader(148);
+
+    if (payload.omise.items.length === 0) {
+      doc
+        .font("Helvetica")
+        .fontSize(9)
+        .fillColor("#6b7280")
+        .text(`No Omise payments recorded for ${payload.period}.`, 36, y + 14, {
+          width: pageWidth,
+          align: "center"
+        });
+      y += 36;
+    } else {
+      for (const item of payload.omise.items) {
+        if (y > 745) {
+          doc.addPage();
+          y = drawTableHeader(36);
+        }
+        const rowH = 22;
+        doc.font("Helvetica").fontSize(7.5).fillColor("#111827");
+        doc.text(item.createdAt, cols[0].x + 3, y + 5, { width: cols[0].w - 6, align: "left" });
+        doc.text(item.id, cols[1].x + 3, y + 5, { width: cols[1].w - 6, align: "left", ellipsis: true });
+        doc.text(item.description, cols[2].x + 3, y + 5, { width: cols[2].w - 6, align: "left", ellipsis: true });
+        doc.text(item.sourceType, cols[3].x + 3, y + 5, { width: cols[3].w - 6, align: "left", ellipsis: true });
+        doc.text(item.gross.toFixed(2), cols[4].x + 3, y + 5, { width: cols[4].w - 6, align: "right" });
+        doc.text(item.feeWithVat.toFixed(2), cols[5].x + 3, y + 5, { width: cols[5].w - 6, align: "right" });
+        doc.font("Helvetica-Bold").text(item.net.toFixed(2), cols[6].x + 3, y + 5, {
+          width: cols[6].w - 6,
+          align: "right"
+        });
+
+        doc
+          .moveTo(36, y + rowH)
+          .lineTo(36 + pageWidth, y + rowH)
+          .lineWidth(0.5)
+          .strokeColor("#e5e7eb")
+          .stroke();
+        y += rowH;
+      }
+    }
+
+    // Totals row (no signature block)
+    if (y > 750) {
+      doc.addPage();
+      y = 36;
+    }
+    doc.rect(36, y + 2, pageWidth, 22).fill("#f3f4f6");
+    doc.font("Helvetica-Bold").fontSize(8).fillColor("#111827");
+    doc.text(`TOTAL (${payload.omise.items.length} charges)`, 39, y + 8, { width: 350 });
+    doc.text(payload.omise.totals.gross.toFixed(2), cols[4].x + 3, y + 8, { width: cols[4].w - 6, align: "right" });
+    doc.text(payload.omise.totals.feeWithVat.toFixed(2), cols[5].x + 3, y + 8, { width: cols[5].w - 6, align: "right" });
+    doc.text(payload.omise.totals.net.toFixed(2), cols[6].x + 3, y + 8, { width: cols[6].w - 6, align: "right" });
+
+    doc
+      .font("Helvetica")
+      .fontSize(7.5)
+      .fillColor("#6b7280")
+      .text(
+        `Generated on ${payload.generatedAt} • Official electronic statement (no signature required).`,
+        36,
+        y + 34,
+        { width: pageWidth }
+      );
+
+    doc.end();
+  });
+}
+
+/**
  * Runs the full monthly accounting aggregation and uploads JSON + CSV + PDF + HTML
- * to Google Drive inside `Flower Power Accounting / YYYY-MM /`.
+ * to Google Drive inside `Red Utilities Apps / Flower Power Accounting / YYYY-MM /`.
  */
 export async function exportMonthlyAccountingToDrive(
   periodOrOptions: string | { period?: string; dateFrom?: string; dateTo?: string; mode?: "drive" | "download" },
@@ -768,7 +909,10 @@ export async function exportMonthlyAccountingToDrive(
   const csvBuffer = buildAccountingCsvBuffer(payload);
   const omiseCsvBuffer = buildOmiseCsvBuffer(payload);
   const htmlBuffer = buildAccountingHtmlBuffer(payload);
-  const pdfBuffer = await buildAccountingPdfBuffer(payload);
+  const [pdfBuffer, omisePdfBuffer] = await Promise.all([
+    buildAccountingPdfBuffer(payload),
+    buildOmisePdfBuffer(payload)
+  ]);
 
   if (mode === "download") {
     return {
@@ -783,7 +927,8 @@ export async function exportMonthlyAccountingToDrive(
         ksherCsvContent: csvBuffer.toString("utf8"),
         omiseCsvContent: omiseCsvBuffer.toString("utf8"),
         htmlContent: htmlBuffer.toString("utf8"),
-        pdfBase64: pdfBuffer.toString("base64")
+        pdfBase64: pdfBuffer.toString("base64"),
+        omisePdfBase64: omisePdfBuffer.toString("base64")
       },
       warnings
     };
@@ -819,6 +964,12 @@ export async function exportMonthlyAccountingToDrive(
       fileName: `statement_${periodLabel}.pdf`,
       mimeType: "application/pdf",
       buffer: pdfBuffer
+    }),
+    upsertFileToGoogleDrive({
+      folderId,
+      fileName: `omise_statement_${periodLabel}.pdf`,
+      mimeType: "application/pdf",
+      buffer: omisePdfBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,

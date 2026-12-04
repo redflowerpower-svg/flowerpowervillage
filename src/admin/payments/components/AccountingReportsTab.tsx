@@ -392,17 +392,25 @@ export const AccountingReportsTab: React.FC = () => {
         triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `statement_${label}.pdf`);
         await pause();
       }
-      // 2. CSV Ksher (6 colonne)
+      // 2. PDF A4 Omise (senza firma)
+      if (dl.omisePdfBase64) {
+        const byteChars = atob(dl.omisePdfBase64);
+        const byteNums = new Uint8Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+        triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `omise_statement_${label}.pdf`);
+        await pause();
+      }
+      // 3. CSV Ksher (6 colonne)
       if (dl.ksherCsvContent) {
         triggerBrowserDownload(new Blob([dl.ksherCsvContent], { type: 'text/csv;charset=utf-8' }), `statement_${label}.csv`);
         await pause();
       }
-      // 3. CSV Omise
+      // 4. CSV Omise
       if (dl.omiseCsvContent) {
         triggerBrowserDownload(new Blob([dl.omiseCsvContent], { type: 'text/csv;charset=utf-8' }), `omise_statement_${label}.csv`);
         await pause();
       }
-      // 4. JSON unificato
+      // 5. JSON unificato
       if (dl.jsonContent) {
         triggerBrowserDownload(new Blob([dl.jsonContent], { type: 'application/json' }), `accounting_${label}.json`);
       }
