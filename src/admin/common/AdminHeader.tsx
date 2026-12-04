@@ -1,13 +1,16 @@
-import { LogOut, ArrowLeftRight, Shield, Pizza, Hotel, FileText, CreditCard, Tablet, Video, Sparkles } from 'lucide-react';
+import { LogOut, ArrowLeftRight, Shield, Pizza, Hotel, FileText, CreditCard, Tablet, Video, Sun, Moon } from 'lucide-react';
+import type { AdminTheme } from '../AdminMain';
 
 interface AdminHeaderProps {
   userEmail?: string;
   activeDept: 'gateway' | 'pizza' | 'resort' | 'docs' | 'payments';
   onSelectDept: (dept: 'gateway' | 'pizza' | 'resort' | 'docs' | 'payments') => void;
   onLogout: () => void;
+  theme: AdminTheme;
+  onChangeTheme: (theme: AdminTheme) => void;
 }
 
-export function AdminHeader({ userEmail, activeDept, onSelectDept, onLogout }: AdminHeaderProps) {
+export function AdminHeader({ userEmail, activeDept, onSelectDept, onLogout, theme, onChangeTheme }: AdminHeaderProps) {
   return (
     <header className="bg-stone-900/90 backdrop-blur-md border-b border-stone-800 static sm:sticky sm:top-0 z-40 px-3 sm:px-6 py-3 w-full">
       <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -121,8 +124,44 @@ export function AdminHeader({ userEmail, activeDept, onSelectDept, onLogout }: A
           )}
         </div>
 
-        {/* Right User Info, Social Studio & Logout */}
-        <div className="flex items-center gap-2.5">
+        {/* Right User Info, Theme Selector, Social Studio & Logout */}
+        <div className="flex items-center gap-2.5 flex-wrap justify-center">
+          {/* Theme Switcher (Dark / Light) */}
+          <div
+            role="group"
+            aria-label="Selettore tema dashboard"
+            className="inline-flex items-center p-0.5 rounded-xl bg-stone-950/80 border border-stone-800 shadow-inner"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeTheme('dark')}
+              aria-pressed={theme === 'dark'}
+              title="Tema Scuro (Dark Mode)"
+              className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                theme === 'dark'
+                  ? 'bg-stone-800 text-amber-400 shadow-sm'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Scuro</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeTheme('light')}
+              aria-pressed={theme === 'light'}
+              title="Tema Chiaro (Sfondo Bianco)"
+              className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                theme === 'light'
+                  ? 'bg-white text-amber-600 shadow-sm border border-stone-200'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Chiaro</span>
+            </button>
+          </div>
+
           <a
             href="/social-studio"
             target="_blank"

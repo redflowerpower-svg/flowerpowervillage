@@ -1,0 +1,268 @@
+/* ─── Admin Dashboard Light Mode ("Sfondo Bianco") ───
+   Scoped strictly under .admin-theme-light so Dark Mode and public routes remain 100% untouched.
+*/
+
+.admin-theme-light {
+  color-scheme: light;
+  background-color: #ffffff;
+  color: #1c1917;
+}
+
+/* 1. Neutral Dark Surfaces -> White / Soft Light Gray */
+.admin-theme-light .bg-stone-950,
+.admin-theme-light .bg-stone-950\/90,
+.admin-theme-light .bg-stone-950\/80,
+.admin-theme-light .bg-stone-950\/70,
+.admin-theme-light .bg-stone-950\/60,
+.admin-theme-light .bg-stone-950\/40,
+.admin-theme-light .bg-zinc-950,
+.admin-theme-light .bg-slate-950 {
+  background-color: #ffffff !important;
+}
+
+.admin-theme-light .bg-stone-900,
+.admin-theme-light .bg-stone-900\/95,
+.admin-theme-light .bg-stone-900\/90,
+.admin-theme-light .bg-stone-900\/80,
+.admin-theme-light .bg-stone-900\/70,
+.admin-theme-light .bg-stone-900\/60,
+.admin-theme-light .bg-stone-900\/50,
+.admin-theme-light .bg-stone-900\/40,
+.admin-theme-light .bg-zinc-900,
+.admin-theme-light .bg-slate-900 {
+  background-color: #f8fafc !important;
+}
+
+.admin-theme-light .bg-stone-850,
+.admin-theme-light .bg-stone-800,
+.admin-theme-light .bg-stone-800\/80,
+.admin-theme-light .bg-stone-800\/60,
+.admin-theme-light .bg-stone-800\/50 {
+  background-color: #f5f5f4 !important;
+}
+
+.admin-theme-light .bg-stone-750,
+.admin-theme-light .bg-stone-700,
+.admin-theme-light .bg-stone-700\/80,
+.admin-theme-light .bg-stone-700\/50 {
+  background-color: #e7e5e4 !important;
+}
+
+/* Hover backgrounds on neutral elements */
+.admin-theme-light .hover\:bg-stone-900:hover,
+.admin-theme-light .hover\:bg-stone-900\/90:hover {
+  background-color: #f1f5f9 !important;
+}
+
+.admin-theme-light .hover\:bg-stone-800:hover,
+.admin-theme-light .hover\:bg-stone-800\/80:hover {
+  background-color: #e7e5e4 !important;
+}
+
+.admin-theme-light .hover\:bg-stone-700:hover {
+  background-color: #d6d3d1 !important;
+}
+
+/* Modal backdrops stay semi-transparent dark */
+.admin-theme-light .bg-black\/80,
+.admin-theme-light .bg-black\/75,
+.admin-theme-light .bg-black\/70,
+.admin-theme-light .bg-black\/60 {
+  background-color: rgba(15, 23, 42, 0.45) !important;
+}
+
+/* 2. Neutral Borders & Dividers */
+.admin-theme-light .border-stone-900,
+.admin-theme-light .border-stone-850,
+.admin-theme-light .border-stone-850\/80,
+.admin-theme-light .border-stone-800,
+.admin-theme-light .border-stone-800\/80,
+.admin-theme-light .border-stone-800\/60 {
+  border-color: #e7e5e4 !important;
+}
+
+.admin-theme-light .border-stone-750,
+.admin-theme-light .border-stone-700,
+.admin-theme-light .border-stone-700\/80,
+.admin-theme-light .border-stone-700\/70 {
+  border-color: #d6d3d1 !important;
+}
+
+.admin-theme-light .border-stone-600,
+.admin-theme-light .border-stone-500 {
+  border-color: #a8a29e !important;
+}
+
+.admin-theme-light .divide-stone-800 > :not([hidden]) ~ :not([hidden]),
+.admin-theme-light .divide-stone-700 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e7e5e4 !important;
+}
+
+/* 3. Neutral Typography (preserving white text on solid colored buttons/gradients) */
+.admin-theme-light .text-white:not(
+  [class*="bg-emerald-5"], [class*="bg-emerald-6"], [class*="bg-emerald-7"],
+  [class*="bg-red-5"], [class*="bg-red-6"], [class*="bg-red-7"],
+  [class*="bg-amber-6"], [class*="bg-amber-7"],
+  [class*="bg-blue-5"], [class*="bg-blue-6"], [class*="bg-blue-7"],
+  [class*="bg-sky-5"], [class*="bg-sky-6"], [class*="bg-sky-7"],
+  [class*="bg-fuchsia-5"], [class*="bg-fuchsia-6"], [class*="bg-fuchsia-7"],
+  [class*="bg-purple-5"], [class*="bg-purple-6"], [class*="bg-purple-7"],
+  [class*="bg-indigo-5"], [class*="bg-indigo-6"], [class*="bg-indigo-7"],
+  [class*="bg-teal-5"], [class*="bg-teal-6"], [class*="bg-teal-7"],
+  [class*="bg-green-5"], [class*="bg-green-6"], [class*="bg-green-7"],
+  [class*="bg-orange-5"], [class*="bg-orange-6"], [class*="bg-orange-7"],
+  [class*="bg-rose-5"], [class*="bg-rose-6"], [class*="bg-rose-7"],
+  [class*="bg-gradient-to-"]
+) {
+  color: #1c1917 !important;
+}
+
+.admin-theme-light .text-stone-100,
+.admin-theme-light .text-stone-200 {
+  color: #1c1917 !important;
+}
+
+.admin-theme-light .text-stone-300 {
+  color: #292524 !important;
+}
+
+.admin-theme-light .text-stone-400 {
+  color: #57534e !important;
+}
+
+.admin-theme-light .text-stone-500 {
+  color: #78716c !important;
+}
+
+.admin-theme-light .text-stone-600 {
+  color: #57534e !important;
+}
+
+.admin-theme-light .hover\:text-white:hover:not(
+  [class*="hover:bg-emerald"], [class*="hover:bg-red"], [class*="hover:bg-sky"],
+  [class*="hover:bg-blue"], [class*="hover:bg-fuchsia"], [class*="hover:bg-teal"],
+  [class*="hover:bg-purple"], [class*="hover:bg-indigo"], [class*="hover:bg-green"]
+) {
+  color: #0c0a09 !important;
+}
+
+/* Keep group-hover:text-white working when card button fills with a solid color on hover */
+.admin-theme-light .group:hover .group-hover\:text-white {
+  color: #ffffff !important;
+}
+
+/* 4. Colored Dark-Mode Tinted Surfaces -> Crisp Light-Mode Tints */
+.admin-theme-light [class*="bg-emerald-950"],
+.admin-theme-light [class*="bg-emerald-900"] {
+  background-color: #ecfdf5 !important;
+}
+.admin-theme-light [class*="bg-red-950"],
+.admin-theme-light [class*="bg-red-900"] {
+  background-color: #fef2f2 !important;
+}
+.admin-theme-light [class*="bg-amber-950"],
+.admin-theme-light [class*="bg-amber-900"] {
+  background-color: #fffbeb !important;
+}
+.admin-theme-light [class*="bg-sky-950"],
+.admin-theme-light [class*="bg-sky-900"] {
+  background-color: #f0f9ff !important;
+}
+.admin-theme-light [class*="bg-blue-950"],
+.admin-theme-light [class*="bg-blue-900"] {
+  background-color: #eff6ff !important;
+}
+.admin-theme-light [class*="bg-fuchsia-950"],
+.admin-theme-light [class*="bg-fuchsia-900"] {
+  background-color: #fdf4ff !important;
+}
+.admin-theme-light [class*="bg-purple-950"],
+.admin-theme-light [class*="bg-purple-900"] {
+  background-color: #faf5ff !important;
+}
+.admin-theme-light [class*="bg-teal-950"],
+.admin-theme-light [class*="bg-teal-900"] {
+  background-color: #f0fdfa !important;
+}
+.admin-theme-light [class*="bg-orange-950"],
+.admin-theme-light [class*="bg-orange-900"] {
+  background-color: #fff7ed !important;
+}
+
+/* Soften dark-mode colored borders for light mode */
+.admin-theme-light [class*="border-emerald-800"],
+.admin-theme-light [class*="border-emerald-700"] {
+  border-color: #a7f3d0 !important;
+}
+.admin-theme-light [class*="border-red-800"],
+.admin-theme-light [class*="border-red-700"] {
+  border-color: #fecaca !important;
+}
+.admin-theme-light [class*="border-amber-800"],
+.admin-theme-light [class*="border-amber-700"] {
+  border-color: #fde68a !important;
+}
+.admin-theme-light [class*="border-sky-800"],
+.admin-theme-light [class*="border-sky-700"] {
+  border-color: #bae6fd !important;
+}
+.admin-theme-light [class*="border-fuchsia-800"],
+.admin-theme-light [class*="border-fuchsia-700"] {
+  border-color: #f5d0fe !important;
+}
+
+/* 5. Pastel Accent Text -> Deeper Contrast on White */
+.admin-theme-light .text-emerald-300,
+.admin-theme-light .text-emerald-400 {
+  color: #047857 !important;
+}
+.admin-theme-light .text-amber-300,
+.admin-theme-light .text-amber-400 {
+  color: #b45309 !important;
+}
+.admin-theme-light .text-red-300,
+.admin-theme-light .text-red-400 {
+  color: #b91c1c !important;
+}
+.admin-theme-light .text-sky-300,
+.admin-theme-light .text-sky-400 {
+  color: #0369a1 !important;
+}
+.admin-theme-light .text-blue-300,
+.admin-theme-light .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+.admin-theme-light .text-fuchsia-300,
+.admin-theme-light .text-fuchsia-400 {
+  color: #a21caf !important;
+}
+.admin-theme-light .text-teal-300,
+.admin-theme-light .text-teal-400 {
+  color: #0f766e !important;
+}
+.admin-theme-light .text-pink-300,
+.admin-theme-light .text-pink-400 {
+  color: #be185d !important;
+}
+.admin-theme-light .text-purple-300,
+.admin-theme-light .text-purple-400 {
+  color: #7e22ce !important;
+}
+.admin-theme-light .text-orange-300,
+.admin-theme-light .text-orange-400 {
+  color: #c2410c !important;
+}
+
+/* 6. Form Controls inside Admin Light Mode */
+.admin-theme-light input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.admin-theme-light select,
+.admin-theme-light textarea {
+  background-color: #ffffff !important;
+  color: #1c1917 !important;
+  border-color: #d6d3d1 !important;
+}
+
+.admin-theme-light input::placeholder,
+.admin-theme-light textarea::placeholder {
+  color: #78716c !important;
+}
