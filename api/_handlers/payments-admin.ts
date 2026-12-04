@@ -437,16 +437,76 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
         return res.status(200).json({ success: true, transactions: [] });
       }
 
-      const { data, error } = await supabase
-        .from("payment_transactions")
-        .select("*")
-        .order("date", { ascending: false });
+      const txList: any[] = [];
+      const seenKeys = new Set<string>();
 
-      if (error) {
-        return res.status(200).json({ success: true, transactions: [], note: error.message });
-      }
+      try {
+        const { data } = await supabase
+          .from("payment_transactions")
+          .select("*")
+          .order("date", { ascending: false });
 
-      return res.status(200).json({ success: true, transactions: data || [] });
+        if (Array.isArray(data)) {
+          for (const row of data) {
+            txList.push(row);
+            const k = String(row.orderNo || row.transactionId || row.id || "").trim();
+            if (k) seenKeys.add(k);
+          }
+        }
+      } catch (_) {}
+
+      // Also include confirmed Ksher bookings from pending_booking_*
+      try {
+        const { data: kvRows } = await supabase
+          .from("telegram_config")
+          .select("id, chat_id")
+          .like("id", "pending_booking_%");
+
+        if (Array.isArray(kvRows)) {
+          for (const row of kvRows) {
+            if (!row?.chat_id) continue;
+            let rec: any = null;
+            try {
+              rec = JSON.parse(row.chat_id);
+            } catch {
+              continue;
+            }
+            if (!rec || rec.gateway !== "ksher" || rec.status !== "confirmed") continue;
+
+            const sessionId = String(rec.sessionId || row.id.replace(/^pending_booking_/, "")).trim();
+            if (seenKeys.has(sessionId) || seenKeys.has(`KSHER-${sessionId}`)) continue;
+            seenKeys.add(sessionId);
+
+            const gross = Math.round(Number(rec.depositAmount ?? rec.grandTotal ?? 0) * 100) / 100;
+            if (gross <= 0) continue;
+            const fee = Math.round(gross * 0.03745 * 100) / 100;
+            const net = Math.round((gross - fee) * 100) / 100;
+            const ts = rec.updatedAt || rec.createdAt || Date.now();
+
+            txList.push({
+              id: sessionId,
+              department: "resort",
+              orderNo: rec.octorateReservationId ? `Oct #${rec.octorateReservationId}` : sessionId,
+              customerName: rec.guestName || "Guest",
+              customerEmail: rec.guestEmail || "",
+              customerPhone: rec.guestPhone || "",
+              serviceDescription: rec.accommodationName || "Soggiorno Resort",
+              gateway: "ksher",
+              paymentChannel: "card",
+              grossAmount: gross,
+              gatewayFee: fee,
+              netAmount: net,
+              currency: "THB",
+              transactionId: `Ref ${sessionId}`,
+              date: new Date(ts).toISOString(),
+              status: "PAID"
+            });
+          }
+        }
+      } catch (_) {}
+
+      txList.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+      return res.status(200).json({ success: true, transactions: txList });
     }
 
     // 5. RECORD TRANSACTION
