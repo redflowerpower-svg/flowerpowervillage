@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### ☀️ [04/12/2026 - ORE 18:45] · DOPPIO TEMA DASHBOARD ADMIN (DARK MODE + SFONDO BIANCO) CON SELETTORE IN ALTO
+- **Cosa abbiamo fatto:**
+  1. 🎨 **Stato Tema Persistente ([AdminMain.tsx](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/src/admin/AdminMain.tsx))**: Aggiunta la gestione del tema `dark | light` salvato in `localStorage` (`fp_admin_theme`), con classe `.admin-theme-light` applicata al contenitore principale e a `document.body` (pulita all'uscita) così anche modali e portali seguono il tema attivo.
+  2. 🌗 **Selettore Rapido nella Barra Superiore ([AdminHeader.tsx](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/src/admin/common/AdminHeader.tsx))**: Inserito in alto a destra il selettore a pillola **Scuro / Chiaro** (`Moon` / `Sun`) per cambiare tema in qualsiasi momento tra tutti i reparti (`Gateway`, `Resort`, `Pizzeria`, `Pagamenti`, `Documenti`).
+  3. ⚪ **Palette Chiara ad Alto Contrasto ([admin-light.css](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/src/admin/admin-light.css))**: Creato il foglio di stile dedicato al tema bianco (sfondi bianchi/chiari, testi scuri, bordi nitidi, badge pastello leggibili e bottoni colorati con testo bianco preservato), lasciando intatti al 100% la Dark Mode e il sito pubblico.
+- **Stato:** 🟢 COMPLETATO SU `staging`.
+
+---
+
 ### 📊 [04/12/2026 - ORE 17:45] · PONTE CONTABILITÀ GOOGLE DRIVE & AUTOMAZIONE FINE MESE (ONLY PON CO., LTD.)
 - **Cosa abbiamo fatto:**
   1. 📁 **Cartelle Automatiche & Upsert su Google Drive ([google-drive.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/google-drive.ts))**: Aggiunti gli helper `ensureGoogleDriveFolder`, `ensureGoogleDriveFolderPath` e `upsertFileToGoogleDrive` per creare/individuare automaticamente il percorso `Red Utilities Apps / Flower Power Accounting / YYYY-MM /` e aggiornare i file senza duplicati.

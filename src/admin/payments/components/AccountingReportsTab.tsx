@@ -16,7 +16,8 @@ import {
   UploadCloud,
   ExternalLink,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
+  Eye
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 
@@ -138,6 +139,27 @@ function getDefaultAccountingMonth(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function toBangkokISO(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return String(dateStr || '').slice(0, 10);
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
+  } catch {
+    return String(dateStr || '').slice(0, 10);
+  }
+}
+
+function formatDDMMYYYY(isoDate: string): string {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return isoDate;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
 export const AccountingReportsTab: React.FC = () => {
   const [selectedDept, setSelectedDept] = useState<'all' | 'resort' | 'pizza'>('all');
   const [selectedGateway, setSelectedGateway] = useState<'all' | 'ksher' | 'omise' | 'paypal'>('all');
@@ -147,6 +169,8 @@ export const AccountingReportsTab: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [records, setRecords] = useState<PaymentInvoiceRecord[]>(INITIAL_RECORDS);
   const [loading, setLoading] = useState<boolean>(false);
+  const [showPreview, setShowPreview] = useState<boolean>(true);
+  const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise'>('ksher');
   const [driveExportLoading, setDriveExportLoading] = useState<boolean>(false);
   const [localDownloadLoading, setLocalDownloadLoading] = useState<boolean>(false);
   const [driveExportError, setDriveExportError] = useState<string | null>(null);
@@ -225,11 +249,10 @@ export const AccountingReportsTab: React.FC = () => {
     }
   };
 
-  // Filter records
-  const filteredRecords = records.filter((r) => {
+  // Filter records (using Asia/Bangkok date to match server PDF/CSV exports 1:1)
+  const dateFilteredBase = records.filter((r) => {
     const matchesDept = selectedDept === 'all' || r.department === selectedDept;
-    const matchesGateway = selectedGateway === 'all' || r.gateway === selectedGateway;
-    const recDate = String(r.date || '').slice(0, 10);
+    const recDate = toBangkokISO(r.date);
     const matchesDateRange =
       (!dateFrom || recDate >= dateFrom) &&
       (!dateTo || recDate <= dateTo);
@@ -240,13 +263,28 @@ export const AccountingReportsTab: React.FC = () => {
       r.transactionId.toLowerCase().includes(searchQuery.toLowerCase()) ||
       r.serviceDescription.toLowerCase().includes(searchQuery.toLowerCase());
 
-    return matchesDept && matchesGateway && matchesDateRange && matchesSearch;
+    return matchesDept && matchesDateRange && matchesSearch;
   });
 
-  // Calculate totals
+  const filteredRecords = dateFilteredBase.filter(
+    (r) => selectedGateway === 'all' || r.gateway === selectedGateway
+  );
+
+  // Calculate totals + per-gateway split
   const totalGross = filteredRecords.reduce((acc, r) => acc + r.grossAmount, 0);
   const totalFees = filteredRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
   const totalNet = filteredRecords.reduce((acc, r) => acc + r.netAmount, 0);
+
+  const ksherPreviewRecords = dateFilteredBase.filter((r) => r.gateway === 'ksher');
+  const omisePreviewRecords = dateFilteredBase.filter((r) => r.gateway === 'omise');
+
+  const ksherGross = ksherPreviewRecords.reduce((acc, r) => acc + r.grossAmount, 0);
+  const ksherFees = ksherPreviewRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
+  const ksherNet = ksherPreviewRecords.reduce((acc, r) => acc + r.netAmount, 0);
+
+  const omiseGross = omisePreviewRecords.reduce((acc, r) => acc + r.grossAmount, 0);
+  const omiseFees = omisePreviewRecords.reduce((acc, r) => acc + r.gatewayFee, 0);
+  const omiseNet = omisePreviewRecords.reduce((acc, r) => acc + r.netAmount, 0);
 
   // CSV Exporter Helper
   const handleExportCSV = (gatewayFilter?: 'ksher' | 'omise' | 'paypal') => {
@@ -389,7 +427,7 @@ export const AccountingReportsTab: React.FC = () => {
         const byteChars = atob(dl.pdfBase64);
         const byteNums = new Uint8Array(byteChars.length);
         for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
-        triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `statement_${label}.pdf`);
+        triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `Ksher_Statement_${label}_ONLY_PON.pdf`);
         await pause();
       }
       // 2. PDF A4 Omise (senza firma)
@@ -397,17 +435,17 @@ export const AccountingReportsTab: React.FC = () => {
         const byteChars = atob(dl.omisePdfBase64);
         const byteNums = new Uint8Array(byteChars.length);
         for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
-        triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `omise_statement_${label}.pdf`);
+        triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `Omise_Statement_${label}_ONLY_PON.pdf`);
         await pause();
       }
       // 3. CSV Ksher (6 colonne)
       if (dl.ksherCsvContent) {
-        triggerBrowserDownload(new Blob([dl.ksherCsvContent], { type: 'text/csv;charset=utf-8' }), `statement_${label}.csv`);
+        triggerBrowserDownload(new Blob([dl.ksherCsvContent], { type: 'text/csv;charset=utf-8' }), `Ksher_Statement_${label}_ONLY_PON.csv`);
         await pause();
       }
       // 4. CSV Omise
       if (dl.omiseCsvContent) {
-        triggerBrowserDownload(new Blob([dl.omiseCsvContent], { type: 'text/csv;charset=utf-8' }), `omise_statement_${label}.csv`);
+        triggerBrowserDownload(new Blob([dl.omiseCsvContent], { type: 'text/csv;charset=utf-8' }), `Omise_Statement_${label}_ONLY_PON.csv`);
         await pause();
       }
       // 5. JSON unificato
@@ -556,35 +594,41 @@ export const AccountingReportsTab: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-5 shadow-lg">
           <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-            <span>Totale Incassato Lordo</span>
+            <span>Totale Incassato Lordo (Pagato dai Clienti)</span>
             <DollarSign className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-black font-mono text-white">
-            ฿{totalGross.toLocaleString('it-IT', { minimumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
+            ฿{totalGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
           </div>
-          <span className="text-[10px] text-stone-500 mt-1 block">{filteredRecords.length} transazioni nel periodo</span>
+          <span className="text-[11px] text-stone-400 mt-1 block font-mono">
+            Ksher: ฿{ksherGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Omise: ฿{omiseGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </span>
         </div>
 
         <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-5 shadow-lg">
           <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-            <span>Commissioni Gateway Deducibili</span>
+            <span>Commissioni Gateway + VAT 7% (Costi Deducibili)</span>
             <TrendingUp className="w-4 h-4 text-amber-400" />
           </div>
           <div className="text-2xl font-black font-mono text-amber-400">
-            - ฿{totalFees.toLocaleString('it-IT', { minimumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
+            - ฿{totalFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
           </div>
-          <span className="text-[10px] text-stone-500 mt-1 block">Fatturate con Tax Invoice da Ksher</span>
+          <span className="text-[11px] text-stone-400 mt-1 block font-mono">
+            Ksher (3.745%): ฿{ksherFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Omise: ฿{omiseFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </span>
         </div>
 
         <div className="bg-stone-900/90 border border-emerald-500/30 rounded-3xl p-5 shadow-lg bg-emerald-950/10">
           <div className="flex items-center justify-between text-emerald-400 text-xs mb-1">
-            <span className="font-bold">Netto Effettivo in Banca</span>
+            <span className="font-bold">Netto Accreditato (Dopo le Commissioni)</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-black font-mono text-emerald-300">
-            ฿{totalNet.toLocaleString('it-IT', { minimumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
+            ฿{totalNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-stone-500 font-sans">THB</span>
           </div>
-          <span className="text-[10px] text-emerald-500/80 mt-1 block">Accreditato sul conto aziendale</span>
+          <span className="text-[11px] text-emerald-400/80 mt-1 block font-mono">
+            Ksher: ฿{ksherNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Omise: ฿{omiseNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </span>
         </div>
       </div>
 
@@ -766,6 +810,198 @@ export const AccountingReportsTab: React.FC = () => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Inline A4 Statement Preview */}
+      <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-5 shadow-xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Eye className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-black text-white">
+              Anteprima Prospetto Ufficiale A4 (Senza Firma)
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPreviewGateway('ksher')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                previewGateway === 'ksher'
+                  ? 'bg-emerald-500 text-stone-950 font-black'
+                  : 'bg-stone-950 text-stone-300 border border-stone-800 hover:border-emerald-500/50'
+              }`}
+            >
+              Ksher Pay ({ksherPreviewRecords.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewGateway('omise')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                previewGateway === 'omise'
+                  ? 'bg-sky-500 text-stone-950 font-black'
+                  : 'bg-stone-950 text-stone-300 border border-stone-800 hover:border-sky-500/50'
+              }`}
+            >
+              Omise Pizzeria ({omisePreviewRecords.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPreview((p) => !p)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-950 text-stone-300 border border-stone-800 hover:border-stone-600 cursor-pointer"
+            >
+              {showPreview ? 'Nascondi Anteprima' : 'Mostra Anteprima'}
+            </button>
+          </div>
+        </div>
+
+        {showPreview && (() => {
+          const activeList = previewGateway === 'ksher' ? ksherPreviewRecords : omisePreviewRecords;
+          const activeGross = previewGateway === 'ksher' ? ksherGross : omiseGross;
+          const activeFees = previewGateway === 'ksher' ? ksherFees : omiseFees;
+          const activeNet = previewGateway === 'ksher' ? ksherNet : omiseNet;
+          const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+          return (
+            <div className="bg-white text-slate-800 rounded-xl p-6 sm:p-8 shadow-2xl border border-slate-300 overflow-x-auto">
+              {/* Document Header */}
+              <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b-2 border-slate-900 pb-4 mb-5">
+                <div>
+                  <h4 className="text-lg font-extrabold text-slate-900 tracking-tight m-0">ONLY PON CO., LTD.</h4>
+                  <p className="text-[11px] text-slate-600 mt-1">14/32 Moo 1, Tambon Koh Phayam, Mueang Ranong, Ranong 85000, Thailand</p>
+                  <p className="text-[11px] text-slate-600">
+                    Bank Account: Kasikornbank (Ranong Branch) — A/C No. <strong className="text-slate-900">182-3-50786-7</strong>
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {previewGateway === 'ksher'
+                      ? 'Payment Gateway: Ksher Pay (Merchant ID: mch39593)'
+                      : 'Payment Gateway: Omise / Opn Payments (Pizzeria Ranong)'}
+                  </p>
+                </div>
+                <div className="sm:text-right">
+                  <span className="inline-block bg-slate-900 text-white text-[10px] font-bold px-2.5 py-1 rounded uppercase tracking-wide mb-1.5">
+                    {previewGateway === 'ksher'
+                      ? 'Ksher Payment Reconciliation Statement'
+                      : 'Omise / Opn Payments Statement'}
+                  </span>
+                  <p className="text-[11px] text-slate-700">
+                    <strong>Period:</strong> {formatDDMMYYYY(dateFrom)} – {formatDDMMYYYY(dateTo)}
+                  </p>
+                  <p className="text-[11px] text-slate-700">
+                    <strong>Document Ref:</strong> {previewGateway === 'ksher' ? `KSH-${selectedMonth}-OP` : `OMI-${selectedMonth}-OP`}
+                  </p>
+                  <p className="text-[11px] text-slate-700">
+                    <strong>Currency:</strong> THB (Thai Baht)
+                  </p>
+                </div>
+              </div>
+
+              {/* 3 KPI Boxes */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+                <div className="border border-slate-300 rounded-md p-3 bg-slate-50">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    {previewGateway === 'ksher' ? 'Ksher Gross' : 'Omise Gross'} ({selectedMonth})
+                  </div>
+                  <div className="text-base font-extrabold text-slate-900 mt-1">{fmt(activeGross)} ฿</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">Total Paid by Customers</div>
+                </div>
+                <div className="border border-slate-300 rounded-md p-3 bg-slate-50">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Fee + 7% VAT ({selectedMonth})</div>
+                  <div className="text-base font-extrabold text-slate-900 mt-1">{fmt(activeFees)} ฿</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    {previewGateway === 'ksher' ? '3.5% MDR + 7% VAT (3.745%)' : 'Gateway Fee + 7% VAT'}
+                  </div>
+                </div>
+                <div className="border border-slate-300 rounded-md p-3 bg-slate-50">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    {previewGateway === 'ksher' ? 'Ksher Net in Bank' : 'Omise Net'} ({selectedMonth})
+                  </div>
+                  <div className="text-base font-extrabold text-slate-900 mt-1">{fmt(activeNet)} ฿</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{activeList.length} Transactions Recorded</div>
+                </div>
+              </div>
+
+              {/* Section Title */}
+              <div className="text-xs font-extrabold uppercase tracking-wide text-slate-900 border-l-4 border-slate-900 pl-2 mb-2">
+                {previewGateway === 'ksher'
+                  ? `1. Ksher Payment Gateway — Statement (${selectedMonth})`
+                  : `1. Omise / Opn Payments — Statement (${selectedMonth})`}
+              </div>
+
+              {/* Statement Table */}
+              <table className="w-full border-collapse text-[11px] mb-3">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-900 border-t border-slate-300 border-b-2 border-slate-400">
+                    <th className="text-left py-2 px-2 font-bold">
+                      {previewGateway === 'ksher' ? 'Bank Credit Date' : 'Date'}
+                    </th>
+                    <th className="text-left py-2 px-2 font-bold">
+                      {previewGateway === 'ksher' ? 'Bank Ref / Gateway Ref' : 'Charge ID'}
+                    </th>
+                    <th className="text-left py-2 px-2 font-bold">Customer / Description</th>
+                    <th className="text-right py-2 px-2 font-bold">Gross Paid</th>
+                    <th className="text-right py-2 px-2 font-bold">Fee + 7% VAT</th>
+                    <th className="text-right py-2 px-2 font-bold">
+                      {previewGateway === 'ksher' ? 'Net to Bank' : 'Net'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeList.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-6 text-slate-400">
+                        Nessuna transazione {previewGateway.toUpperCase()} trovata nell&apos;intervallo {formatDDMMYYYY(dateFrom)} – {formatDDMMYYYY(dateTo)}.
+                      </td>
+                    </tr>
+                  ) : (
+                    activeList.map((item) => (
+                      <tr key={item.id} className="border-b border-slate-200">
+                        <td className="py-2 px-2 whitespace-nowrap">
+                          {new Date(item.date).toLocaleString('en-GB', {
+                            timeZone: 'Asia/Bangkok',
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false
+                          }).replace(',', '')}
+                        </td>
+                        <td className="py-2 px-2 font-mono text-[10px]">
+                          {item.transactionId || item.orderNo}
+                          {item.orderNo && item.orderNo !== item.transactionId ? (
+                            <span className="block text-slate-500">{item.orderNo}</span>
+                          ) : null}
+                        </td>
+                        <td className="py-2 px-2">
+                          {item.customerName}
+                          {item.serviceDescription ? ` (${item.serviceDescription})` : ''}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono whitespace-nowrap">{fmt(item.grossAmount)} ฿</td>
+                        <td className="py-2 px-2 text-right font-mono whitespace-nowrap">{fmt(item.gatewayFee)} ฿</td>
+                        <td className="py-2 px-2 text-right font-mono font-semibold whitespace-nowrap">{fmt(item.netAmount)} ฿</td>
+                      </tr>
+                    ))
+                  )}
+                  <tr className="bg-slate-50 font-extrabold border-t-2 border-slate-500 border-b-2 border-slate-900">
+                    <td colSpan={3} className="py-2 px-2">
+                      TOTAL {previewGateway.toUpperCase()} ({selectedMonth})
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono whitespace-nowrap">{fmt(activeGross)} ฿</td>
+                    <td className="py-2 px-2 text-right font-mono whitespace-nowrap">{fmt(activeFees)} ฿</td>
+                    <td className="py-2 px-2 text-right font-mono whitespace-nowrap">{fmt(activeNet)} ฿</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="bg-slate-50 border border-slate-300 rounded-md p-2.5 text-[10.5px] text-slate-700">
+                <strong>Reconciliation Notes:</strong>{' '}
+                {previewGateway === 'ksher'
+                  ? 'Ksher settles weekly on Wednesdays via Kasikornbank Direct Credit at a net rate of 96.255% (3.5% MDR + 7% VAT = 3.745%). Official electronic statement (no signature required).'
+                  : 'Omise funds remain in the gateway balance until transferred to Kasikornbank. Official electronic statement (no signature required).'}
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

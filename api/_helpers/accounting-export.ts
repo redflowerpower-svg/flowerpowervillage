@@ -194,6 +194,19 @@ function htmlEscape(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function formatDDMMYYYY(isoDate: string): string {
+  const m = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return isoDate;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function formatNum(val: number): string {
+  return Number(val || 0).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
 /**
  * Aggregates Ksher transactions for `period` (YYYY-MM) from Supabase
  * (`payment_transactions` + `telegram_config` pending_booking_* confirmed records).
@@ -253,26 +266,29 @@ async function collectKsherItemsForRange(
   try {
     const { data: kvRows, error: kvErr } = await supabaseAdmin
       .from("telegram_config")
-      .select("id, chat_id")
+      .select("id, bot_token, chat_id, updated_at")
       .like("id", "pending_booking_%");
 
     if (!kvErr && Array.isArray(kvRows)) {
       for (const row of kvRows) {
-        if (!row?.chat_id) continue;
+        if (!row?.bot_token) continue;
         let rec: any = null;
         try {
-          rec = JSON.parse(row.chat_id);
+          rec = JSON.parse(row.bot_token);
         } catch {
           continue;
         }
-        if (!rec || rec.gateway !== "ksher") continue;
-        if (rec.status !== "confirmed") continue;
+        if (!rec) continue;
 
-        const ts = rec.updatedAt || rec.createdAt;
+        const sessionId = String(rec.sessionId || row.id.replace(/^pending_booking_/, "")).trim();
+        const isKsher = rec.gateway === "ksher" || sessionId.startsWith("FP");
+        const isConfirmed = rec.status === "confirmed" || row.chat_id === "confirmed";
+        if (!isKsher || !isConfirmed) continue;
+
+        const ts = rec.createdAt || rec.updatedAt || row.updated_at;
         const rowDate = ts ? toBangkokDateISO(ts) : "";
         if (!rowDate || rowDate < dateFrom || rowDate > dateTo) continue;
 
-        const sessionId = String(rec.sessionId || row.id.replace(/^pending_booking_/, "")).trim();
         if (seenKeys.has(sessionId) || seenKeys.has(`KSHER-${sessionId}`)) continue;
         seenKeys.add(sessionId);
 
@@ -292,7 +308,7 @@ async function collectKsherItemsForRange(
           grossPay: gross,
           fee,
           netToBank: net,
-          _sortTs: Number(ts) || 0
+          _sortTs: new Date(ts).getTime() || 0
         });
       }
     }
@@ -479,22 +495,33 @@ export function buildOmiseCsvBuffer(payload: AccountingMonthlyPayload): Buffer {
 }
 
 /**
- * Generates an official A4 HTML statement (Ksher only, NO signature block, single Bank Credit Date column).
+ * Generates an official A4 HTML statement matching the reference ONLY PON reconciliation layout
+ * (Ksher only, NO signature block, single Bank Credit Date column).
  */
-export function buildAccountingHtmlBuffer(payload: AccountingMonthlyPayload): Buffer {
+export function buildAccountingHtmlBuffer(
+  payload: AccountingMonthlyPayload,
+  dateFrom?: string,
+  dateTo?: string
+): Buffer {
+  const periodRange =
+    dateFrom && dateTo
+      ? `${formatDDMMYYYY(dateFrom)} – ${formatDDMMYYYY(dateTo)}`
+      : payload.period;
+  const issueDate = formatDDMMYYYY(toBangkokDateISO(new Date()));
+
   const rowsHtml =
     payload.ksher.items.length === 0
-      ? `<tr><td colspan="6" style="text-align:center;padding:24px;color:#666;">No Ksher settlements recorded for ${htmlEscape(payload.period)}.</td></tr>`
+      ? `<tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No Ksher settlements recorded for ${htmlEscape(periodRange)}.</td></tr>`
       : payload.ksher.items
           .map(
             (item) => `
       <tr>
         <td>${htmlEscape(item.bankCreditDay)}</td>
-        <td class="mono">${htmlEscape(item.bankRef)}</td>
+        <td>${htmlEscape(item.bankRef)}</td>
         <td>${htmlEscape(item.customerDescription)}</td>
-        <td class="num">${item.grossPay.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-        <td class="num">${item.fee.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-        <td class="num bold">${item.netToBank.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+        <td class="num">${formatNum(item.grossPay)} &#3647;</td>
+        <td class="num">${formatNum(item.fee)} &#3647;</td>
+        <td class="num">${formatNum(item.netToBank)} &#3647;</td>
       </tr>`
           )
           .join("");
@@ -503,87 +530,109 @@ export function buildAccountingHtmlBuffer(payload: AccountingMonthlyPayload): Bu
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Ksher Statement ${htmlEscape(payload.period)} - ${htmlEscape(payload.company.name)}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ksher Payment Gateway Reconciliation — ${htmlEscape(payload.company.name)} (${htmlEscape(payload.period)})</title>
   <style>
     @page { size: A4; margin: 14mm; }
-    body { font-family: Arial, Helvetica, sans-serif; color: #111827; font-size: 11px; margin: 0; padding: 24px; }
-    .header { border-bottom: 2px solid #111827; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start; }
-    .company-name { font-size: 16px; font-weight: 800; letter-spacing: 0.3px; }
-    .company-meta { font-size: 10px; color: #374151; margin-top: 4px; line-height: 1.45; }
-    .doc-title { text-align: right; }
-    .doc-title h1 { font-size: 13px; margin: 0; text-transform: uppercase; letter-spacing: 0.5px; }
-    .doc-title .period { font-size: 12px; font-weight: 700; margin-top: 4px; color: #065f46; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
-    .kpi { border: 1px solid #d1d5db; border-radius: 6px; padding: 10px 12px; background: #f9fafb; }
-    .kpi .label { font-size: 9px; text-transform: uppercase; color: #6b7280; font-weight: 700; }
-    .kpi .value { font-size: 14px; font-weight: 800; margin-top: 4px; font-family: monospace; }
-    table { width: 100%; border-collapse: collapse; font-size: 10px; }
-    th { background: #111827; color: #ffffff; text-align: left; padding: 7px 6px; font-size: 9px; text-transform: uppercase; }
-    th.num, td.num { text-align: right; font-family: monospace; }
-    td { border-bottom: 1px solid #e5e7eb; padding: 6px; vertical-align: top; }
-    td.mono { font-family: monospace; font-size: 9.5px; }
-    td.bold { font-weight: 700; }
-    tfoot td { border-top: 2px solid #111827; border-bottom: none; font-weight: 800; background: #f3f4f6; padding: 8px 6px; }
-    .footer-note { margin-top: 18px; font-size: 9px; color: #6b7280; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, Helvetica, sans-serif; color: #1e293b; background: #f1f5f9; margin: 0; padding: 24px; font-size: 12px; line-height: 1.45; }
+    .toolbar { max-width: 210mm; margin: 0 auto 16px auto; display: flex; justify-content: space-between; align-items: center; background: #0f172a; color: #fff; padding: 12px 18px; border-radius: 10px; }
+    .toolbar button { background: #facc15; color: #000; border: none; padding: 9px 18px; border-radius: 6px; font-weight: 800; font-size: 13px; cursor: pointer; }
+    .page { max-width: 210mm; margin: 0 auto; background: #fff; padding: 28px 32px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 18px; }
+    .company h1 { margin: 0 0 4px 0; font-size: 18px; letter-spacing: 0.3px; color: #0f172a; }
+    .company p { margin: 1px 0; color: #475569; font-size: 11px; }
+    .doc-meta { text-align: right; }
+    .doc-meta .badge { display: inline-block; background: #0f172a; color: #fff; font-weight: 700; font-size: 11px; padding: 4px 10px; border-radius: 4px; margin-bottom: 6px; text-transform: uppercase; }
+    .doc-meta p { margin: 2px 0; font-size: 11px; color: #334155; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; background: #f8fafc; }
+    .kpi .label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 4px; }
+    .kpi .value { font-size: 16px; font-weight: 800; color: #0f172a; }
+    .kpi .sub { font-size: 10px; color: #64748b; margin-top: 2px; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.4px; color: #0f172a; border-left: 4px solid #0f172a; padding-left: 8px; margin: 20px 0 8px 0; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11px; }
+    th { background: #f1f5f9; color: #0f172a; text-align: left; padding: 7px 8px; border-top: 1px solid #cbd5e1; border-bottom: 1.5px solid #94a3b8; font-weight: 700; }
+    td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .total-row td { background: #f8fafc; font-weight: 800; border-top: 1.5px solid #64748b; border-bottom: 2px solid #0f172a; }
+    .note-box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 10.5px; color: #334155; margin-top: 16px; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar { display: none !important; }
+      .page { box-shadow: none; padding: 0; border-radius: 0; max-width: 100%; }
+    }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div>
-      <div class="company-name">${htmlEscape(payload.company.name)}</div>
-      <div class="company-meta">
-        ${htmlEscape(payload.company.address)}<br />
-        ${htmlEscape(payload.company.bank)} &mdash; A/C No. ${htmlEscape(payload.company.accountNumber)}
+  <div class="toolbar">
+    <div><strong>Ksher Monthly Statement (A4)</strong> — Press <strong>Ctrl + P</strong> &rarr; <strong>Save as PDF</strong>.</div>
+    <button type="button" onclick="try { window.print(); } catch(e) {}">Save as PDF / Print</button>
+  </div>
+
+  <div class="page">
+    <div class="header">
+      <div class="company">
+        <h1>${htmlEscape(payload.company.name)}</h1>
+        <p>${htmlEscape(payload.company.address)}</p>
+        <p>Bank Account: ${htmlEscape(payload.company.bank)} — A/C No. <strong>${htmlEscape(payload.company.accountNumber)}</strong></p>
+        <p>Payment Gateway: Ksher Pay (Merchant ID: mch39593)</p>
+      </div>
+      <div class="doc-meta">
+        <div class="badge">Ksher Payment Reconciliation Statement</div>
+        <p><strong>Period:</strong> ${htmlEscape(periodRange)}</p>
+        <p><strong>Document Ref:</strong> KSH-${htmlEscape(payload.period)}-OP</p>
+        <p><strong>Issue Date:</strong> ${htmlEscape(issueDate)}</p>
+        <p><strong>Currency:</strong> THB (Thai Baht)</p>
       </div>
     </div>
-    <div class="doc-title">
-      <h1>Ksher Pay Settlement Statement</h1>
-      <div class="period">Period: ${htmlEscape(payload.period)}</div>
-      <div style="font-size:9px;color:#6b7280;margin-top:3px;">Currency: THB</div>
-    </div>
-  </div>
 
-  <div class="kpi-grid">
-    <div class="kpi">
-      <div class="label">Gross Paid</div>
-      <div class="value">${payload.ksher.totals.gross.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} THB</div>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="label">Ksher Gross (${htmlEscape(payload.period)})</div>
+        <div class="value">${formatNum(payload.ksher.totals.gross)} &#3647;</div>
+        <div class="sub">Total Paid by Customers</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Ksher Fee + 7% VAT (${htmlEscape(payload.period)})</div>
+        <div class="value">${formatNum(payload.ksher.totals.feeWithVat)} &#3647;</div>
+        <div class="sub">3.5% MDR + 7% VAT (3.745%)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Ksher Net in Bank (${htmlEscape(payload.period)})</div>
+        <div class="value">${formatNum(payload.ksher.totals.netToBank)} &#3647;</div>
+        <div class="sub">${payload.ksher.items.length} Transactions Settled / Recorded</div>
+      </div>
     </div>
-    <div class="kpi">
-      <div class="label">Fee + 7% VAT (3.745%)</div>
-      <div class="value">${payload.ksher.totals.feeWithVat.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} THB</div>
-    </div>
-    <div class="kpi">
-      <div class="label">Net Credited to Bank</div>
-      <div class="value">${payload.ksher.totals.netToBank.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} THB</div>
-    </div>
-  </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th style="width:14%;">Bank Credit Date</th>
-        <th style="width:27%;">Bank Ref</th>
-        <th style="width:26%;">Customer Description</th>
-        <th class="num" style="width:11%;">Gross Pay</th>
-        <th class="num" style="width:10%;">Fee</th>
-        <th class="num" style="width:12%;">Net to Bank</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rowsHtml}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="3">TOTAL (${payload.ksher.items.length} settlements)</td>
-        <td class="num">${payload.ksher.totals.gross.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-        <td class="num">${payload.ksher.totals.feeWithVat.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-        <td class="num">${payload.ksher.totals.netToBank.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-      </tr>
-    </tfoot>
-  </table>
+    <h2>1. Ksher Payment Gateway — Statement (${htmlEscape(payload.period)})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:15%;">Bank Credit Date</th>
+          <th style="width:27%;">Bank Ref / Gateway Ref</th>
+          <th style="width:25%;">Customer / Description</th>
+          <th class="num" style="width:11%;">Gross Paid</th>
+          <th class="num" style="width:10%;">Fee + 7% VAT</th>
+          <th class="num" style="width:12%;">Net to Bank</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr class="total-row">
+          <td colspan="3">TOTAL KSHER (${htmlEscape(payload.period)})</td>
+          <td class="num">${formatNum(payload.ksher.totals.gross)} &#3647;</td>
+          <td class="num">${formatNum(payload.ksher.totals.feeWithVat)} &#3647;</td>
+          <td class="num">${formatNum(payload.ksher.totals.netToBank)} &#3647;</td>
+        </tr>
+      </tbody>
+    </table>
 
-  <div class="footer-note">
-    Generated automatically on ${htmlEscape(payload.generatedAt)} &bull; Official electronic statement (no signature required).
+    <div class="note-box">
+      <strong>Reconciliation Notes:</strong>
+      Ksher settles weekly on Wednesdays via Kasikornbank Direct Credit at a net rate of 96.255% (3.5% MDR + 7% VAT = 3.745%).
+      Generated automatically on ${htmlEscape(payload.generatedAt)} &bull; Official electronic statement (no signature required).
+    </div>
   </div>
 </body>
 </html>`;
@@ -592,10 +641,14 @@ export function buildAccountingHtmlBuffer(payload: AccountingMonthlyPayload): Bu
 }
 
 /**
- * Generates an official A4 PDF statement using PDFKit
- * (Ksher of the selected month only, NO signature block, single Bank Credit Date column).
+ * Generates an official A4 PDF statement matching the reference ONLY PON reconciliation layout
+ * (Ksher only, NO signature block, single Bank Credit Date column).
  */
-export function buildAccountingPdfBuffer(payload: AccountingMonthlyPayload): Promise<Buffer> {
+export function buildAccountingPdfBuffer(
+  payload: AccountingMonthlyPayload,
+  dateFrom?: string,
+  dateTo?: string
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 36 });
     const chunks: Buffer[] = [];
@@ -603,125 +656,156 @@ export function buildAccountingPdfBuffer(payload: AccountingMonthlyPayload): Pro
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    const pageWidth = doc.page.width - 72; // 595.28 - 72 = 523.28
+    const pageWidth = doc.page.width - 72; // 523.28
+    const periodRange =
+      dateFrom && dateTo
+        ? `${formatDDMMYYYY(dateFrom)} - ${formatDDMMYYYY(dateTo)}`
+        : payload.period;
+    const issueDate = formatDDMMYYYY(toBangkokDateISO(new Date()));
 
-    // Header
-    doc.font("Helvetica-Bold").fontSize(14).fillColor("#111827").text(payload.company.name, 36, 36);
+    // Header Left (Company)
+    doc.font("Helvetica-Bold").fontSize(15).fillColor("#0f172a").text(payload.company.name, 36, 36);
     doc
       .font("Helvetica")
       .fontSize(8.5)
-      .fillColor("#374151")
-      .text(payload.company.address, 36, 54)
-      .text(`${payload.company.bank} — A/C No. ${payload.company.accountNumber}`, 36, 66);
+      .fillColor("#475569")
+      .text(payload.company.address, 36, 56)
+      .text(`Bank Account: ${payload.company.bank} — A/C No. ${payload.company.accountNumber}`, 36, 68)
+      .text("Payment Gateway: Ksher Pay (Merchant ID: mch39593)", 36, 80);
 
+    // Header Right (Document Meta)
     doc
       .font("Helvetica-Bold")
-      .fontSize(11)
-      .fillColor("#111827")
-      .text("KSHER PAY SETTLEMENT STATEMENT", 36, 36, { align: "right", width: pageWidth });
+      .fontSize(9)
+      .fillColor("#64748b")
+      .text("KSHER PAYMENT RECONCILIATION STATEMENT", 36, 36, { align: "right", width: pageWidth });
+    doc
+      .font("Helvetica")
+      .fontSize(8.5)
+      .fillColor("#334155")
+      .text(`Period: ${periodRange}`, 36, 52, { align: "right", width: pageWidth })
+      .text(`Document Ref: KSH-${payload.period}-OP`, 36, 63, { align: "right", width: pageWidth })
+      .text(`Issue Date: ${issueDate}`, 36, 74, { align: "right", width: pageWidth })
+      .text("Currency: THB (Thai Baht)", 36, 85, { align: "right", width: pageWidth });
+
+    doc.moveTo(36, 100).lineTo(36 + pageWidth, 100).lineWidth(1.5).strokeColor("#0f172a").stroke();
+
+    // 3 Rounded KPI Cards
+    const boxY = 114;
+    const boxW = (pageWidth - 20) / 3;
+    const boxes = [
+      {
+        label: `KSHER GROSS (${payload.period})`,
+        val: `${formatNum(payload.ksher.totals.gross)} THB`,
+        sub: "Total Paid by Customers"
+      },
+      {
+        label: `KSHER FEE + 7% VAT (${payload.period})`,
+        val: `${formatNum(payload.ksher.totals.feeWithVat)} THB`,
+        sub: "3.5% MDR + 7% VAT (3.745%)"
+      },
+      {
+        label: `KSHER NET IN BANK (${payload.period})`,
+        val: `${formatNum(payload.ksher.totals.netToBank)} THB`,
+        sub: `${payload.ksher.items.length} Transactions Recorded`
+      }
+    ];
+    boxes.forEach((b, idx) => {
+      const bx = 36 + idx * (boxW + 10);
+      doc.roundedRect(bx, boxY, boxW, 54, 5).fillAndStroke("#f8fafc", "#cbd5e1");
+      doc.font("Helvetica-Bold").fontSize(7).fillColor("#64748b").text(b.label, bx + 10, boxY + 9, { width: boxW - 20 });
+      doc.font("Helvetica-Bold").fontSize(13).fillColor("#0f172a").text(b.val, bx + 10, boxY + 21, { width: boxW - 20 });
+      doc.font("Helvetica").fontSize(7.5).fillColor("#64748b").text(b.sub, bx + 10, boxY + 39, { width: boxW - 20 });
+    });
+
+    // Section Title with left dark bar
+    const secY = 184;
+    doc.rect(36, secY, 3, 13).fill("#0f172a");
     doc
       .font("Helvetica-Bold")
       .fontSize(10)
-      .fillColor("#065f46")
-      .text(`Period: ${payload.period} (THB)`, 36, 51, { align: "right", width: pageWidth });
-
-    doc.moveTo(36, 84).lineTo(36 + pageWidth, 84).lineWidth(1.2).strokeColor("#111827").stroke();
-
-    // Summary boxes
-    const boxY = 96;
-    const boxW = (pageWidth - 16) / 3;
-    const boxes = [
-      { label: "GROSS PAID", val: `${payload.ksher.totals.gross.toFixed(2)} THB` },
-      { label: "FEE + 7% VAT (3.745%)", val: `${payload.ksher.totals.feeWithVat.toFixed(2)} THB` },
-      { label: "NET TO BANK", val: `${payload.ksher.totals.netToBank.toFixed(2)} THB` }
-    ];
-    boxes.forEach((b, idx) => {
-      const bx = 36 + idx * (boxW + 8);
-      doc.rect(bx, boxY, boxW, 38).fillAndStroke("#f9fafb", "#d1d5db");
-      doc.font("Helvetica-Bold").fontSize(7).fillColor("#6b7280").text(b.label, bx + 8, boxY + 7);
-      doc.font("Helvetica-Bold").fontSize(10.5).fillColor("#111827").text(b.val, bx + 8, boxY + 19);
-    });
+      .fillColor("#0f172a")
+      .text(`1. KSHER PAYMENT GATEWAY — STATEMENT (${payload.period})`, 45, secY + 1.5);
 
     // Table columns (total width = 523)
     const cols = [
       { label: "Bank Credit Date", x: 36, w: 78, align: "left" as const },
-      { label: "Bank Ref", x: 114, w: 145, align: "left" as const },
-      { label: "Customer Description", x: 259, w: 134, align: "left" as const },
-      { label: "Gross Pay", x: 393, w: 46, align: "right" as const },
-      { label: "Fee", x: 439, w: 38, align: "right" as const },
+      { label: "Bank Ref / Gateway Ref", x: 114, w: 145, align: "left" as const },
+      { label: "Customer / Description", x: 259, w: 126, align: "left" as const },
+      { label: "Gross Paid", x: 385, w: 48, align: "right" as const },
+      { label: "Fee + 7% VAT", x: 433, w: 44, align: "right" as const },
       { label: "Net to Bank", x: 477, w: 46, align: "right" as const }
     ];
 
     const drawTableHeader = (yPos: number) => {
-      doc.rect(36, yPos, pageWidth, 20).fill("#111827");
-      doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#ffffff");
+      doc.rect(36, yPos, pageWidth, 22).fill("#f1f5f9");
+      doc.moveTo(36, yPos).lineTo(36 + pageWidth, yPos).lineWidth(0.75).strokeColor("#cbd5e1").stroke();
+      doc.moveTo(36, yPos + 22).lineTo(36 + pageWidth, yPos + 22).lineWidth(1.2).strokeColor("#94a3b8").stroke();
+      doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#0f172a");
       for (const c of cols) {
-        doc.text(c.label, c.x + 3, yPos + 6, { width: c.w - 6, align: c.align });
+        doc.text(c.label, c.x + 4, yPos + 7, { width: c.w - 8, align: c.align });
       }
-      return yPos + 20;
+      return yPos + 22;
     };
 
-    let y = drawTableHeader(148);
+    let y = drawTableHeader(204);
 
     if (payload.ksher.items.length === 0) {
       doc
         .font("Helvetica")
         .fontSize(9)
-        .fillColor("#6b7280")
-        .text(`No Ksher settlements recorded for ${payload.period}.`, 36, y + 14, {
+        .fillColor("#64748b")
+        .text(`No Ksher settlements recorded for ${periodRange}.`, 36, y + 14, {
           width: pageWidth,
           align: "center"
         });
-      y += 36;
+      y += 38;
     } else {
       for (const item of payload.ksher.items) {
-        if (y > 745) {
+        if (y > 730) {
           doc.addPage();
           y = drawTableHeader(36);
         }
-        const rowH = 22;
-        doc.font("Helvetica").fontSize(7.5).fillColor("#111827");
-        doc.text(item.bankCreditDay, cols[0].x + 3, y + 5, { width: cols[0].w - 6, align: "left" });
-        doc.text(item.bankRef, cols[1].x + 3, y + 5, { width: cols[1].w - 6, align: "left", ellipsis: true });
-        doc.text(item.customerDescription, cols[2].x + 3, y + 5, { width: cols[2].w - 6, align: "left", ellipsis: true });
-        doc.text(item.grossPay.toFixed(2), cols[3].x + 3, y + 5, { width: cols[3].w - 6, align: "right" });
-        doc.text(item.fee.toFixed(2), cols[4].x + 3, y + 5, { width: cols[4].w - 6, align: "right" });
-        doc.font("Helvetica-Bold").text(item.netToBank.toFixed(2), cols[5].x + 3, y + 5, {
-          width: cols[5].w - 6,
-          align: "right"
-        });
+        const rowH = 26;
+        doc.font("Helvetica").fontSize(7.5).fillColor("#1e293b");
+        doc.text(item.bankCreditDay, cols[0].x + 4, y + 6, { width: cols[0].w - 8, align: "left" });
+        doc.text(item.bankRef, cols[1].x + 4, y + 6, { width: cols[1].w - 8, align: "left", ellipsis: true });
+        doc.text(item.customerDescription, cols[2].x + 4, y + 6, { width: cols[2].w - 8, align: "left", ellipsis: true });
+        doc.text(`${formatNum(item.grossPay)} THB`, cols[3].x + 4, y + 6, { width: cols[3].w - 8, align: "right" });
+        doc.text(`${formatNum(item.fee)} THB`, cols[4].x + 4, y + 6, { width: cols[4].w - 8, align: "right" });
+        doc.text(`${formatNum(item.netToBank)} THB`, cols[5].x + 4, y + 6, { width: cols[5].w - 8, align: "right" });
 
-        doc
-          .moveTo(36, y + rowH)
-          .lineTo(36 + pageWidth, y + rowH)
-          .lineWidth(0.5)
-          .strokeColor("#e5e7eb")
-          .stroke();
+        doc.moveTo(36, y + rowH).lineTo(36 + pageWidth, y + rowH).lineWidth(0.5).strokeColor("#e2e8f0").stroke();
         y += rowH;
       }
     }
 
     // Totals row (no signature block)
-    if (y > 750) {
+    if (y > 720) {
       doc.addPage();
       y = 36;
     }
-    doc.rect(36, y + 2, pageWidth, 22).fill("#f3f4f6");
-    doc.font("Helvetica-Bold").fontSize(8).fillColor("#111827");
-    doc.text(`TOTAL (${payload.ksher.items.length} settlements)`, 39, y + 8, { width: 350 });
-    doc.text(payload.ksher.totals.gross.toFixed(2), cols[3].x + 3, y + 8, { width: cols[3].w - 6, align: "right" });
-    doc.text(payload.ksher.totals.feeWithVat.toFixed(2), cols[4].x + 3, y + 8, { width: cols[4].w - 6, align: "right" });
-    doc.text(payload.ksher.totals.netToBank.toFixed(2), cols[5].x + 3, y + 8, { width: cols[5].w - 6, align: "right" });
+    doc.rect(36, y, pageWidth, 24).fill("#f8fafc");
+    doc.moveTo(36, y).lineTo(36 + pageWidth, y).lineWidth(1).strokeColor("#64748b").stroke();
+    doc.moveTo(36, y + 24).lineTo(36 + pageWidth, y + 24).lineWidth(1.5).strokeColor("#0f172a").stroke();
+    doc.font("Helvetica-Bold").fontSize(8).fillColor("#0f172a");
+    doc.text(`TOTAL KSHER (${payload.ksher.items.length} settlements)`, 40, y + 8, { width: 340 });
+    doc.text(`${formatNum(payload.ksher.totals.gross)} THB`, cols[3].x + 4, y + 8, { width: cols[3].w - 8, align: "right" });
+    doc.text(`${formatNum(payload.ksher.totals.feeWithVat)} THB`, cols[4].x + 4, y + 8, { width: cols[4].w - 8, align: "right" });
+    doc.text(`${formatNum(payload.ksher.totals.netToBank)} THB`, cols[5].x + 4, y + 8, { width: cols[5].w - 8, align: "right" });
 
+    // Rounded Reconciliation Notes Box
+    const noteY = y + 36;
+    doc.roundedRect(36, noteY, pageWidth, 38, 5).fillAndStroke("#f8fafc", "#cbd5e1");
     doc
       .font("Helvetica")
       .fontSize(7.5)
-      .fillColor("#6b7280")
+      .fillColor("#334155")
       .text(
-        `Generated on ${payload.generatedAt} • Official electronic statement (no signature required).`,
-        36,
-        y + 34,
-        { width: pageWidth }
+        `Reconciliation Notes: Ksher settles weekly on Wednesdays via Kasikornbank Direct Credit at a net rate of 96.255% (3.5% MDR + 7% VAT = 3.745%).\nGenerated automatically on ${payload.generatedAt} • Official electronic statement (no signature required).`,
+        46,
+        noteY + 9,
+        { width: pageWidth - 20 }
       );
 
     doc.end();
@@ -729,10 +813,14 @@ export function buildAccountingPdfBuffer(payload: AccountingMonthlyPayload): Pro
 }
 
 /**
- * Generates an official A4 PDF statement for Omise / Opn Payments using PDFKit
+ * Generates an official A4 PDF statement for Omise / Opn Payments matching the reference ONLY PON layout
  * (NO signature block).
  */
-export function buildOmisePdfBuffer(payload: AccountingMonthlyPayload): Promise<Buffer> {
+export function buildOmisePdfBuffer(
+  payload: AccountingMonthlyPayload,
+  dateFrom?: string,
+  dateTo?: string
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 36 });
     const chunks: Buffer[] = [];
@@ -741,44 +829,64 @@ export function buildOmisePdfBuffer(payload: AccountingMonthlyPayload): Promise<
     doc.on("error", reject);
 
     const pageWidth = doc.page.width - 72;
+    const periodRange =
+      dateFrom && dateTo
+        ? `${formatDDMMYYYY(dateFrom)} - ${formatDDMMYYYY(dateTo)}`
+        : payload.period;
+    const issueDate = formatDDMMYYYY(toBangkokDateISO(new Date()));
 
-    // Header
-    doc.font("Helvetica-Bold").fontSize(14).fillColor("#111827").text(payload.company.name, 36, 36);
+    // Header Left
+    doc.font("Helvetica-Bold").fontSize(15).fillColor("#0f172a").text(payload.company.name, 36, 36);
     doc
       .font("Helvetica")
       .fontSize(8.5)
-      .fillColor("#374151")
-      .text(payload.company.address, 36, 54)
-      .text(`${payload.company.bank} — A/C No. ${payload.company.accountNumber}`, 36, 66);
+      .fillColor("#475569")
+      .text(payload.company.address, 36, 56)
+      .text(`Bank Account: ${payload.company.bank} — A/C No. ${payload.company.accountNumber}`, 36, 68)
+      .text("Payment Gateway: Omise / Opn Payments (Pizzeria Ranong)", 36, 80);
 
+    // Header Right
     doc
       .font("Helvetica-Bold")
-      .fontSize(11)
-      .fillColor("#111827")
-      .text("OMISE / OPN PAYMENTS STATEMENT", 36, 36, { align: "right", width: pageWidth });
+      .fontSize(9)
+      .fillColor("#64748b")
+      .text("OMISE / OPN PAYMENTS RECONCILIATION STATEMENT", 36, 36, { align: "right", width: pageWidth });
     doc
-      .font("Helvetica-Bold")
-      .fontSize(10)
-      .fillColor("#0369a1")
-      .text(`Period: ${payload.period} (THB)`, 36, 51, { align: "right", width: pageWidth });
+      .font("Helvetica")
+      .fontSize(8.5)
+      .fillColor("#334155")
+      .text(`Period: ${periodRange}`, 36, 52, { align: "right", width: pageWidth })
+      .text(`Document Ref: OMI-${payload.period}-OP`, 36, 63, { align: "right", width: pageWidth })
+      .text(`Issue Date: ${issueDate}`, 36, 74, { align: "right", width: pageWidth })
+      .text("Currency: THB (Thai Baht)", 36, 85, { align: "right", width: pageWidth });
 
-    doc.moveTo(36, 84).lineTo(36 + pageWidth, 84).lineWidth(1.2).strokeColor("#111827").stroke();
+    doc.moveTo(36, 100).lineTo(36 + pageWidth, 100).lineWidth(1.5).strokeColor("#0f172a").stroke();
 
-    // 4 Summary boxes
-    const boxY = 96;
+    // 4 Rounded KPI Cards
+    const boxY = 114;
     const boxW = (pageWidth - 24) / 4;
     const boxes = [
-      { label: "GROSS PAID", val: `${payload.omise.totals.gross.toFixed(2)} THB` },
-      { label: "FEE + VAT", val: `${payload.omise.totals.feeWithVat.toFixed(2)} THB` },
-      { label: "NET", val: `${payload.omise.totals.net.toFixed(2)} THB` },
-      { label: "AVAILABLE BALANCE", val: `${payload.omise.totals.availableBalance.toFixed(2)} THB` }
+      { label: "OMISE GROSS", val: `${formatNum(payload.omise.totals.gross)} THB`, sub: "Total Paid (Pizzeria)" },
+      { label: "OMISE FEE + VAT", val: `${formatNum(payload.omise.totals.feeWithVat)} THB`, sub: "Gateway Fee + 7% VAT" },
+      { label: "OMISE NET", val: `${formatNum(payload.omise.totals.net)} THB`, sub: `${payload.omise.items.length} Charges` },
+      { label: "AVAILABLE BALANCE", val: `${formatNum(payload.omise.totals.availableBalance)} THB`, sub: "Omise Wallet Balance" }
     ];
     boxes.forEach((b, idx) => {
       const bx = 36 + idx * (boxW + 8);
-      doc.rect(bx, boxY, boxW, 38).fillAndStroke("#f9fafb", "#d1d5db");
-      doc.font("Helvetica-Bold").fontSize(6.8).fillColor("#6b7280").text(b.label, bx + 6, boxY + 7);
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#111827").text(b.val, bx + 6, boxY + 19);
+      doc.roundedRect(bx, boxY, boxW, 54, 5).fillAndStroke("#f8fafc", "#cbd5e1");
+      doc.font("Helvetica-Bold").fontSize(6.5).fillColor("#64748b").text(b.label, bx + 8, boxY + 9, { width: boxW - 16 });
+      doc.font("Helvetica-Bold").fontSize(10.5).fillColor("#0f172a").text(b.val, bx + 8, boxY + 22, { width: boxW - 16 });
+      doc.font("Helvetica").fontSize(7).fillColor("#64748b").text(b.sub, bx + 8, boxY + 39, { width: boxW - 16 });
     });
+
+    // Section Title with left dark bar
+    const secY = 184;
+    doc.rect(36, secY, 3, 13).fill("#0f172a");
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(10)
+      .fillColor("#0f172a")
+      .text(`1. OMISE / OPN PAYMENTS — STATEMENT (${payload.period})`, 45, secY + 1.5);
 
     // Table columns (total width = 523)
     const cols = [
@@ -786,82 +894,81 @@ export function buildOmisePdfBuffer(payload: AccountingMonthlyPayload): Promise<
       { label: "Charge ID", x: 108, w: 105, align: "left" as const },
       { label: "Description", x: 213, w: 132, align: "left" as const },
       { label: "Source", x: 345, w: 50, align: "left" as const },
-      { label: "Gross Pay", x: 395, w: 44, align: "right" as const },
+      { label: "Gross Paid", x: 395, w: 44, align: "right" as const },
       { label: "Fee + VAT", x: 439, w: 40, align: "right" as const },
       { label: "Net", x: 479, w: 44, align: "right" as const }
     ];
 
     const drawTableHeader = (yPos: number) => {
-      doc.rect(36, yPos, pageWidth, 20).fill("#111827");
-      doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#ffffff");
+      doc.rect(36, yPos, pageWidth, 22).fill("#f1f5f9");
+      doc.moveTo(36, yPos).lineTo(36 + pageWidth, yPos).lineWidth(0.75).strokeColor("#cbd5e1").stroke();
+      doc.moveTo(36, yPos + 22).lineTo(36 + pageWidth, yPos + 22).lineWidth(1.2).strokeColor("#94a3b8").stroke();
+      doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#0f172a");
       for (const c of cols) {
-        doc.text(c.label, c.x + 3, yPos + 6, { width: c.w - 6, align: c.align });
+        doc.text(c.label, c.x + 3, yPos + 7, { width: c.w - 6, align: c.align });
       }
-      return yPos + 20;
+      return yPos + 22;
     };
 
-    let y = drawTableHeader(148);
+    let y = drawTableHeader(204);
 
     if (payload.omise.items.length === 0) {
       doc
         .font("Helvetica")
         .fontSize(9)
-        .fillColor("#6b7280")
-        .text(`No Omise payments recorded for ${payload.period}.`, 36, y + 14, {
+        .fillColor("#64748b")
+        .text(`No Omise payments recorded for ${periodRange}.`, 36, y + 14, {
           width: pageWidth,
           align: "center"
         });
-      y += 36;
+      y += 38;
     } else {
       for (const item of payload.omise.items) {
-        if (y > 745) {
+        if (y > 730) {
           doc.addPage();
           y = drawTableHeader(36);
         }
-        const rowH = 22;
-        doc.font("Helvetica").fontSize(7.5).fillColor("#111827");
-        doc.text(item.createdAt, cols[0].x + 3, y + 5, { width: cols[0].w - 6, align: "left" });
-        doc.text(item.id, cols[1].x + 3, y + 5, { width: cols[1].w - 6, align: "left", ellipsis: true });
-        doc.text(item.description, cols[2].x + 3, y + 5, { width: cols[2].w - 6, align: "left", ellipsis: true });
-        doc.text(item.sourceType, cols[3].x + 3, y + 5, { width: cols[3].w - 6, align: "left", ellipsis: true });
-        doc.text(item.gross.toFixed(2), cols[4].x + 3, y + 5, { width: cols[4].w - 6, align: "right" });
-        doc.text(item.feeWithVat.toFixed(2), cols[5].x + 3, y + 5, { width: cols[5].w - 6, align: "right" });
-        doc.font("Helvetica-Bold").text(item.net.toFixed(2), cols[6].x + 3, y + 5, {
-          width: cols[6].w - 6,
-          align: "right"
-        });
+        const rowH = 26;
+        doc.font("Helvetica").fontSize(7.5).fillColor("#1e293b");
+        doc.text(item.createdAt, cols[0].x + 3, y + 6, { width: cols[0].w - 6, align: "left" });
+        doc.text(item.id, cols[1].x + 3, y + 6, { width: cols[1].w - 6, align: "left", ellipsis: true });
+        doc.text(item.description, cols[2].x + 3, y + 6, { width: cols[2].w - 6, align: "left", ellipsis: true });
+        doc.text(item.sourceType, cols[3].x + 3, y + 6, { width: cols[3].w - 6, align: "left", ellipsis: true });
+        doc.text(`${formatNum(item.gross)} THB`, cols[4].x + 3, y + 6, { width: cols[4].w - 6, align: "right" });
+        doc.text(`${formatNum(item.feeWithVat)} THB`, cols[5].x + 3, y + 6, { width: cols[5].w - 6, align: "right" });
+        doc.text(`${formatNum(item.net)} THB`, cols[6].x + 3, y + 6, { width: cols[6].w - 6, align: "right" });
 
-        doc
-          .moveTo(36, y + rowH)
-          .lineTo(36 + pageWidth, y + rowH)
-          .lineWidth(0.5)
-          .strokeColor("#e5e7eb")
-          .stroke();
+        doc.moveTo(36, y + rowH).lineTo(36 + pageWidth, y + rowH).lineWidth(0.5).strokeColor("#e2e8f0").stroke();
         y += rowH;
       }
     }
 
     // Totals row (no signature block)
-    if (y > 750) {
+    if (y > 720) {
       doc.addPage();
       y = 36;
     }
-    doc.rect(36, y + 2, pageWidth, 22).fill("#f3f4f6");
-    doc.font("Helvetica-Bold").fontSize(8).fillColor("#111827");
-    doc.text(`TOTAL (${payload.omise.items.length} charges)`, 39, y + 8, { width: 350 });
-    doc.text(payload.omise.totals.gross.toFixed(2), cols[4].x + 3, y + 8, { width: cols[4].w - 6, align: "right" });
-    doc.text(payload.omise.totals.feeWithVat.toFixed(2), cols[5].x + 3, y + 8, { width: cols[5].w - 6, align: "right" });
-    doc.text(payload.omise.totals.net.toFixed(2), cols[6].x + 3, y + 8, { width: cols[6].w - 6, align: "right" });
+    doc.rect(36, y, pageWidth, 24).fill("#f8fafc");
+    doc.moveTo(36, y).lineTo(36 + pageWidth, y).lineWidth(1).strokeColor("#64748b").stroke();
+    doc.moveTo(36, y + 24).lineTo(36 + pageWidth, y + 24).lineWidth(1.5).strokeColor("#0f172a").stroke();
+    doc.font("Helvetica-Bold").fontSize(8).fillColor("#0f172a");
+    doc.text(`TOTAL OMISE (${payload.omise.items.length} charges)`, 40, y + 8, { width: 340 });
+    doc.text(`${formatNum(payload.omise.totals.gross)} THB`, cols[4].x + 3, y + 8, { width: cols[4].w - 6, align: "right" });
+    doc.text(`${formatNum(payload.omise.totals.feeWithVat)} THB`, cols[5].x + 3, y + 8, { width: cols[5].w - 6, align: "right" });
+    doc.text(`${formatNum(payload.omise.totals.net)} THB`, cols[6].x + 3, y + 8, { width: cols[6].w - 6, align: "right" });
 
+    // Rounded Notes Box
+    const noteY = y + 36;
+    doc.roundedRect(36, noteY, pageWidth, 38, 5).fillAndStroke("#f8fafc", "#cbd5e1");
     doc
       .font("Helvetica")
       .fontSize(7.5)
-      .fillColor("#6b7280")
+      .fillColor("#334155")
       .text(
-        `Generated on ${payload.generatedAt} • Official electronic statement (no signature required).`,
-        36,
-        y + 34,
-        { width: pageWidth }
+        `Notes: Omise funds remain in the gateway balance until transferred to Kasikornbank.\nGenerated automatically on ${payload.generatedAt} • Official electronic statement (no signature required).`,
+        46,
+        noteY + 9,
+        { width: pageWidth - 20 }
       );
 
     doc.end();
@@ -908,10 +1015,10 @@ export async function exportMonthlyAccountingToDrive(
   const jsonBuffer = Buffer.from(jsonStr, "utf8");
   const csvBuffer = buildAccountingCsvBuffer(payload);
   const omiseCsvBuffer = buildOmiseCsvBuffer(payload);
-  const htmlBuffer = buildAccountingHtmlBuffer(payload);
+  const htmlBuffer = buildAccountingHtmlBuffer(payload, dateFrom, dateTo);
   const [pdfBuffer, omisePdfBuffer] = await Promise.all([
-    buildAccountingPdfBuffer(payload),
-    buildOmisePdfBuffer(payload)
+    buildAccountingPdfBuffer(payload, dateFrom, dateTo),
+    buildOmisePdfBuffer(payload, dateFrom, dateTo)
   ]);
 
   if (mode === "download") {
@@ -949,31 +1056,31 @@ export async function exportMonthlyAccountingToDrive(
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `statement_${periodLabel}.csv`,
+      fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.csv`,
       mimeType: "text/csv",
       buffer: csvBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `omise_statement_${periodLabel}.csv`,
+      fileName: `Omise_Statement_${periodLabel}_ONLY_PON.csv`,
       mimeType: "text/csv",
       buffer: omiseCsvBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `statement_${periodLabel}.pdf`,
+      fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.pdf`,
       mimeType: "application/pdf",
       buffer: pdfBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `omise_statement_${periodLabel}.pdf`,
+      fileName: `Omise_Statement_${periodLabel}_ONLY_PON.pdf`,
       mimeType: "application/pdf",
       buffer: omisePdfBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `statement_${periodLabel}.html`,
+      fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.html`,
       mimeType: "text/html",
       buffer: htmlBuffer
     })

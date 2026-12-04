@@ -459,21 +459,25 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       try {
         const { data: kvRows } = await supabase
           .from("telegram_config")
-          .select("id, chat_id")
+          .select("id, bot_token, chat_id, updated_at")
           .like("id", "pending_booking_%");
 
         if (Array.isArray(kvRows)) {
           for (const row of kvRows) {
-            if (!row?.chat_id) continue;
+            if (!row?.bot_token) continue;
             let rec: any = null;
             try {
-              rec = JSON.parse(row.chat_id);
+              rec = JSON.parse(row.bot_token);
             } catch {
               continue;
             }
-            if (!rec || rec.gateway !== "ksher" || rec.status !== "confirmed") continue;
+            if (!rec) continue;
 
             const sessionId = String(rec.sessionId || row.id.replace(/^pending_booking_/, "")).trim();
+            const isKsher = rec.gateway === "ksher" || sessionId.startsWith("FP");
+            const isConfirmed = rec.status === "confirmed" || row.chat_id === "confirmed";
+            if (!isKsher || !isConfirmed) continue;
+
             if (seenKeys.has(sessionId) || seenKeys.has(`KSHER-${sessionId}`)) continue;
             seenKeys.add(sessionId);
 
@@ -481,7 +485,7 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
             if (gross <= 0) continue;
             const fee = Math.round(gross * 0.03745 * 100) / 100;
             const net = Math.round((gross - fee) * 100) / 100;
-            const ts = rec.updatedAt || rec.createdAt || Date.now();
+            const ts = rec.createdAt || rec.updatedAt || row.updated_at || Date.now();
 
             txList.push({
               id: sessionId,
@@ -727,7 +731,7 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       try {
         const creds = await getOmiseCredentials();
         const authHeader = "Basic " + Buffer.from(creds.secretKey + ":").toString("base64");
-        const chargesRes = await fetch("https://api.omise.co/charges?limit=25", {
+        const chargesRes = await fetch("https://api.omise.co/charges?limit=100&order=reverse_chronological", {
           headers: { Authorization: authHeader }
         });
         const chargesData = await chargesRes.json();

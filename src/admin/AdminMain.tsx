@@ -8,10 +8,38 @@ import { PizzaDashboard } from './pizza/components/PizzaDashboard';
 import { ResortDashboard } from './resort/components/ResortDashboard';
 import DocumentReaderStudio from './components/DocumentReaderStudio';
 import { PaymentsDashboard } from './payments/components/PaymentsDashboard';
+import './admin-light.css';
+
+export type AdminTheme = 'dark' | 'light';
+const ADMIN_THEME_STORAGE_KEY = 'fp_admin_theme';
 
 export function AdminMain() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeDept, setActiveDept] = useState<'gateway' | 'pizza' | 'resort' | 'docs' | 'payments'>('gateway');
+  const [theme, setTheme] = useState<AdminTheme>(() => {
+    try {
+      const saved = localStorage.getItem(ADMIN_THEME_STORAGE_KEY);
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ADMIN_THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+    if (theme === 'light') {
+      document.body.classList.add('admin-theme-light');
+    } else {
+      document.body.classList.remove('admin-theme-light');
+    }
+    return () => {
+      document.body.classList.remove('admin-theme-light');
+    };
+  }, [theme]);
 
   // Sync active dept from URL query param if present (?dept=pizza, ?dept=resort, ?dept=docs, or ?dept=payments)
   useEffect(() => {
@@ -46,13 +74,22 @@ export function AdminMain() {
   return (
     <AdminAuth>
       {(session, handleLogout) => (
-        <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col font-sans">
+        <div
+          data-admin-theme={theme}
+          className={`min-h-screen flex flex-col font-sans transition-colors duration-200 ${
+            theme === 'light'
+              ? 'admin-theme-light bg-white text-stone-900'
+              : 'bg-stone-950 text-stone-100'
+          }`}
+        >
           {/* Top Shared Admin Header */}
           <AdminHeader
             userEmail={session.user.email}
             activeDept={activeDept}
             onSelectDept={handleSelectDept}
             onLogout={handleLogout}
+            theme={theme}
+            onChangeTheme={setTheme}
           />
 
           {/* Main Content Area - Full width responsive for all monitors and smartphones */}
