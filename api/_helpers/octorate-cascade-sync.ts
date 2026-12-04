@@ -878,59 +878,84 @@ export function buildDynamicCascadeSyncPlan(input: CascadeSyncPlanInput): Cascad
 }
 
 /**
- * Fetch parallelo della griglia live delle 3 strutture Octorate per la finestra mobile (oggi .. oggi+7).
+ * Estrae i prezzi live dalle 18 Madri da una lista di item calendario già scaricati (0 chiamate API!).
+ */
+export function extractMotherPricesFromCalendarItems(
+  items: any[],
+  dateFrom: string,
+  dateTo: string
+): Map<string, number> {
+  const livePriceMap = new Map<string, number>();
+  for (const item of items) {
+    const idNum = Number(item?.id);
+    if (!CASCADE_MOTHER_ID_SET.has(idNum)) continue;
+    const days = Array.isArray(item?.days) ? item.days : [];
+    for (const day of days) {
+      const dStr = String(day?.date || '').slice(0, 10);
+      if (!dStr || dStr < dateFrom || dStr > dateTo) continue;
+      const price = Number(day?.price ?? 0);
+      if (price > 0) {
+        livePriceMap.set(`${idNum}_${dStr}`, price);
+      }
+    }
+  }
+  return livePriceMap;
+}
+
+/**
+ * Fetch parallelo MIRATO (`product[]=`) della griglia live delle 3 strutture Octorate per la finestra mobile (oggi .. oggi+7).
+ * Riduce da ~8 chiamate (298 rate plans) a 2-3 chiamate totali (solo le Madri!).
  */
 export async function fetchLiveMotherPricesWindow(
   accessToken: string,
   dateFrom: string,
-  dateTo: string
+  dateTo: string,
+  supabaseAdmin?: any
 ): Promise<Map<string, number>> {
+  const { getOctorateStructureByRoomId } = await import('./octorate-structures.js');
+  const { recordOctorateApiCall } = await import('./octorate-fetch.js');
   const livePriceMap = new Map<string, number>();
 
-  await Promise.all(ALL_OCTORATE_STRUCTURE_IDS.map(async (structId) => {
-    let page = 0;
-    const MAX_PAGES = 5;
-    while (page < MAX_PAGES) {
-      const url = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?dateFrom=${dateFrom}&dateTo=${dateTo}&size=50&page=${page}`;
+  const idsByStruct = new Map<string, number[]>();
+  for (const id of CASCADE_MOTHER_ID_SET) {
+    const sId = getOctorateStructureByRoomId(id).id;
+    if (!idsByStruct.has(sId)) idsByStruct.set(sId, []);
+    idsByStruct.get(sId)!.push(id);
+  }
+
+  await Promise.all(
+    Array.from(idsByStruct.entries()).map(async ([structId, ids]) => {
+      if (ids.length === 0) return;
+      const prodQuery = ids.map((id) => `product[]=${id}`).join('&');
+      const url = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?${prodQuery}&dateFrom=${dateFrom}&dateTo=${dateTo}&size=50&page=0`;
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
       });
-      if (!res.ok) break;
+      await recordOctorateApiCall(supabaseAdmin, 'cascade-sync:live-prices', url, !res.ok);
+      if (!res.ok) return;
 
       const json = await res.json();
       const items = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
-      if (items.length === 0) break;
-
-      for (const item of items) {
-        const idNum = Number(item.id);
-        if (!CASCADE_MOTHER_ID_SET.has(idNum)) continue;
-        const days = Array.isArray(item.days) ? item.days : [];
-        for (const day of days) {
-          const dStr = String(day.date || '').slice(0, 10);
-          const price = Number(day.price ?? 0);
-          if (dStr && price > 0) {
-            livePriceMap.set(`${idNum}_${dStr}`, price);
-          }
-        }
+      const partial = extractMotherPricesFromCalendarItems(items, dateFrom, dateTo);
+      for (const [k, v] of partial.entries()) {
+        livePriceMap.set(k, v);
       }
-
-      if (items.length < 50) break;
-      page++;
-    }
-  }));
+    })
+  );
 
   return livePriceMap;
 }
 
 /**
  * Verifica e sincronizza automaticamente la finestra di sconti a cascata (3 stadi)
- * su Octorate PMS leggendo sempre i prezzi reali live da Octorate.
+ * su Octorate PMS leggendo i prezzi reali live (o riusando quelli pre-caricati dal Sentinel a 0 chiamate!).
  */
 export async function checkAndSyncCascadeLastMinute(
   accessToken: string,
   supabaseAdmin?: any,
   force: boolean = false,
-  source: string = 'unknown'
+  source: string = 'unknown',
+  preloadedCalendarItems?: any[]
 ): Promise<{ synced: boolean; message: string; updatesCount?: number }> {
   if (!accessToken) {
     return { synced: false, message: 'Access token mancante per sync sconti a cascata.' };
@@ -960,7 +985,11 @@ export async function checkAndSyncCascadeLastMinute(
 
   let livePriceMap: Map<string, number>;
   try {
-    livePriceMap = await fetchLiveMotherPricesWindow(accessToken, todayStr, windowEndStr);
+    if (Array.isArray(preloadedCalendarItems) && preloadedCalendarItems.length > 0) {
+      livePriceMap = extractMotherPricesFromCalendarItems(preloadedCalendarItems, todayStr, windowEndStr);
+    } else {
+      livePriceMap = await fetchLiveMotherPricesWindow(accessToken, todayStr, windowEndStr, supabaseAdmin);
+    }
   } catch (fetchErr) {
     console.warn('[Cascade Live Fetch Warning]:', fetchErr);
     return { synced: false, message: 'Impossibile leggere la griglia live da Octorate.' };
@@ -1008,18 +1037,20 @@ export async function checkAndSyncCascadeLastMinute(
 
   console.log(`⚡ [CASCADE LAST-MINUTE 24/7] Avvio sincronizzazione dinamica (${bulkPayload.length} celle) per ${todayStr}...`);
 
-  const BATCH_SIZE = 100;
+  const BATCH_SIZE = 250;
   const chunks: Array<typeof bulkPayload> = [];
   for (let i = 0; i < bulkPayload.length; i += BATCH_SIZE) {
     chunks.push(bulkPayload.slice(i, i + BATCH_SIZE));
   }
 
   let totalSuccessful = 0;
+  const { recordOctorateApiCall } = await import('./octorate-fetch.js');
 
   for (let idx = 0; idx < chunks.length; idx++) {
     const chunk = chunks[idx];
     try {
-      const res = await fetch(`https://api.octorate.com/connect/rest/v1/calendar/bulk`, {
+      const bulkUrl = `https://api.octorate.com/connect/rest/v1/calendar/bulk`;
+      const res = await fetch(bulkUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -1028,6 +1059,7 @@ export async function checkAndSyncCascadeLastMinute(
         },
         body: JSON.stringify(chunk)
       });
+      await recordOctorateApiCall(supabaseAdmin, `cascade-sync:${source}`, bulkUrl, !res.ok);
 
       if (res.ok) {
         totalSuccessful += chunk.length;

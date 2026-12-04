@@ -4,6 +4,8 @@ import { generateConfirmationPDF } from "../_helpers/booking-confirmation.js";
 import { getPendingBookingAsync } from "../_helpers/pending-bookings.js";
 import { ALL_OCTORATE_STRUCTURE_IDS } from "../_helpers/octorate-structures.js";
 import { createClient } from "@supabase/supabase-js";
+import { CACHE_KEY_BOOKINGS_MASTER, MasterBookingsCachePayload, readCacheRow } from "../_helpers/octorate-cache.js";
+import { octorateFetch } from "../_helpers/octorate-fetch.js";
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "";
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
@@ -31,28 +33,39 @@ export async function handleDownloadConfirmation(req: VercelRequest, res: Vercel
       let octorateReservationId = (typeof octorate_id === "string" && octorate_id.trim()) ? octorate_id.trim() : null;
       let metadata: Record<string, any> = {};
 
-      // 1. Try to fetch reservation data directly from Octorate
+      // 1. Controllo preventivo nella cache Supabase `bookings_master_v1` (0 chiamate Octorate!), fallback live solo se assente
       try {
-        const { data: tokenData } = await supabase
-          .from("octorate_tokens")
-          .select("access_token")
-          .eq("id", "singleton")
-          .maybeSingle();
+        let octResData: any = null;
+        const cachedBookings = await readCacheRow<MasterBookingsCachePayload>(supabase, CACHE_KEY_BOOKINGS_MASTER);
+        if (cachedBookings?.payload?.data) {
+          octResData = cachedBookings.payload.data.find((item: any) =>
+            (octorateReservationId && String(item.id) === String(octorateReservationId)) ||
+            (item.refer && String(item.refer).includes(session_id)) ||
+            (item.channelRefer && String(item.channelRefer).includes(session_id))
+          ) || null;
+        }
+
+        const { data: tokenData } = !octResData
+          ? await supabase
+              .from("octorate_tokens")
+              .select("access_token")
+              .eq("id", "singleton")
+              .maybeSingle()
+          : { data: null };
 
         const accessToken = tokenData?.access_token;
-        if (accessToken) {
-          let octResData: any = null;
-
+        if (!octResData && accessToken) {
           if (octorateReservationId && /^\d+$/.test(octorateReservationId)) {
             for (const sId of ALL_OCTORATE_STRUCTURE_IDS) {
-              const singleRes = await fetch(
+              const singleRes = await octorateFetch(
                 `https://api.octorate.com/connect/rest/v1/reservation/${sId}/${octorateReservationId}`,
                 {
                   headers: {
                     Authorization: `Bearer ${accessToken}`,
                     Accept: "application/json"
                   }
-                }
+                },
+                { supabaseAdmin: supabase, caller: "download-confirmation", priority: "normal" }
               );
               if (singleRes.ok) {
                 octResData = await singleRes.json();
@@ -62,18 +75,18 @@ export async function handleDownloadConfirmation(req: VercelRequest, res: Vercel
           }
 
           if (!octResData) {
-            // Search recent reservations across all 3 structures for this session_id
             const startDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
             const endDate = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
             for (const sId of ALL_OCTORATE_STRUCTURE_IDS) {
-              const listRes = await fetch(
+              const listRes = await octorateFetch(
                 `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${startDate}&endDate=${endDate}&size=50&page=0`,
                 {
                   headers: {
                     Authorization: `Bearer ${accessToken}`,
                     Accept: "application/json"
                   }
-                }
+                },
+                { supabaseAdmin: supabase, caller: "download-confirmation:search", priority: "low" }
               );
               if (listRes.ok) {
                 const listJson = await listRes.json();
@@ -88,8 +101,9 @@ export async function handleDownloadConfirmation(req: VercelRequest, res: Vercel
               }
             }
           }
+        }
 
-          if (octResData) {
+        if (octResData) {
             octorateReservationId = String(octResData.id || octorateReservationId || "");
             const guestObj = (octResData.guests && octResData.guests[0]) || {};
             const guestName = octResData.guestsList ||
@@ -127,7 +141,6 @@ export async function handleDownloadConfirmation(req: VercelRequest, res: Vercel
               stripeSessionId: session_id
             };
           }
-        }
       } catch (octErr) {
         console.warn("[Download API] Octorate live fetch fallback notice:", octErr);
       }

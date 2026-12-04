@@ -9,6 +9,8 @@ import {
   invalidateCascadeLedgerEntries
 } from "../_helpers/octorate-cascade-sync.js";
 import { clearOctorateGridCache } from "./octorate.js";
+import { recordOctorateApiCall } from "../_helpers/octorate-fetch.js";
+import { applyBulkPatchToGridCache } from "../_helpers/octorate-cache.js";
 import {
   computeStandbyKeepAlivePrice,
   getActiveJungleSource,
@@ -226,6 +228,7 @@ export async function handleUpdatePricesStagionale(req: VercelRequest, res: Verc
       headers,
       body: JSON.stringify(bulkPayload)
     });
+    await recordOctorateApiCall(supabaseAdmin, 'update-prices-stagionale', bulkUrl, !bulkRes.ok);
 
     if (!bulkRes.ok) {
       const errText = await bulkRes.text();
@@ -236,7 +239,8 @@ export async function handleUpdatePricesStagionale(req: VercelRequest, res: Verc
 
     const resultData = await bulkRes.json().catch(() => ({ success: true }));
 
-    // Invalida la cache griglia locale e riallinea subito il ledger/cascata sui nuovi prezzi salvati
+    // Patch in-place della cache Supabase + invalidazione micro-cache locale (0 chiamate di rilettura!)
+    await applyBulkPatchToGridCache(supabaseAdmin, bulkPayload, 'update-prices-stagionale');
     clearOctorateGridCache();
     try {
       const todayStr = getThailandTodayStr();

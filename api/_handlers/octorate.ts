@@ -25,6 +25,29 @@ import {
   saveClosedRoomLocks,
   sealLockedRoomRangeOnOctorate
 } from "../_helpers/octorate-closed-room-lock.js";
+import {
+  getOctorateAccessTokenLazy,
+  getOctorateDailyCap,
+  getThailandTodayISO,
+  OCTORATE_COST_PER_CALL_EUR,
+  OctorateBudgetExceededError,
+  octorateFetch
+} from "../_helpers/octorate-fetch.js";
+import {
+  applyBulkPatchToGridCache,
+  CACHE_KEY_BOOKINGS_MASTER,
+  CACHE_KEY_GRID_MASTER,
+  clearLocalMemoryCache,
+  compactAndDiffMinStayUpdates,
+  doesSnapshotCoverRange,
+  getDefaultSeasonRange,
+  MasterBookingsCachePayload,
+  MasterGridCachePayload,
+  readCacheRow,
+  refreshMasterGridFromOctorate,
+  sliceGridPayloadForRange,
+  writeCacheRow
+} from "../_helpers/octorate-cache.js";
 
 function getSupabaseAdmin() {
   let url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://gjqevgkbjkharczhikcl.supabase.co";
@@ -358,7 +381,7 @@ function toThailandDateStr(raw: any): string {
   }
 }
 
-// 6. handleOctorateBookings
+// 6. handleOctorateBookings (Supabase-First Mirror Cache — 0 chiamate Octorate salvo ?forceRefresh=1)
 export async function handleOctorateBookings(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -370,21 +393,41 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
   }
 
   try {
-    const dateFrom = (req.query.dateFrom as string) || (req.query.startDate as string) || new Date().toISOString().substring(0, 10);
-    const dateToObj = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
-    const dateTo = (req.query.dateTo as string) || (req.query.endDate as string) || dateToObj.toISOString().substring(0, 10);
+    const dateFrom = (req.query.dateFrom as string) || (req.query.startDate as string) || getThailandTodayISO();
+    const dateToObj = new Date(Date.now() + 185 * 24 * 60 * 60 * 1000);
+    const dateTo = (req.query.dateTo as string) || (req.query.endDate as string) || getThailandTodayISO(dateToObj);
+    const forceRefresh = req.query.forceRefresh === '1' || req.query.forceRefresh === 'true';
 
-    const { data: tokenData } = await supabaseAdmin
-      .from('octorate_tokens')
-      .select('access_token')
-      .eq('id', 'singleton')
-      .maybeSingle();
+    // 1. Supabase-First: servi dallo snapshot condiviso (0 chiamate Octorate!)
+    if (!forceRefresh) {
+      const cached = await readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER);
+      if (cached?.payload && Array.isArray(cached.payload.data)) {
+        const filtered = cached.payload.data.filter((b: any) => {
+          const bIn = String(b?.check_in || b?.checkin || '').slice(0, 10);
+          const bOut = String(b?.check_out || b?.checkout || '').slice(0, 10);
+          if (!bIn || !bOut) return true;
+          return bOut >= dateFrom && bIn <= dateTo;
+        });
+        return res.status(200).json({
+          success: true,
+          cached: true,
+          cacheUpdatedAt: cached.updatedAt,
+          data: filtered,
+          count: filtered.length
+        });
+      }
+    }
+
+    const { accessToken } = await getOctorateAccessTokenLazy(supabaseAdmin, { caller: 'octorate-bookings' });
 
     let octorateReservations: any[] = [];
-    if (tokenData?.access_token) {
+    if (accessToken) {
       try {
-        const pageSize = 50;
-        const maxPages = 30;
+        const defRange = getDefaultSeasonRange();
+        const fetchFrom = dateFrom < defRange.dateFrom ? dateFrom : defRange.dateFrom;
+        const fetchTo = dateTo > defRange.dateTo ? dateTo : defRange.dateTo;
+        const pageSize = 100;
+        const maxPages = 15;
         const rawById = new Map<string, { item: any; fetchedStructureId: string }>();
 
         await Promise.all(
@@ -392,25 +435,22 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
             let page = 0;
             let hasMore = true;
             while (hasMore && page < maxPages) {
-              const octUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${dateFrom}&endDate=${dateTo}&size=${pageSize}&page=${page}`;
-              let octRes = await fetch(octUrl, {
-                method: 'GET',
-                headers: {
-                  'Authorization': `Bearer ${tokenData.access_token}`,
-                  'Accept': 'application/json'
-                }
-              });
-
-              if (!octRes.ok) {
-                const fallbackUrl = `https://api.octorate.com/connect/rest/v1/reservation?structure=${structId}&type=STAY&startDate=${dateFrom}&endDate=${dateTo}&size=${pageSize}&page=${page}`;
-                octRes = await fetch(fallbackUrl, {
+              const octUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${fetchFrom}&endDate=${fetchTo}&size=${pageSize}&page=${page}`;
+              const octRes = await octorateFetch(
+                octUrl,
+                {
                   method: 'GET',
                   headers: {
-                    'Authorization': `Bearer ${tokenData.access_token}`,
+                    'Authorization': `Bearer ${accessToken}`,
                     'Accept': 'application/json'
                   }
-                });
-              }
+                },
+                {
+                  supabaseAdmin,
+                  caller: 'octorate-bookings',
+                  priority: forceRefresh ? 'normal' : 'low'
+                }
+              );
 
               if (octRes.ok) {
                 const octJson = await octRes.json();
@@ -427,7 +467,6 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
                       ? String(item.accommodation.id)
                       : getOctorateStructureByRoomId(prodId).id;
                     const existing = rawById.get(idStr);
-                    // Prefer the structure that actually owns the reservation/room
                     if (!existing || structId === inferredStruct) {
                       rawById.set(idStr, { item, fetchedStructureId: inferredStruct || structId });
                     }
@@ -484,353 +523,160 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
             channelName: r.channelName || r.ota || r.source_channel || r.channel || 'Booking.com'
           };
         });
-      } catch (octErr) {
+
+        await writeCacheRow(
+          supabaseAdmin,
+          CACHE_KEY_BOOKINGS_MASTER,
+          {
+            success: true,
+            dateFrom: fetchFrom,
+            dateTo: fetchTo,
+            updatedAt: new Date().toISOString(),
+            source: forceRefresh ? 'admin-force-refresh' : 'bookings-warmup',
+            data: octorateReservations,
+            count: octorateReservations.length
+          },
+          { dateFrom: fetchFrom, dateTo: fetchTo, count: octorateReservations.length }
+        );
+      } catch (octErr: any) {
+        if (octErr instanceof OctorateBudgetExceededError) {
+          const stale = await readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER, true);
+          if (stale?.payload?.data) {
+            return res.status(200).json({
+              success: true,
+              cached: true,
+              budgetLimited: true,
+              cacheUpdatedAt: stale.updatedAt,
+              data: stale.payload.data,
+              count: stale.payload.data.length
+            });
+          }
+        }
         console.warn('[api/resort/octorate-bookings] Octorate reservations fetch notice:', octErr);
       }
     }
 
-    console.log(`[BACKEND Octorate Bookings] Trovate ${octorateReservations.length} prenotazioni Octorate dal ${dateFrom} al ${dateTo}`);
+    const filtered = octorateReservations.filter((b: any) => {
+      const bIn = String(b?.check_in || '').slice(0, 10);
+      const bOut = String(b?.check_out || '').slice(0, 10);
+      if (!bIn || !bOut) return true;
+      return bOut >= dateFrom && bIn <= dateTo;
+    });
 
-    return res.status(200).json({ success: true, data: octorateReservations, count: octorateReservations.length });
+    console.log(`[BACKEND Octorate Bookings] Trovate ${filtered.length}/${octorateReservations.length} prenotazioni Octorate dal ${dateFrom} al ${dateTo}`);
+
+    return res.status(200).json({ success: true, cached: false, data: filtered, count: filtered.length });
   } catch (error: any) {
     console.error('[api/resort/octorate-bookings] Exception:', error);
     return res.status(500).json({ error: error.message });
   }
 }
 
-// In-memory grid cache with 5-minute TTL for maximum speed and 100% uptime resilience
+// In-memory grid cache (solo micro-cache locale; la fonte primaria è Supabase `octorate_cache_store`)
 const gridCache = new Map<string, { timestamp: number; payload: any }>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
-let lastGridStandbyAlignMs = 0;
-const GRID_STANDBY_ALIGN_COOLDOWN_MS = 15 * 60 * 1000;
 
 export function clearOctorateGridCache(): void {
   gridCache.clear();
+  clearLocalMemoryCache();
 }
 
-// 7. handleOctorateGrid
+// 7. handleOctorateGrid (Supabase-First Mirror Cache — 0 chiamate Octorate per sito pubblico, LM1 e admin!)
 export async function handleOctorateGrid(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
   const supabaseAdmin = getSupabaseAdmin();
-  const dateFrom = (req.query.dateFrom as string) || new Date().toISOString().substring(0, 10);
+  const dateFrom = (req.query.dateFrom as string) || getThailandTodayISO();
   const dateTo = req.query.dateTo as string;
   const structureId = process.env.VITE_OCTORATE_STRUCTURE_ID || "366879";
-  const skipCache = req.query.nocache === '1' || req.query.nocache === 'true';
+  const requestedStructure = (req.query.structureId as string) || (req.query.resortId as string) || '';
+  // NOTA COSTI: `nocache=1` legacy viene intenzionalmente ignorato per non bruciare €0,17 a ricerca pubblica.
+  // Solo `?forceRefresh=1` (pulsante esplicito Admin) forza una chiamata live mirata verso Octorate.
+  const forceRefresh = req.query.forceRefresh === '1' || req.query.forceRefresh === 'true';
 
   if (!dateTo) {
     return res.status(400).json({ error: 'Missing dateTo query parameter' });
   }
 
-  const cacheKey = `${structureId}_${dateFrom}_${dateTo}`;
-  const cached = !skipCache ? gridCache.get(cacheKey) : undefined;
-  if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-    return res.status(200).json(cached.payload);
+  const cacheKey = `${requestedStructure || structureId}_${dateFrom}_${dateTo}`;
+  if (!forceRefresh) {
+    const memHit = gridCache.get(cacheKey);
+    if (memHit && Date.now() - memHit.timestamp < CACHE_TTL_MS) {
+      return res.status(200).json(memHit.payload);
+    }
+
+    // 1. Leggi lo snapshot condiviso da Supabase `grid_master_v1` (0 chiamate Octorate!)
+    if (!requestedStructure) {
+      const sbCached = await readCacheRow<MasterGridCachePayload>(supabaseAdmin, CACHE_KEY_GRID_MASTER);
+      const seasonBounds = getDefaultSeasonRange();
+      // Protezione anti-bot: se la cache esiste e copre la finestra richiesta, OPPURE la richiesta è oltre la fine stagione
+      // (date chiuse perpetuamente post-stagione), servi direttamente dalla cache senza mai chiamare Octorate!
+      const isOutOfSeasonQuery = dateFrom > seasonBounds.dateTo || (dateTo > seasonBounds.dateTo && sbCached?.payload?.dateTo === seasonBounds.dateTo);
+      if (sbCached?.payload && (doesSnapshotCoverRange(sbCached.payload, dateFrom, dateTo) || isOutOfSeasonQuery)) {
+        const sliced = {
+          ...sliceGridPayloadForRange(sbCached.payload, dateFrom, dateTo),
+          cached: true,
+          cacheUpdatedAt: sbCached.updatedAt
+        };
+        gridCache.set(cacheKey, { timestamp: Date.now(), payload: sliced });
+        return res.status(200).json(sliced);
+      }
+    }
   }
 
   try {
-    let accessToken: string | null = null;
-    let refreshToken: string | null = null;
+    // 2. Refresh mirato con `product[]=` + `size=50` (solo ~2-3 chiamate Octorate invece di 17-18!)
+    // Scarichiamo la finestra stagionale ampia in un colpo solo così tutte le richieste successive sono a 0 call.
+    const defRange = getDefaultSeasonRange();
+    const fetchFrom = requestedStructure ? dateFrom : (dateFrom < defRange.dateFrom ? dateFrom : defRange.dateFrom);
+    const fetchTo = requestedStructure ? dateTo : (dateTo > defRange.dateTo ? dateTo : defRange.dateTo);
 
-    if (supabaseAdmin) {
-      const { data: tokenData } = await supabaseAdmin
-        .from('octorate_tokens')
-        .select('access_token, refresh_token')
-        .eq('id', 'singleton')
-        .maybeSingle();
-
-      if (tokenData?.access_token) {
-        accessToken = tokenData.access_token;
-        refreshToken = tokenData.refresh_token;
-      }
-    }
-
-    // Static fallback tokens if database is unreachable
-    if (!accessToken) {
-      accessToken = process.env.OCTORATE_ACCESS_TOKEN || "2c38b014603d469f99d0a414fb2573c3RKNXVBKIFV";
-      refreshToken = process.env.OCTORATE_REFRESH_TOKEN || "4717539bfc7644ff820bfa1e0d5a36a1";
-    }
-
-    const fetchCalendarPageForStructure = async (token: string, structId: string, pageNum: number) => {
-      const url = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?dateFrom=${dateFrom}&dateTo=${dateTo}&size=20&page=${pageNum}`;
-      return await fetch(url, {
-        method: "GET",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "Accept": "application/json"
-        }
-      });
-    };
-
-    const tryRefreshToken = async () => {
-      const clientId = process.env.VITE_OCTORATE_CLIENT_ID;
-      const clientSecret = process.env.OCTORATE_SECRET_KEY || process.env.VITE_OCTORATE_SECRET_KEY;
-
-      if (!refreshToken || !clientId || !clientSecret) return null;
-
-      try {
-        const refreshUrl = "https://api.octorate.com/connect/rest/v1/identity/refresh";
-        const refreshRes = await fetch(refreshUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json"
-          },
-          body: new URLSearchParams({
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: clientId,
-            client_secret: clientSecret
-          }).toString()
-        });
-
-        if (refreshRes.ok) {
-          const newTokens = await refreshRes.json();
-          if (supabaseAdmin) {
-            await supabaseAdmin.from('octorate_tokens').upsert({
-              id: 'singleton',
-              access_token: newTokens.access_token,
-              refresh_token: newTokens.refresh_token || refreshToken,
-              expires_in: newTokens.expires_in,
-              updated_at: new Date().toISOString()
-            });
-          }
-          return newTokens.access_token;
-        }
-      } catch (err) {
-        console.warn("[api/resort/octorate-grid] Token refresh failed:", err);
-      }
-      return null;
-    };
-
-    const MOTHER_RATE_IDS = new Set([
-      529773, 495795, 495796, 494840, 960383, 960385, 960387, 960389,
-      421511, 293957, 293954, 293962,
-      293965, 293955, 293963, 293959, 293948, 293945, 293943, 293951,
-      883795, 293942, 649669, 921799
-    ]);
-
-    const targetIds = new Set([...OFFICIAL_BE_RATE_IDS, ...MOTHER_RATE_IDS]);
-
-    // 🌟 MULTI-STRUTTURA: Se l'utente specifica un singolo structureId (es. query), interroghiamo solo quello, altrimenti tutti e 3 in parallelo
-    const requestedStructure = (req.query.structureId as string) || (req.query.resortId as string);
-    const targetStructures = requestedStructure ? [requestedStructure] : ALL_OCTORATE_STRUCTURE_IDS;
-
-    const allFetchedItems: any[] = [];
-    const PAGE_SIZE = 20;
-    const MAX_PAGES = 15; // per singola struttura
-
-    // Chiamata parallela per le strutture target
-    await Promise.all(targetStructures.map(async (structId) => {
-      let page = 0;
-      while (page < MAX_PAGES) {
-        let response = await fetchCalendarPageForStructure(accessToken, structId, page);
-
-        if ((response.status === 401 || response.status === 403) && page === 0) {
-          const newTok = await tryRefreshToken();
-          if (newTok) {
-            accessToken = newTok;
-            response = await fetchCalendarPageForStructure(accessToken, structId, page);
-          }
-        }
-
-        if (!response.ok) {
-          console.warn(`[api/resort/octorate-grid] Struct ${structId} Page ${page} returned status ${response.status}`);
-          break;
-        }
-
-        const payload = await response.json();
-        const pageItems = payload && Array.isArray(payload.data) ? payload.data : (Array.isArray(payload) ? payload : []);
-
-        if (pageItems.length === 0) {
-          break;
-        }
-
-        for (const item of pageItems) {
-          item._structureId = structId;
-        }
-        allFetchedItems.push(...pageItems);
-
-        if (pageItems.length < PAGE_SIZE) {
-          break;
-        }
-
-        page++;
-      }
-    }));
-
-    // Nascondi le 4 ville della struttura in standby per evitare duplicati nel calendario 30/365 giorni,
-    // ma estrai le 4 Madri gemelle in standby per l'ispezione opzionale "Mostra Gemelle Standby (4)" in dashboard
-    const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
-
-    // 🔄 Auto-allineamento prezzi 4 Madri Standby -> Madre Attiva (copre modifiche manuali sul portale Octorate anche oltre i 7gg)
-    if (!requestedStructure && accessToken) {
-      if (Date.now() - lastGridStandbyAlignMs >= GRID_STANDBY_ALIGN_COOLDOWN_MS) {
-        lastGridStandbyAlignMs = Date.now();
-        try {
-          const itemByRateId = new Map<number, any>();
-          for (const it of allFetchedItems) {
-            const idNum = Number(it?.id);
-            if (idNum) itemByRateId.set(idNum, it);
-          }
-
-          const addOneDay = (iso: string) => {
-            const [y, m, d] = iso.split('-').map(Number);
-            const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
-            return dt.toISOString().slice(0, 10);
-          };
-
-          const priceDiffBlocks: Array<{ room: number; dateFrom: string; dateTo: string; values: { price: number } }> = [];
-          for (const it of allFetchedItems) {
-            const standbyId = Number(it?.id);
-            const pair = getJungleTwinPairByRateId(standbyId);
-            if (!pair || !pair.isMother) continue;
-            const isStandby = activeJungleSource === '807324'
-              ? pair.fpvId === standbyId
-              : pair.jungleId === standbyId;
-            if (!isStandby) continue;
-
-            const activeId = getCompanionRateId(standbyId);
-            const activeItem = activeId ? itemByRateId.get(activeId) : null;
-            if (!activeItem || !Array.isArray(activeItem.days)) continue;
-
-            const standbyDayMap = new Map<string, any>();
-            for (const sDay of (Array.isArray(it.days) ? it.days : [])) {
-              const dStr = String(sDay?.date || '').slice(0, 10);
-              if (dStr) standbyDayMap.set(dStr, sDay);
-            }
-
-            const diffDays: Array<{ date: string; price: number }> = [];
-            for (const aDay of activeItem.days) {
-              const dStr = String(aDay?.date || '').slice(0, 10);
-              const activePrice = Number(aDay?.price ?? 0);
-              if (!dStr || activePrice <= 0) continue;
-
-              const expectedStandbyPrice =
-                activeJungleSource === '366879' && isLowSeasonKeepAliveDate(dStr)
-                  ? computeStandbyKeepAlivePrice(activePrice, pair.key)
-                  : activePrice;
-
-              const sDay = standbyDayMap.get(dStr);
-              const standbyPrice = Number(sDay?.price ?? 0);
-              if (Math.abs(standbyPrice - expectedStandbyPrice) > 0.01) {
-                if (sDay) sDay.price = expectedStandbyPrice;
-                diffDays.push({ date: dStr, price: expectedStandbyPrice });
-              }
-            }
-
-            diffDays.sort((a, b) => a.date.localeCompare(b.date));
-            let blockFrom = '';
-            let blockTo = '';
-            let blockPrice = -1;
-            for (const dd of diffDays) {
-              if (!blockFrom) {
-                blockFrom = dd.date;
-                blockTo = dd.date;
-                blockPrice = dd.price;
-              } else if (dd.date === blockTo && dd.price === blockPrice) {
-                continue;
-              } else if (dd.date === addOneDay(blockTo) && dd.price === blockPrice) {
-                blockTo = dd.date;
-              } else {
-                priceDiffBlocks.push({ room: standbyId, dateFrom: blockFrom, dateTo: blockTo, values: { price: blockPrice } });
-                blockFrom = dd.date;
-                blockTo = dd.date;
-                blockPrice = dd.price;
-              }
-            }
-            if (blockFrom) {
-              priceDiffBlocks.push({ room: standbyId, dateFrom: blockFrom, dateTo: blockTo, values: { price: blockPrice } });
-            }
-          }
-
-          if (priceDiffBlocks.length > 0) {
-            console.log(`[OCTORATE GRID] Rilevate ${priceDiffBlocks.length} discrepanze prezzi sulle 4 Madri Standby -> riallineamento automatico Octorate...`);
-            for (let i = 0; i < priceDiffBlocks.length; i += 150) {
-              const chunk = priceDiffBlocks.slice(i, i + 150);
-              const bulkRes = await fetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${accessToken}`,
-                  'Content-Type': 'application/json',
-                  Accept: 'application/json'
-                },
-                body: JSON.stringify(chunk)
-              });
-              if (!bulkRes.ok) {
-                const errTxt = await bulkRes.text().catch(() => '');
-                console.warn(`[OCTORATE GRID] Standby auto-align chunk ${i / 150 + 1} HTTP ${bulkRes.status}: ${errTxt.slice(0, 150)}`);
-              }
-            }
-          }
-        } catch (alignErr) {
-          console.warn('[OCTORATE GRID] Standby twin price auto-align warning:', alignErr);
-        }
-      }
-    }
-    const visibleItems = allFetchedItems.filter((item: any) => {
-      const idNum = Number(item.id);
-      if (activeJungleSource === '807324') {
-        return !(item._structureId === '366879' && idNum >= 960378 && idNum <= 960438);
-      }
-      // activeJungleSource === '366879': nascondi tutta 807324 (che contiene solo le 4 ville)
-      return item._structureId !== '807324';
+    const masterPayload = await refreshMasterGridFromOctorate(supabaseAdmin, {
+      dateFrom: fetchFrom,
+      dateTo: fetchTo,
+      caller: forceRefresh ? 'octorate-grid:force-refresh' : 'octorate-grid:warmup',
+      priority: forceRefresh ? 'normal' : 'low',
+      includeStandbyMothers: true,
+      includeFakeBungalows: false,
+      requestedStructure: requestedStructure || undefined
     });
 
-    const standbyTwins = allFetchedItems
-      .filter((item: any) => {
-        const idNum = Number(item.id);
-        const pair = getJungleTwinPairByRateId(idNum);
-        if (!pair || !pair.isMother) return false;
-        return activeJungleSource === '807324'
-          ? pair.fpvId === idNum
-          : pair.jungleId === idNum;
-      })
-      .map((item: any) => {
-        const idNum = Number(item.id);
-        const pair = getJungleTwinPairByRateId(idNum)!;
-        return {
-          id: idNum,
-          companionActiveId: getCompanionRateId(idNum),
-          key: pair.key,
-          name: item.name || pair.label,
-          structureId: item._structureId || (activeJungleSource === '807324' ? '366879' : '807324'),
-          days: Array.isArray(item.days) ? item.days : []
-        };
-      });
+    if (!masterPayload) {
+      throw new Error('Impossibile recuperare la griglia da Octorate (token assente o risposta vuota).');
+    }
 
-    const filteredBEItems = visibleItems.filter((item: any) => {
-      const idNum = Number(item.id);
-      const nameStr = String(item.name || '').toLowerCase();
-      return OFFICIAL_BE_RATE_IDS.has(idNum) || MOTHER_RATE_IDS.has(idNum) || nameStr.endsWith('be') || nameStr.includes('booking engine');
-    });
-
-    console.log(`[OCTORATE GRID] Scaricati ${allFetchedItems.length} rate plans, visibili ${visibleItems.length} (activeJungle=${activeJungleSource}). Filtrati ${filteredBEItems.length} BE/Mother dal ${dateFrom} al ${dateTo}.`);
-
-    const responsePayload = {
-      success: true,
-      activeJungleSource,
-      data: visibleItems,
-      grid: visibleItems,
-      beGrid: filteredBEItems,
-      standbyTwins,
-      totalFetched: visibleItems.length,
-      structuresQueried: targetStructures.length
+    const sliced = {
+      ...sliceGridPayloadForRange(masterPayload, dateFrom, dateTo),
+      cached: false,
+      cacheUpdatedAt: masterPayload.updatedAt
     };
 
-    gridCache.set(cacheKey, { timestamp: Date.now(), payload: responsePayload });
-
-    return res.status(200).json(responsePayload);
+    console.log(`[OCTORATE GRID] Refresh mirato completato (${masterPayload.totalFetched} rate plans, activeJungle=${masterPayload.activeJungleSource}) -> ritagliato ${dateFrom}..${dateTo}.`);
+    gridCache.set(cacheKey, { timestamp: Date.now(), payload: sliced });
+    return res.status(200).json(sliced);
   } catch (error: any) {
+    // Fallback resiliente: servi lo snapshot Supabase anche se parziale/stale (es. Circuit Breaker attivo)
+    const sbFallback = await readCacheRow<MasterGridCachePayload>(supabaseAdmin, CACHE_KEY_GRID_MASTER, true);
+    if (sbFallback?.payload) {
+      const sliced = {
+        ...sliceGridPayloadForRange(sbFallback.payload, dateFrom, dateTo),
+        cached: true,
+        stale: true,
+        budgetLimited: error instanceof OctorateBudgetExceededError,
+        cacheUpdatedAt: sbFallback.updatedAt
+      };
+      console.warn(`[Octorate Grid] Serving Supabase fallback cache for ${dateFrom}..${dateTo} (${error?.message})`);
+      return res.status(200).json(sliced);
+    }
+
     console.error("[OCTORATE GRID ERROR CRITICO]:", error);
     const staleCached = gridCache.get(cacheKey);
     if (staleCached) {
-      console.log(`[Octorate Grid] Serving stale cached response for ${cacheKey}`);
       return res.status(200).json(staleCached.payload);
     }
-    return res.status(500).json({ error: error.message || 'Error processing grid', stack: error.stack });
+    return res.status(500).json({ error: error.message || 'Error processing grid' });
   }
 }
 
@@ -885,55 +731,8 @@ export async function handleOctorateMinStay(req: VercelRequest, res: VercelRespo
       return res.status(500).json({ error: 'Supabase configuration missing' });
     }
 
-    let accessToken: string | null = null;
-    const { data: tokenData } = await supabaseAdmin
-      .from('octorate_tokens')
-      .select('access_token, refresh_token')
-      .eq('id', 'singleton')
-      .maybeSingle();
-
-    if (tokenData?.access_token) {
-      accessToken = tokenData.access_token;
-    }
-
-    // Se manca o per garantire token sempre fresco, tenta il refresh
-    const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID;
-    const clientSecret = process.env.OCTORATE_SECRET_KEY || process.env.VITE_OCTORATE_SECRET_KEY;
-    const refreshToken = tokenData?.refresh_token;
-
-    if ((!accessToken || refreshToken) && refreshToken && clientId && clientSecret) {
-      try {
-        const refreshUrl = "https://api.octorate.com/connect/rest/v1/identity/refresh";
-        const refreshRes = await fetch(refreshUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json"
-          },
-          body: new URLSearchParams({
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: clientId,
-            client_secret: clientSecret
-          }).toString()
-        });
-
-        if (refreshRes.ok) {
-          const newTokens = await refreshRes.json();
-          accessToken = newTokens.access_token;
-          await supabaseAdmin.from('octorate_tokens').upsert({
-            id: 'singleton',
-            access_token: newTokens.access_token,
-            refresh_token: newTokens.refresh_token || refreshToken,
-            expires_in: newTokens.expires_in,
-            updated_at: new Date().toISOString()
-          });
-        }
-      } catch (rErr) {
-        console.warn("[handleOctorateMinStay] Token refresh fallback warning:", rErr);
-      }
-    }
-
+    // Recupero token LAZY (zero chiamate /identity/refresh inutili se il token è già valido!)
+    const { accessToken } = await getOctorateAccessTokenLazy(supabaseAdmin, { caller: 'octorate-min-stay' });
     if (!accessToken) {
       return res.status(400).json({ error: 'No Octorate access token available in database' });
     }
@@ -957,7 +756,11 @@ export async function handleOctorateMinStay(req: VercelRequest, res: VercelRespo
         }
       }
     }
-    const roomsPayload = Array.from(roomsPayloadMap.values());
+    const rawRoomsPayload = Array.from(roomsPayloadMap.values());
+
+    // Compattazione intervalli contigui + DIFF-ONLY contro la cache Supabase (da 19 batch -> 0-1 batch!)
+    const masterCache = await readCacheRow<MasterGridCachePayload>(supabaseAdmin, CACHE_KEY_GRID_MASTER, true);
+    const roomsPayload = compactAndDiffMinStayUpdates(rawRoomsPayload, masterCache?.payload);
 
     // Invio sincronizzazione sequenziale con backoff anti-quota per Octorate API
     const chunkSize = 250;
@@ -978,12 +781,17 @@ export async function handleOctorateMinStay(req: VercelRequest, res: VercelRespo
           interBatchDelayMs: 900,
           quotaRetryDelayMs: 2500,
           maxQuotaRetries: 2,
-          logPrefix: '[handleOctorateMinStay]'
+          logPrefix: '[handleOctorateMinStay]',
+          supabaseAdmin
         }
       );
       if (succeededItems === 0 && lastStatus >= 400) {
         throw new Error(`Octorate MinStay bulk failed (HTTP ${lastStatus})`);
       }
+      // Patch in-place della cache Supabase (0 chiamate extra di rilettura!)
+      await applyBulkPatchToGridCache(supabaseAdmin, roomsPayload, 'octorate-min-stay');
+    } else {
+      console.log(`[handleOctorateMinStay] Diff-only: 0 differenze rispetto allo stato Octorate (${rawRoomsPayload.length} righe analizzate) -> 0 batch inviati!`);
     }
     clearOctorateGridCache();
 
@@ -1048,32 +856,53 @@ export async function handleOctorateEnrichEmails(req: VercelRequest, res: Vercel
     return res.status(400).json({ error: 'Nessun ID prenotazione fornito' });
   }
 
-  // Limite aumentato a 400 prenotazioni per batch (concorrenza 25 per completare 300 ID in ~8s)
+  // 1. Controllo preventivo nella cache Supabase `bookings_master_v1` (0 chiamate per ID già completi!)
+  const cachedBookingsRow = await readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER);
+  const cachedById = new Map<string, any>();
+  if (cachedBookingsRow?.payload?.data) {
+    for (const b of cachedBookingsRow.payload.data) {
+      if (b?.id) cachedById.set(String(b.id), b);
+    }
+  }
+
+  // Limite aumentato a 400 prenotazioni per batch (concorrenza 10 per non colpire rate limit)
   const targetIds = ids.slice(0, 400);
   const contacts: Record<string, { email: string; phone: string }> = {};
+  const missingIds: (number | string)[] = [];
 
-  const concurrency = 25;
-  for (let i = 0; i < targetIds.length; i += concurrency) {
-    const chunk = targetIds.slice(i, i + concurrency);
+  for (const id of targetIds) {
+    const cached = cachedById.get(String(id));
+    const cachedEmail = String(cached?.guest_email || '').trim().toLowerCase();
+    const cachedPhone = String(cached?.guest_phone || '').trim();
+    if (cachedEmail) {
+      contacts[String(id)] = { email: cachedEmail, phone: cachedPhone };
+    } else {
+      missingIds.push(id);
+    }
+  }
+
+  const concurrency = 10;
+  for (let i = 0; i < missingIds.length; i += concurrency) {
+    const chunk = missingIds.slice(i, i + concurrency);
     await Promise.all(
       chunk.map(async (id) => {
         try {
           const preferredStruct = structureMap[String(id)] || '366879';
-          const structsToTry = [preferredStruct, ...ALL_OCTORATE_STRUCTURE_IDS.filter(s => s !== preferredStruct)];
-          for (const structId of structsToTry) {
-            const detailRes = await fetch(`https://api.octorate.com/connect/rest/v1/reservation/${structId}/${id}`, {
+          const detailRes = await octorateFetch(
+            `https://api.octorate.com/connect/rest/v1/reservation/${preferredStruct}/${id}`,
+            {
               headers: {
                 'Authorization': `Bearer ${token}`,
                 'Accept': 'application/json'
               }
-            });
-            if (detailRes.ok) {
-              const dJson = await detailRes.json();
-              const email = (dJson.guestMailAddress || dJson.email || dJson.guestEmail || (dJson.guests && dJson.guests[0]?.email) || '').trim().toLowerCase();
-              const phone = (dJson.phone || (dJson.guests && dJson.guests[0]?.phone) || '').trim();
-              contacts[String(id)] = { email, phone };
-              break;
-            }
+            },
+            { supabaseAdmin, caller: 'octorate-enrich-emails', priority: 'low' }
+          );
+          if (detailRes.ok) {
+            const dJson = await detailRes.json();
+            const email = (dJson.guestMailAddress || dJson.email || dJson.guestEmail || (dJson.guests && dJson.guests[0]?.email) || '').trim().toLowerCase();
+            const phone = (dJson.phone || (dJson.guests && dJson.guests[0]?.phone) || '').trim();
+            contacts[String(id)] = { email, phone };
           }
         } catch (err) {
           console.warn(`[enrichEmails] Errore recupero ID ${id}:`, err);
@@ -1281,5 +1110,90 @@ export async function handleOctorateClosedRoomLocks(req: VercelRequest, res: Ver
   } catch (error: any) {
     console.error('[octorate-closed-room-locks] Error:', error);
     return res.status(500).json({ error: error.message || 'Errore gestione Hard-Lock stanze chiuse' });
+  }
+}
+
+// 13. handleOctorateUsage — Telemetria live chiamate API Octorate (€0,01/call) + stato cache Supabase
+export async function handleOctorateUsage(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const supabaseAdmin = getSupabaseAdmin();
+  if (!supabaseAdmin) {
+    return res.status(500).json({ error: 'Supabase configuration missing' });
+  }
+
+  try {
+    const today = getThailandTodayISO();
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const dailyCap = getOctorateDailyCap();
+
+    const [{ data: usageRows, error: usageErr }, gridCacheMeta, bookingsCacheMeta] = await Promise.all([
+      supabaseAdmin
+        .from('octorate_api_usage')
+        .select('usage_date, caller, endpoint_group, calls_count, error_count, updated_at')
+        .gte('usage_date', monthStart)
+        .order('usage_date', { ascending: false }),
+      supabaseAdmin
+        .from('octorate_cache_store')
+        .select('updated_at, meta')
+        .eq('key', CACHE_KEY_GRID_MASTER)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('octorate_cache_store')
+        .select('updated_at, meta')
+        .eq('key', CACHE_KEY_BOOKINGS_MASTER)
+        .maybeSingle()
+    ]);
+
+    const rows = !usageErr && Array.isArray(usageRows) ? usageRows : [];
+    let todayCalls = 0;
+    let todayErrors = 0;
+    let monthCalls = 0;
+    let monthErrors = 0;
+    const todayByCaller: Record<string, number> = {};
+    const monthByCaller: Record<string, number> = {};
+
+    for (const r of rows) {
+      const calls = Number(r.calls_count || 0);
+      const errs = Number(r.error_count || 0);
+      const caller = String(r.caller || 'unknown');
+      monthCalls += calls;
+      monthErrors += errs;
+      monthByCaller[caller] = (monthByCaller[caller] || 0) + calls;
+
+      if (String(r.usage_date).slice(0, 10) === today) {
+        todayCalls += calls;
+        todayErrors += errs;
+        todayByCaller[caller] = (todayByCaller[caller] || 0) + calls;
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      today,
+      monthStart,
+      costPerCallEur: OCTORATE_COST_PER_CALL_EUR,
+      dailyCap,
+      dailyCapEur: Number((dailyCap * OCTORATE_COST_PER_CALL_EUR).toFixed(2)),
+      todayCalls,
+      todayErrors,
+      todayCostEur: Number((todayCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)),
+      monthCalls,
+      monthErrors,
+      monthCostEur: Number((monthCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)),
+      todayByCaller,
+      monthByCaller,
+      cache: {
+        gridUpdatedAt: gridCacheMeta?.data?.updated_at || null,
+        gridMeta: gridCacheMeta?.data?.meta || null,
+        bookingsUpdatedAt: bookingsCacheMeta?.data?.updated_at || null,
+        bookingsMeta: bookingsCacheMeta?.data?.meta || null
+      }
+    });
+  } catch (error: any) {
+    console.error('[octorate-usage] Error:', error);
+    return res.status(500).json({ error: error.message || 'Errore lettura telemetria Octorate' });
   }
 }

@@ -20,7 +20,8 @@ import {
   handleOctorateEnrichEmails,
   handleOctorateMoveReservation,
   handleOctorateJungleMirror,
-  handleOctorateClosedRoomLocks
+  handleOctorateClosedRoomLocks,
+  handleOctorateUsage
 } from "./_handlers/octorate.js";
 import { handleOctorateWebhook } from "./_handlers/octorate-webhook.js";
 import { handleEmailAlerts } from "./_handlers/email-alerts.js";
@@ -224,6 +225,10 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
 
   if (cleanPath.includes('octorate-bookings') || cleanPath.includes('octorate_bookings')) {
     return handleOctorateBookings(req, res);
+  }
+
+  if (cleanPath.includes('octorate-usage') || cleanPath.includes('octorate_usage')) {
+    return handleOctorateUsage(req, res);
   }
 
   if (cleanPath.includes('octorate-grid') || cleanPath.includes('octorate_grid')) {

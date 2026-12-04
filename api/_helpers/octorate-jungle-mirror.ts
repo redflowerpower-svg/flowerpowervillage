@@ -1500,8 +1500,8 @@ async function postCalendarBulkBlocks(
 }
 
 /**
- * Legge lo snapshot completo di tutte le 52 tariffe gemelle (4 Madri + 48 Derivate)
- * da una struttura Octorate nell'intervallo [dateFrom, dateTo].
+ * Legge lo snapshot MIRATO (`product[]=` + `size=50`) delle sole 52 tariffe gemelle (4 Madri + 48 Derivate)
+ * da una struttura Octorate nell'intervallo [dateFrom, dateTo] -> 1-2 chiamate invece di 14-16!
  */
 async function fetchTwin52RateSnapshot(
   accessToken: string,
@@ -1509,15 +1509,19 @@ async function fetchTwin52RateSnapshot(
   dateFrom: string,
   dateTo: string
 ): Promise<Map<number, Map<string, SnapshotDay>>> {
-  const targetRateIds = new Set(getJungleTwinRateIds(structureId));
+  const targetRateIdList = getJungleTwinRateIds(structureId);
+  const targetRateIds = new Set(targetRateIdList);
   const snapshot = new Map<number, Map<string, SnapshotDay>>();
+  const { recordOctorateApiCall } = await import('./octorate-fetch.js');
 
+  const prodQuery = targetRateIdList.map((id) => `product[]=${id}`).join('&');
   let page = 0;
-  while (page < 35) {
-    const url = `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?dateFrom=${dateFrom}&dateTo=${dateTo}&size=20&page=${page}`;
+  while (page < 4) {
+    const url = `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?${prodQuery}&dateFrom=${dateFrom}&dateTo=${dateTo}&size=50&page=${page}`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
     });
+    await recordOctorateApiCall(null, 'jungle-mirror:twin52-snapshot', url, !res.ok);
     if (!res.ok) {
       throw new Error(`Calendar GET failed (${structureId} page ${page}): ${res.status}`);
     }
@@ -1555,7 +1559,7 @@ async function fetchTwin52RateSnapshot(
 
     const totalPages = Number(json?.totalPages ?? 0);
     if (snapshot.size >= 52 && structureId === '807324') break;
-    if (roomRows.length < 20 || (totalPages > 0 && page + 1 >= totalPages)) break;
+    if (roomRows.length < 50 || (totalPages > 0 && page + 1 >= totalPages)) break;
     page++;
   }
 

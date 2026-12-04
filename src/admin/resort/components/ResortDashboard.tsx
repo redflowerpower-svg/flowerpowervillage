@@ -560,6 +560,53 @@ export function ResortDashboard() {
   // Blacklist manual state trigger for instant UI refresh
   const [blacklistedVersion, setBlacklistedVersion] = useState(0);
 
+  // 📊 Live Octorate API Spend & Cache Status Widget (€0,01/call telemetry from Supabase)
+  const [octorateUsage, setOctorateUsage] = useState<{
+    todayCalls: number;
+    todayCostEur: number;
+    monthCalls: number;
+    monthCostEur: number;
+    dailyCap: number;
+    cache?: { gridUpdatedAt?: string | null; bookingsUpdatedAt?: string | null };
+  } | null>(null);
+  const [liveSyncing, setLiveSyncing] = useState(false);
+
+  const loadOctorateUsage = async () => {
+    try {
+      const res = await fetch('/api/octorate-usage');
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.success) setOctorateUsage(json);
+      }
+    } catch {
+      // non bloccante
+    }
+  };
+
+  useEffect(() => {
+    loadOctorateUsage();
+  }, []);
+
+  const handleForceLiveOctorateSync = async () => {
+    if (liveSyncing) return;
+    setLiveSyncing(true);
+    try {
+      const today = toThailandDateStr(new Date());
+      const endObj = new Date(Date.now() + 185 * 24 * 60 * 60 * 1000);
+      const endStr = toThailandDateStr(endObj);
+      await Promise.all([
+        fetch(`/api/octorate-grid?dateFrom=${today}&dateTo=${endStr}&forceRefresh=1`),
+        fetch(`/api/octorate-bookings?dateFrom=${today}&dateTo=${endStr}&forceRefresh=1`)
+      ]);
+      await fetchBookings();
+      await loadOctorateUsage();
+    } catch (err) {
+      console.warn('[ResortDashboard] Force live Octorate sync warning:', err);
+    } finally {
+      setLiveSyncing(false);
+    }
+  };
+
   // V14 Financial Date Range Filter State (Default: Today -> Oct 31 next year)
   const todayStr = toThailandDateStr(new Date());
   const defaultToDate = `${new Date().getFullYear() + 1}-10-31`;
@@ -1070,13 +1117,44 @@ export function ResortDashboard() {
               </span>
             </div>
 
+            {octorateUsage && (
+              <div
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-2xl border text-[11px] font-mono ${
+                  octorateUsage.todayCalls >= octorateUsage.dailyCap
+                    ? 'bg-red-950/70 border-red-500/60 text-red-200'
+                    : 'bg-stone-900/90 border-emerald-500/30 text-emerald-300'
+                }`}
+                title={`Budget giornaliero Circuit Breaker: ${octorateUsage.todayCalls}/${octorateUsage.dailyCap} chiamate · Cache griglia: ${octorateUsage.cache?.gridUpdatedAt ? new Date(octorateUsage.cache.gridUpdatedAt).toLocaleString('it-IT') : 'N/D'}`}
+              >
+                <span className="font-black">
+                  API Oggi: {octorateUsage.todayCalls} (€{octorateUsage.todayCostEur.toFixed(2)})
+                </span>
+                <span className="text-stone-500">|</span>
+                <span className="text-stone-300">
+                  Mese: €{octorateUsage.monthCostEur.toFixed(2)}
+                </span>
+              </div>
+            )}
+
             <button
               onClick={() => fetchBookings()}
               disabled={loading}
               className="py-2 px-3.5 bg-stone-800 hover:bg-stone-750 text-stone-200 border border-stone-700 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer"
+              title="Ricarica dalla Cache Supabase (0 chiamate Octorate = €0,00)"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
-              <span>Sincronizza</span>
+              <span>Ricarica Cache</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleForceLiveOctorateSync}
+              disabled={liveSyncing}
+              className="py-2 px-3 bg-amber-950/60 hover:bg-amber-900/70 text-amber-200 border border-amber-500/40 rounded-2xl text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+              title="Forza aggiornamento live da Octorate API (query mirata ~5-6 chiamate ≈ €0,05)"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${liveSyncing ? 'animate-spin text-amber-400' : ''}`} />
+              <span>{liveSyncing ? 'Sync Live...' : 'Sync Live'}</span>
             </button>
 
             {/* Sentinel 24/7 Button */}

@@ -2,6 +2,14 @@ import { createClient } from "@supabase/supabase-js";
 import { ACCOMMODATIONS, ACCOMMODATION_IDENTITIES } from "../../src/booking/resort/config/accommodations.js";
 import { ALL_OCTORATE_STRUCTURE_IDS } from "./octorate-structures.js";
 import { getActiveJungleSource, getCompanionRateId } from "./octorate-jungle-mirror.js";
+import {
+  CACHE_KEY_GRID_MASTER,
+  doesSnapshotCoverRange,
+  MasterGridCachePayload,
+  readCacheRow,
+  refreshMasterGridFromOctorate,
+  sliceGridPayloadForRange
+} from "./octorate-cache.js";
 
 export interface LiveRoomStatus {
   slug: string;
@@ -90,45 +98,28 @@ export async function checkOctorateLiveAvailability(params: {
 
   if (nights.length === 0) return defaultResult;
 
-  const token = await getOctorateAccessToken();
   const sb = getSupabaseAdmin();
   const activeJungleSource = await getActiveJungleSource(sb);
 
-  if (!token) {
-    console.warn("[OctorateLiveChecker] Nessun token Octorate disponibile.");
-    return defaultResult;
-  }
-
   try {
-    // Scarica la griglia da tutte le strutture attive (366879, 807324, 619403) in parallelo
-    const ratePlans: any[] = [];
-    await Promise.all(
-      ALL_OCTORATE_STRUCTURE_IDS.map(async (structId) => {
-        if (activeJungleSource === '366879' && structId === '807324') return;
-        for (let page = 0; page < 10; page++) {
-          const url = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?dateFrom=${checkIn}&dateTo=${checkOut}&size=50&page=${page}`;
-          const res = await fetch(url, {
-            method: "GET",
-            headers: {
-              "Authorization": `Bearer ${token}`,
-              "Accept": "application/json"
-            }
-          });
-          if (!res.ok) break;
-          const json: any = await res.json();
-          const items: any[] = json?.data || (Array.isArray(json) ? json : []);
-          if (items.length === 0) break;
-          for (const it of items) {
-            const idNum = Number(it.id);
-            if (activeJungleSource === '807324' && structId === '366879' && idNum >= 960378 && idNum <= 960438) {
-              continue;
-            }
-            ratePlans.push(it);
-          }
-          if (items.length < 50) break;
-        }
-      })
-    );
+    // 💾 SUPABASE-FIRST (0 chiamate Octorate per il Chatbot AI!)
+    let ratePlans: any[] = [];
+    const cachedGrid = await readCacheRow<MasterGridCachePayload>(sb, CACHE_KEY_GRID_MASTER);
+    if (cachedGrid?.payload && doesSnapshotCoverRange(cachedGrid.payload, checkIn, checkOut)) {
+      const sliced = sliceGridPayloadForRange(cachedGrid.payload, checkIn, checkOut);
+      ratePlans = Array.isArray(sliced.grid) ? sliced.grid : (sliced.data || []);
+    } else {
+      // Fallback mirato con product[]= + size=50 (solo se la cache Supabase non è ancora calda)
+      const refreshed = await refreshMasterGridFromOctorate(sb, {
+        caller: "octorate-live-checker",
+        priority: "low",
+        includeStandbyMothers: false
+      });
+      if (refreshed) {
+        const sliced = sliceGridPayloadForRange(refreshed, checkIn, checkOut);
+        ratePlans = Array.isArray(sliced.grid) ? sliced.grid : (sliced.data || []);
+      }
+    }
 
     if (ratePlans.length === 0) {
       return defaultResult;

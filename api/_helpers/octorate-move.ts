@@ -2,6 +2,14 @@ import { ALL_OCTORATE_STRUCTURE_IDS, OCTORATE_STRUCTURES, getOctorateStructureBy
 import { executeAutoShieldForReservation } from "./octorate-auto-shield.js";
 import { buildBookingNotificationFingerprint } from "./octorate-booking-routing.js";
 import { sendDepartmentTelegramMessage } from "./telegram.js";
+import { recordOctorateApiCall } from "./octorate-fetch.js";
+import {
+  CACHE_KEY_BOOKINGS_MASTER,
+  CACHE_KEY_GRID_MASTER,
+  MasterBookingsCachePayload,
+  MasterGridCachePayload,
+  readCacheRow
+} from "./octorate-cache.js";
 
 export interface MoveRoomOption {
   motherId: number;
@@ -137,12 +145,14 @@ export async function createOctClient(supabaseAdmin: any) {
       ...(init.headers as Record<string, string> || {})
     };
     let r = await fetch(url, { ...init, headers });
+    await recordOctorateApiCall(supabaseAdmin, 'octorate-move', url, !r.ok);
     if (r.status === 401 || r.status === 403) {
       const refreshed = await tryRefreshToken();
       if (refreshed) {
         accessToken = refreshed;
         headers['Authorization'] = `Bearer ${accessToken}`;
         r = await fetch(url, { ...init, headers });
+        await recordOctorateApiCall(supabaseAdmin, 'octorate-move:retry', url, !r.ok);
       }
     }
     return r;
@@ -172,6 +182,47 @@ export async function searchOctorateReservations(query: string, supabaseAdmin: a
   const q = String(query || '').trim();
   if (!q) return [];
   const qLower = q.toLowerCase();
+
+  // 💾 SUPABASE-FIRST SEARCH (0 chiamate Octorate per ricerche prenotazioni in Admin/Telegram!)
+  try {
+    const cachedBookings = await readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER);
+    if (cachedBookings?.payload?.data && cachedBookings.payload.data.length > 0) {
+      const cacheHits: ReservationSearchHit[] = [];
+      for (const b of cachedBookings.payload.data) {
+        const st = String(b?.status || '').toUpperCase();
+        if (['CANCELLED', 'CANCELED', 'DELETED', 'VOID', 'REJECTED'].includes(st)) continue;
+        const sId = String(b?.structure_id || b?.structureId || '366879');
+        const structCfg = OCTORATE_STRUCTURES.find(s => s.id === sId) || OCTORATE_STRUCTURES[0];
+        const chId = Number(b?.channelId || 0);
+        const mapped: ReservationSearchHit = {
+          id: String(b?.id || ''),
+          structureId: structCfg.id,
+          structureName: structCfg.name,
+          structureEmoji: structCfg.badgeEmoji,
+          guestName: String(b?.guest_name || b?.guestName || 'Ospite'),
+          roomName: String(b?.roomName || b?.accommodation_name || b?.product || ''),
+          productId: String(b?.product || b?.room_id || ''),
+          checkIn: String(b?.check_in || b?.checkin || '').slice(0, 10),
+          checkOut: String(b?.check_out || b?.checkout || '').slice(0, 10),
+          channelName: String(b?.channelName || b?.source_channel || 'Direct'),
+          channelId: chId,
+          isDirect: !chId || DIRECT_CHANNEL_IDS.has(chId),
+          refer: String(b?.refer || ''),
+          roomGross: Number(b?.total_price || b?.roomGross || 0)
+        };
+        const hay = `${mapped.id} ${mapped.guestName} ${mapped.refer} ${mapped.roomName}`.toLowerCase();
+        if (hay.includes(qLower)) {
+          cacheHits.push(mapped);
+        }
+      }
+      if (cacheHits.length > 0) {
+        return cacheHits.slice(0, 20);
+      }
+    }
+  } catch (cacheSearchErr) {
+    console.warn('[octorate-move] Cache search fallback to live:', cacheSearchErr);
+  }
+
   const { octFetch } = await createOctClient(supabaseAdmin);
 
   const mapRaw = (r: any, fallbackStructId: string): ReservationSearchHit => {
@@ -345,6 +396,85 @@ export async function executeOctorateMove(params: ExecuteMoveParams, supabaseAdm
 
   if (!reservationId || !targetStructureId || !targetProductId) {
     return { status: 400, body: { error: 'Parametri mancanti: reservationId, targetProductId obbligatori' } };
+  }
+
+  // 💾 DRY-RUN A COSTO ZERO (0 chiamate Octorate al cambio menu a tendina in Admin!):
+  // Usa la cache Supabase `bookings_master_v1` + `grid_master_v1` per l'anteprima; la verifica live avviene solo al click "Conferma".
+  if (dryRun) {
+    try {
+      const [cachedBookingsRow, cachedGridRow] = await Promise.all([
+        readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER),
+        readCacheRow<MasterGridCachePayload>(supabaseAdmin, CACHE_KEY_GRID_MASTER)
+      ]);
+      const cachedOrig = cachedBookingsRow?.payload?.data?.find((b: any) => String(b?.id || '') === reservationId);
+      const cachedItems = cachedGridRow?.payload
+        ? [...(cachedGridRow.payload.grid || cachedGridRow.payload.data || []), ...(cachedGridRow.payload.standbyTwins || [])]
+        : [];
+      const cachedTargetRoom = cachedItems.find((it: any) => Number(it?.id || it?.room) === targetProductId);
+
+      if (cachedOrig && cachedTargetRoom && Array.isArray(cachedTargetRoom.days) && cachedTargetRoom.days.length > 0) {
+        const cIn = toThailandDateStr(cachedOrig.checkin || cachedOrig.check_in);
+        const cOut = toThailandDateStr(cachedOrig.checkout || cachedOrig.check_out);
+        if (cIn && cOut) {
+          const cOutD = new Date(`${cOut}T12:00:00Z`);
+          cOutD.setUTCDate(cOutD.getUTCDate() - 1);
+          const cLastNight = cOutD.toISOString().slice(0, 10) >= cIn ? cOutD.toISOString().slice(0, 10) : cIn;
+          const isTargetFakeCache = targetProductId === 649669 || targetProductId === 921799;
+          const blockedCacheDates: string[] = [];
+
+          for (const day of cachedTargetRoom.days) {
+            const ds = String(day?.date || '').slice(0, 10);
+            if (!ds || ds < cIn || ds > cLastNight) continue;
+            const avail = Number(day.availability ?? 0);
+            const stopped = Boolean(day.stopSells || day.closed);
+            if (avail <= 0 || (!isTargetFakeCache && stopped)) {
+              blockedCacheDates.push(ds);
+            }
+          }
+
+          const srcStructCache = String(params.sourceStructureId || cachedOrig.structure_id || cachedOrig.structureId || '366879');
+          const chIdCache = Number(cachedOrig.channelId || 0);
+          const isDirectCache = !chIdCache || DIRECT_CHANNEL_IDS.has(chIdCache);
+          const isSameStructCache = srcStructCache === targetStructureId;
+
+          if (blockedCacheDates.length > 0) {
+            return {
+              status: 200,
+              body: {
+                success: false,
+                dryRun: true,
+                cached: true,
+                available: false,
+                blockedDates: blockedCacheDates,
+                isDirect: isDirectCache,
+                isSameStructure: isSameStructCache,
+                sourceStructureId: srcStructCache,
+                targetStructureId,
+                error: `Alloggio occupato o chiuso nelle date: ${blockedCacheDates.join(', ')}`
+              }
+            };
+          }
+
+          return {
+            status: 200,
+            body: {
+              success: true,
+              dryRun: true,
+              cached: true,
+              available: true,
+              blockedDates: [],
+              isDirect: isDirectCache,
+              isSameStructure: isSameStructCache,
+              sourceStructureId: srcStructCache,
+              targetStructureId,
+              channelName: cachedOrig.channelName || cachedOrig.source_channel || 'Direct'
+            }
+          };
+        }
+      }
+    } catch (cacheDryErr) {
+      console.warn('[octorate-move] Cache dryRun fallback to live:', cacheDryErr);
+    }
   }
 
   const { octFetch, getAccessToken } = await createOctClient(supabaseAdmin);

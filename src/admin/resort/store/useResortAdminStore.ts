@@ -868,41 +868,21 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
             roomTypeId: String(u.roomTypeId || u.motherId)
           }));
 
-      const endpoints = [
-        '/api/octorate-min-stay',
-        '/api/resort/octorate-min-stay',
-        '/api/resort-octorate-min-stay'
-      ];
+      const apiRes = await fetch('/api/octorate-min-stay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: updatesToSend,
+          resetToBaseline,
+          dryRun: isDryRun,
+          executionMode: dynamicMinStayExecutionMode,
+          isTestEnvironment: dynamicMinStayExecutionMode === 'test_bungalows'
+        })
+      });
 
-      let apiRes: Response | null = null;
-      let lastErrText = '';
-
-      for (const endpoint of endpoints) {
-        try {
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              updates: updatesToSend,
-              resetToBaseline,
-              dryRun: isDryRun,
-              executionMode: dynamicMinStayExecutionMode,
-              isTestEnvironment: dynamicMinStayExecutionMode === 'test_bungalows'
-            })
-          });
-          if (res.ok) {
-            apiRes = res;
-            break;
-          } else {
-            lastErrText = await res.text();
-          }
-        } catch (err: any) {
-          lastErrText = err.message;
-        }
-      }
-
-      if (!apiRes) {
-        throw new Error(`Server returned HTTP Error: ${lastErrText.slice(0, 100)}`);
+      if (!apiRes.ok) {
+        const lastErrText = await apiRes.text().catch(() => '');
+        throw new Error(`Server returned HTTP ${apiRes.status}: ${lastErrText.slice(0, 120)}`);
       }
 
       const resJson = await apiRes.json();
