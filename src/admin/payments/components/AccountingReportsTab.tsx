@@ -28,8 +28,8 @@ export interface PaymentInvoiceRecord {
   customerEmail: string;
   customerPhone?: string;
   serviceDescription: string;
-  gateway: 'ksher' | 'paypal' | 'stripe';
-  paymentChannel: 'card' | 'promptpay' | 'paypal_wallet';
+  gateway: 'ksher' | 'omise' | 'paypal' | 'stripe';
+  paymentChannel: 'card' | 'promptpay' | 'paypal_wallet' | string;
   grossAmount: number; // in THB
   gatewayFee: number; // in THB
   netAmount: number; // in THB
@@ -115,18 +115,39 @@ const INITIAL_RECORDS: PaymentInvoiceRecord[] = [
   }
 ];
 
+function getMonthBounds(ym: string): { from: string; to: string } {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) {
+    const now = new Date();
+    const cy = now.getFullYear();
+    const cm = now.getMonth() + 1;
+    const ld = String(new Date(cy, cm, 0).getDate()).padStart(2, '0');
+    const cym = `${cy}-${String(cm).padStart(2, '0')}`;
+    return { from: `${cym}-01`, to: `${cym}-${ld}` };
+  }
+  const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, '0');
+  return { from: `${ym}-01`, to: `${ym}-${lastDay}` };
+}
+
 export const AccountingReportsTab: React.FC = () => {
   const [selectedDept, setSelectedDept] = useState<'all' | 'resort' | 'pizza'>('all');
-  const [selectedGateway, setSelectedGateway] = useState<'all' | 'ksher' | 'paypal'>('all');
+  const [selectedGateway, setSelectedGateway] = useState<'all' | 'ksher' | 'omise' | 'paypal'>('all');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [dateFrom, setDateFrom] = useState<string>(() => getMonthBounds(new Date().toISOString().slice(0, 7)).from);
+  const [dateTo, setDateTo] = useState<string>(() => getMonthBounds(new Date().toISOString().slice(0, 7)).to);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [records, setRecords] = useState<PaymentInvoiceRecord[]>(INITIAL_RECORDS);
   const [loading, setLoading] = useState<boolean>(false);
   const [driveExportLoading, setDriveExportLoading] = useState<boolean>(false);
+  const [localDownloadLoading, setLocalDownloadLoading] = useState<boolean>(false);
   const [driveExportError, setDriveExportError] = useState<string | null>(null);
   const [driveExportResult, setDriveExportResult] = useState<{
     period: string;
-    folderPath: string;
+    dateFrom?: string;
+    dateTo?: string;
+    folderId?: string;
+    folderPath?: string;
+    folderUrl?: string;
     files: Array<{ id: string; name: string; mimeType: string; webViewLink?: string }>;
     warnings?: string[];
     payload?: {
@@ -138,30 +159,71 @@ export const AccountingReportsTab: React.FC = () => {
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
-    fetch('/api/payments-admin?action=get-transactions')
-      .then((res) => res.json())
-      .then((data) => {
+    Promise.all([
+      fetch('/api/payments-admin?action=get-transactions').then((r) => r.json()).catch(() => ({ transactions: [] })),
+      fetch('/api/payments-admin?action=omise-list-charges').then((r) => r.json()).catch(() => ({ charges: [] }))
+    ])
+      .then(([txData, omiseData]) => {
         if (!isMounted) return;
         setLoading(false);
-        if (data.transactions && data.transactions.length > 0) {
-          setRecords(data.transactions);
+        const dbRecords: PaymentInvoiceRecord[] = Array.isArray(txData?.transactions) ? txData.transactions : [];
+        const omiseRecords: PaymentInvoiceRecord[] = (Array.isArray(omiseData?.charges) ? omiseData.charges : [])
+          .filter((ch: any) => ch.paid && ch.status === 'successful' && !ch.refunded)
+          .map((ch: any) => {
+            const gross = Number(ch.amount || 0) / 100;
+            const fee = (Number(ch.fee || 0) + Number(ch.fee_vat || 0)) / 100;
+            const net = ch.net != null ? Number(ch.net) / 100 : gross - fee;
+            return {
+              id: String(ch.id),
+              department: 'pizza' as const,
+              orderNo: String(ch.metadata?.orderId || ch.id),
+              customerName: String(ch.card?.name || ch.metadata?.customerName || 'Cliente Pizzeria'),
+              customerEmail: String(ch.metadata?.customerEmail || ''),
+              serviceDescription: String(ch.description || 'Ordine Pizzeria Omise'),
+              gateway: 'omise' as const,
+              paymentChannel: String(ch.source?.type || ch.card?.brand || 'card'),
+              grossAmount: gross,
+              gatewayFee: fee,
+              netAmount: net,
+              currency: String(ch.currency || 'THB').toUpperCase(),
+              transactionId: String(ch.id),
+              date: String(ch.created_at || new Date().toISOString()),
+              status: 'PAID' as const
+            };
+          });
+
+        const merged = [...dbRecords, ...omiseRecords];
+        if (merged.length > 0) {
+          setRecords(merged);
         }
       })
       .catch((err) => {
         if (!isMounted) return;
         setLoading(false);
-        console.warn('Could not fetch DB transactions, using standard records:', err);
+        console.warn('Could not fetch DB/Omise transactions, using standard records:', err);
       });
     return () => {
       isMounted = false;
     };
   }, []);
 
+  const handleMonthChange = (newMonth: string) => {
+    setSelectedMonth(newMonth);
+    if (/^\d{4}-\d{2}$/.test(newMonth)) {
+      const bounds = getMonthBounds(newMonth);
+      setDateFrom(bounds.from);
+      setDateTo(bounds.to);
+    }
+  };
+
   // Filter records
   const filteredRecords = records.filter((r) => {
     const matchesDept = selectedDept === 'all' || r.department === selectedDept;
     const matchesGateway = selectedGateway === 'all' || r.gateway === selectedGateway;
-    const matchesMonth = r.date.startsWith(selectedMonth);
+    const recDate = String(r.date || '').slice(0, 10);
+    const matchesDateRange =
+      (!dateFrom || recDate >= dateFrom) &&
+      (!dateTo || recDate <= dateTo);
     const matchesSearch =
       searchQuery === '' ||
       r.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -169,7 +231,7 @@ export const AccountingReportsTab: React.FC = () => {
       r.transactionId.toLowerCase().includes(searchQuery.toLowerCase()) ||
       r.serviceDescription.toLowerCase().includes(searchQuery.toLowerCase());
 
-    return matchesDept && matchesGateway && matchesMonth && matchesSearch;
+    return matchesDept && matchesGateway && matchesDateRange && matchesSearch;
   });
 
   // Calculate totals
@@ -178,7 +240,7 @@ export const AccountingReportsTab: React.FC = () => {
   const totalNet = filteredRecords.reduce((acc, r) => acc + r.netAmount, 0);
 
   // CSV Exporter Helper
-  const handleExportCSV = (gatewayFilter?: 'ksher' | 'paypal') => {
+  const handleExportCSV = (gatewayFilter?: 'ksher' | 'omise' | 'paypal') => {
     const recordsToExport = filteredRecords.filter((r) =>
       !gatewayFilter ? true : r.gateway === gatewayFilter
     );
@@ -242,38 +304,103 @@ export const AccountingReportsTab: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const triggerBrowserDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const callAccountingExportApi = async (mode: 'drive' | 'download') => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (!accessToken) {
+      throw new Error('Sessione Admin non attiva. Effettua nuovamente il login.');
+    }
+
+    const res = await fetch('/api/payments-admin?action=accounting-export', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${accessToken}`
+      },
+      body: JSON.stringify({
+        period: selectedMonth,
+        dateFrom,
+        dateTo,
+        mode
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Errore durante esportazione contabile.');
+    }
+    return data;
+  };
+
   const handleExportToGoogleDrive = async () => {
-    if (!selectedMonth || !/^\d{4}-\d{2}$/.test(selectedMonth)) {
-      setDriveExportError('Seleziona un mese valido (YYYY-MM) prima di esportare su Google Drive.');
+    if (!dateFrom || !dateTo) {
+      setDriveExportError('Seleziona un intervallo di date valido (Da / A) prima di esportare su Google Drive.');
       return;
     }
     setDriveExportLoading(true);
     setDriveExportError(null);
     setDriveExportResult(null);
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
-      if (!accessToken) {
-        throw new Error('Sessione Admin non attiva. Effettua nuovamente il login.');
-      }
-
-      const res = await fetch('/api/payments-admin?action=accounting-export', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`
-        },
-        body: JSON.stringify({ period: selectedMonth })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Errore durante esportazione contabile su Google Drive.');
-      }
+      const data = await callAccountingExportApi('drive');
       setDriveExportResult(data);
     } catch (err: any) {
       setDriveExportError(err?.message || 'Errore di rete durante esportazione su Google Drive.');
     } finally {
       setDriveExportLoading(false);
+    }
+  };
+
+  const handleDownloadLocalPackage = async () => {
+    if (!dateFrom || !dateTo) {
+      setDriveExportError('Seleziona un intervallo di date valido (Da / A) prima di scaricare.');
+      return;
+    }
+    setLocalDownloadLoading(true);
+    setDriveExportError(null);
+    try {
+      const data = await callAccountingExportApi('download');
+      const label = data.period || selectedMonth;
+      const dl = data.downloads;
+      if (!dl) throw new Error('Pacchetto download non restituito dal server.');
+
+      const pause = () => new Promise((r) => setTimeout(r, 350));
+
+      // 1. PDF A4 Ksher (senza firma)
+      if (dl.pdfBase64) {
+        const byteChars = atob(dl.pdfBase64);
+        const byteNums = new Uint8Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+        triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `statement_${label}.pdf`);
+        await pause();
+      }
+      // 2. CSV Ksher (6 colonne)
+      if (dl.ksherCsvContent) {
+        triggerBrowserDownload(new Blob([dl.ksherCsvContent], { type: 'text/csv;charset=utf-8' }), `statement_${label}.csv`);
+        await pause();
+      }
+      // 3. CSV Omise
+      if (dl.omiseCsvContent) {
+        triggerBrowserDownload(new Blob([dl.omiseCsvContent], { type: 'text/csv;charset=utf-8' }), `omise_statement_${label}.csv`);
+        await pause();
+      }
+      // 4. JSON unificato
+      if (dl.jsonContent) {
+        triggerBrowserDownload(new Blob([dl.jsonContent], { type: 'application/json' }), `accounting_${label}.json`);
+      }
+    } catch (err: any) {
+      setDriveExportError(err?.message || 'Errore durante il download locale del pacchetto.');
+    } finally {
+      setLocalDownloadLoading(false);
     }
   };
 
@@ -309,7 +436,16 @@ export const AccountingReportsTab: React.FC = () => {
               className="px-3.5 py-2 bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition-all cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Scarica Fatture Cash (Ksher THB)</span>
+              <span>Scarica Cash (Ksher)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleExportCSV('omise')}
+              className="px-3.5 py-2 bg-sky-950/70 hover:bg-sky-900 border border-sky-500/40 text-sky-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition-all cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
+              <span>Scarica Omise (Pizzeria)</span>
             </button>
 
             <button
@@ -318,16 +454,25 @@ export const AccountingReportsTab: React.FC = () => {
               className="px-3.5 py-2 bg-amber-950/70 hover:bg-amber-900 border border-amber-500/40 text-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition-all cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5 text-amber-400" />
-              <span>Scarica Fatture PayPal</span>
+              <span>Scarica PayPal</span>
             </button>
 
             <button
               type="button"
-              onClick={() => handleExportCSV()}
-              className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
+              disabled={localDownloadLoading}
+              onClick={handleDownloadLocalPackage}
+              className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
             >
-              <Download className="w-4 h-4" />
-              <span>Esporta Tutto Unificato (CSV)</span>
+              {localDownloadLoading ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>
+                {localDownloadLoading
+                  ? 'Preparazione file...'
+                  : 'Scarica Locale (PDF A4 + CSV Ksher/Omise + JSON)'}
+              </span>
             </button>
 
             <button
@@ -344,8 +489,8 @@ export const AccountingReportsTab: React.FC = () => {
               )}
               <span>
                 {driveExportLoading
-                  ? `Esportazione ${selectedMonth} su Drive...`
-                  : `Esporta Fine Mese su Google Drive (PDF + CSV)`}
+                  ? `Salvataggio su Google Drive...`
+                  : `Salva su Google Drive (Red Utilities Apps)`}
               </span>
             </button>
           </div>
@@ -365,14 +510,32 @@ export const AccountingReportsTab: React.FC = () => {
               <div className="flex items-center gap-2 text-emerald-300 font-bold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span>
-                  Esportazione completata su Google Drive: <code className="font-mono text-white">{driveExportResult.folderPath}</code>
+                  Cartella creata su Google Drive: <code className="font-mono text-white">{driveExportResult.folderPath}</code>
                 </span>
               </div>
-              {driveExportResult.payload?.ksher?.totals && (
-                <span className="font-mono text-[11px] text-emerald-200 bg-emerald-900/40 px-2.5 py-1 rounded-lg border border-emerald-700/40">
-                  Ksher: ฿{driveExportResult.payload.ksher.totals.gross.toFixed(2)} Lordo → ฿{driveExportResult.payload.ksher.totals.netToBank.toFixed(2)} Netto ({driveExportResult.payload.ksher.items?.length || 0} tx)
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {driveExportResult.folderUrl && (
+                  <a
+                    href={driveExportResult.folderUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500 text-stone-950 font-black text-[11px] hover:bg-emerald-400 transition-colors"
+                  >
+                    <span>Apri Cartella su Drive</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+                {driveExportResult.payload?.ksher?.totals && (
+                  <span className="font-mono text-[11px] text-emerald-200 bg-emerald-900/40 px-2.5 py-1 rounded-lg border border-emerald-700/40">
+                    Ksher: ฿{driveExportResult.payload.ksher.totals.gross.toFixed(2)} Lordo → ฿{driveExportResult.payload.ksher.totals.netToBank.toFixed(2)} Netto ({driveExportResult.payload.ksher.items?.length || 0} tx)
+                  </span>
+                )}
+                {driveExportResult.payload?.omise?.totals && (
+                  <span className="font-mono text-[11px] text-sky-200 bg-sky-900/40 px-2.5 py-1 rounded-lg border border-sky-700/40">
+                    Omise: ฿{driveExportResult.payload.omise.totals.gross.toFixed(2)} Lordo → ฿{driveExportResult.payload.omise.totals.net.toFixed(2)} Netto ({driveExportResult.payload.omise.items?.length || 0} tx)
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -466,20 +629,35 @@ export const AccountingReportsTab: React.FC = () => {
             >
               <option value="all">🌐 Tutti i Gateway di Pagamento</option>
               <option value="ksher">🟢 Solo Cash (Ksher - Carte & PromptPay)</option>
+              <option value="omise">🔵 Solo Omise (Pizzeria Ranong)</option>
               <option value="paypal">🟡 Solo PayPal (+10% Surcharge)</option>
             </select>
           </div>
 
-          {/* Dropdown 3: Mese di Riferimento */}
-          <div className="flex items-center gap-2">
+          {/* Dropdown 3: Mese + Intervallo Date Da / A */}
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-stone-400 flex items-center gap-1.5 flex-shrink-0">
               <Calendar className="w-3.5 h-3.5 text-stone-300" /> Mese:
             </span>
             <input
               type="month"
               value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
+              onChange={(e) => handleMonthChange(e.target.value)}
               className="bg-stone-950 border border-stone-800 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-stone-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+            />
+            <span className="text-xs font-bold text-stone-400 ml-1">Da:</span>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="bg-stone-950 border border-stone-800 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-stone-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+            />
+            <span className="text-xs font-bold text-stone-400">A:</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="bg-stone-950 border border-stone-800 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-stone-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
             />
           </div>
 
@@ -564,6 +742,11 @@ export const AccountingReportsTab: React.FC = () => {
                       {rec.gateway === 'ksher' ? (
                         <div>
                           <span className="font-bold text-emerald-400 text-[11px] block">Cash (Ksher)</span>
+                          <span className="text-[10px] text-stone-400 uppercase font-mono">{rec.paymentChannel}</span>
+                        </div>
+                      ) : rec.gateway === 'omise' ? (
+                        <div>
+                          <span className="font-bold text-sky-400 text-[11px] block">Omise</span>
                           <span className="text-[10px] text-stone-400 uppercase font-mono">{rec.paymentChannel}</span>
                         </div>
                       ) : (

@@ -812,8 +812,14 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
         req.query.month ||
         getCurrentMonthBangkok()
       ).toString().trim();
+      const dateFrom = (req.body?.dateFrom || req.query.dateFrom || "").toString().trim() || undefined;
+      const dateTo = (req.body?.dateTo || req.query.dateTo || "").toString().trim() || undefined;
+      const mode = (req.body?.mode || req.query.mode || "drive").toString().trim() === "download" ? "download" : "drive";
 
-      const result = await exportMonthlyAccountingToDrive(requestedPeriod, supabase);
+      const result = await exportMonthlyAccountingToDrive(
+        { period: requestedPeriod, dateFrom, dateTo, mode },
+        supabase
+      );
       return res.status(200).json(result);
     }
 

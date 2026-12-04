@@ -59,10 +59,20 @@ export interface AccountingMonthlyPayload {
 export interface AccountingExportResult {
   success: boolean;
   period: string;
-  folderId: string;
-  folderPath: string;
+  dateFrom: string;
+  dateTo: string;
+  folderId?: string;
+  folderPath?: string;
+  folderUrl?: string;
   payload: AccountingMonthlyPayload;
   files: UploadResult[];
+  downloads?: {
+    jsonContent: string;
+    ksherCsvContent: string;
+    omiseCsvContent: string;
+    htmlContent: string;
+    pdfBase64: string;
+  };
   warnings: string[];
 }
 
@@ -78,6 +88,46 @@ function toBangkokYearMonth(dateInput: string | number | Date): string {
     year: "numeric",
     month: "2-digit"
   }).format(d);
+}
+
+function toBangkokDateISO(dateInput: string | number | Date): string {
+  const d = new Date(dateInput);
+  if (isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(d);
+}
+
+function resolveDateRange(input: { period?: string; dateFrom?: string; dateTo?: string }): {
+  periodLabel: string;
+  dateFrom: string;
+  dateTo: string;
+} {
+  const df = (input.dateFrom || "").trim();
+  const dt = (input.dateTo || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(df) && /^\d{4}-\d{2}-\d{2}$/.test(dt)) {
+    const sameMonth = df.slice(0, 7) === dt.slice(0, 7);
+    const [y, m] = df.split("-").map(Number);
+    const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, "0");
+    const isFullMonth = sameMonth && df.endsWith("-01") && dt.endsWith(`-${lastDay}`);
+    const periodLabel = isFullMonth ? df.slice(0, 7) : `${df}_to_${dt}`;
+    return { periodLabel, dateFrom: df, dateTo: dt };
+  }
+
+  const period = (input.period || getCurrentMonthBangkok()).trim();
+  if (!/^\d{4}-\d{2}$/.test(period)) {
+    throw new Error(`Formato periodo non valido "${period}". Atteso YYYY-MM.`);
+  }
+  const [y, m] = period.split("-").map(Number);
+  const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, "0");
+  return {
+    periodLabel: period,
+    dateFrom: `${period}-01`,
+    dateTo: `${period}-${lastDay}`
+  };
 }
 
 function formatBangkokDateTime(dateInput: string | number | Date): string {
@@ -147,8 +197,9 @@ function htmlEscape(value: string): string {
  * Aggregates Ksher transactions for `period` (YYYY-MM) from Supabase
  * (`payment_transactions` + `telegram_config` pending_booking_* confirmed records).
  */
-async function collectKsherItemsForMonth(
-  period: string,
+async function collectKsherItemsForRange(
+  dateFrom: string,
+  dateTo: string,
   supabaseAdmin: any,
   warnings: string[]
 ): Promise<KsherAccountingItem[]> {
@@ -171,8 +222,8 @@ async function collectKsherItemsForMonth(
     if (!error && Array.isArray(data)) {
       for (const row of data) {
         if (String(row.status || "PAID").toUpperCase() === "REFUNDED") continue;
-        const rowMonth = toBangkokYearMonth(row.date || row.created_at);
-        if (rowMonth !== period) continue;
+        const rowDate = toBangkokDateISO(row.date || row.created_at);
+        if (!rowDate || rowDate < dateFrom || rowDate > dateTo) continue;
 
         const key = String(row.orderNo || row.transactionId || row.id || "").trim();
         if (key) seenKeys.add(key);
@@ -217,7 +268,8 @@ async function collectKsherItemsForMonth(
         if (rec.status !== "confirmed") continue;
 
         const ts = rec.updatedAt || rec.createdAt;
-        if (!ts || toBangkokYearMonth(ts) !== period) continue;
+        const rowDate = ts ? toBangkokDateISO(ts) : "";
+        if (!rowDate || rowDate < dateFrom || rowDate > dateTo) continue;
 
         const sessionId = String(rec.sessionId || row.id.replace(/^pending_booking_/, "")).trim();
         if (seenKeys.has(sessionId) || seenKeys.has(`KSHER-${sessionId}`)) continue;
@@ -254,8 +306,9 @@ async function collectKsherItemsForMonth(
 /**
  * Aggregates Omise / Opn Payments charges & balance for `period` (YYYY-MM).
  */
-async function collectOmiseDataForMonth(
-  period: string,
+async function collectOmiseDataForRange(
+  dateFrom: string,
+  dateTo: string,
   warnings: string[]
 ): Promise<AccountingMonthlyPayload["omise"]> {
   const emptyResult: AccountingMonthlyPayload["omise"] = {
@@ -291,7 +344,6 @@ async function collectOmiseDataForMonth(
     const items: OmiseAccountingItem[] = [];
     let offset = 0;
     const limit = 100;
-    const periodStart = `${period}-01`;
 
     for (let page = 0; page < 5; page++) {
       const chRes = await fetch(
@@ -306,14 +358,14 @@ async function collectOmiseDataForMonth(
       const batch: any[] = Array.isArray(chJson.data) ? chJson.data : [];
       if (batch.length === 0) break;
 
-      let reachedOlderMonth = false;
+      let reachedOlderDate = false;
       for (const ch of batch) {
-        const chMonth = toBangkokYearMonth(ch.created_at);
-        if (chMonth && chMonth < period) {
-          reachedOlderMonth = true;
+        const chDate = toBangkokDateISO(ch.created_at);
+        if (chDate && chDate < dateFrom) {
+          reachedOlderDate = true;
           continue;
         }
-        if (chMonth !== period) continue;
+        if (!chDate || chDate > dateTo) continue;
         if (!ch.paid || ch.status !== "successful" || ch.refunded) continue;
 
         const gross = round2(Number(ch.amount || 0) / 100);
@@ -332,9 +384,8 @@ async function collectOmiseDataForMonth(
         });
       }
 
-      if (reachedOlderMonth || batch.length < limit) break;
+      if (reachedOlderDate || batch.length < limit) break;
       if (chJson.total && offset + limit >= chJson.total) break;
-      if (batch[batch.length - 1]?.created_at?.slice(0, 10) < periodStart) break;
       offset += limit;
     }
 
@@ -381,6 +432,42 @@ export function buildAccountingCsvBuffer(payload: AccountingMonthlyPayload): Buf
         item.grossPay.toFixed(2),
         item.fee.toFixed(2),
         item.netToBank.toFixed(2)
+      ]
+        .map(csvEscape)
+        .join(",")
+    );
+  }
+
+  return Buffer.from("\uFEFF" + lines.join("\r\n"), "utf8");
+}
+
+/**
+ * Generates Omise CSV (with UTF-8 BOM for Excel).
+ */
+export function buildOmiseCsvBuffer(payload: AccountingMonthlyPayload): Buffer {
+  const headers = [
+    "Date",
+    "Charge ID",
+    "Description",
+    "Source",
+    "Gross Pay",
+    "Fee + VAT",
+    "Net",
+    "Status"
+  ];
+
+  const lines = [headers.map(csvEscape).join(",")];
+  for (const item of payload.omise.items) {
+    lines.push(
+      [
+        item.createdAt,
+        item.id,
+        item.description,
+        item.sourceType,
+        item.gross.toFixed(2),
+        item.feeWithVat.toFixed(2),
+        item.net.toFixed(2),
+        item.status
       ]
         .map(csvEscape)
         .join(",")
@@ -645,17 +732,17 @@ export function buildAccountingPdfBuffer(payload: AccountingMonthlyPayload): Pro
  * to Google Drive inside `Flower Power Accounting / YYYY-MM /`.
  */
 export async function exportMonthlyAccountingToDrive(
-  period: string,
+  periodOrOptions: string | { period?: string; dateFrom?: string; dateTo?: string; mode?: "drive" | "download" },
   supabaseAdmin: any
 ): Promise<AccountingExportResult> {
-  if (!/^\d{4}-\d{2}$/.test(period)) {
-    throw new Error(`Formato periodo non valido "${period}". Atteso YYYY-MM.`);
-  }
+  const opts = typeof periodOrOptions === "string" ? { period: periodOrOptions } : periodOrOptions;
+  const { periodLabel, dateFrom, dateTo } = resolveDateRange(opts);
+  const mode = opts.mode === "download" ? "download" : "drive";
 
   const warnings: string[] = [];
   const [ksherItems, omiseData] = await Promise.all([
-    collectKsherItemsForMonth(period, supabaseAdmin, warnings),
-    collectOmiseDataForMonth(period, warnings)
+    collectKsherItemsForRange(dateFrom, dateTo, supabaseAdmin, warnings),
+    collectOmiseDataForRange(dateFrom, dateTo, warnings)
   ]);
 
   const ksherTotals = {
@@ -666,7 +753,7 @@ export async function exportMonthlyAccountingToDrive(
 
   const payload: AccountingMonthlyPayload = {
     company: ACCOUNTING_COMPANY_INFO,
-    period,
+    period: periodLabel,
     generatedAt: getBangkokIsoTimestamp(),
     ksher: {
       feeRate: KSHER_FEE_RATE,
@@ -676,39 +763,66 @@ export async function exportMonthlyAccountingToDrive(
     omise: omiseData
   };
 
-  const jsonBuffer = Buffer.from(JSON.stringify(payload, null, 2), "utf8");
+  const jsonStr = JSON.stringify(payload, null, 2);
+  const jsonBuffer = Buffer.from(jsonStr, "utf8");
   const csvBuffer = buildAccountingCsvBuffer(payload);
+  const omiseCsvBuffer = buildOmiseCsvBuffer(payload);
   const htmlBuffer = buildAccountingHtmlBuffer(payload);
   const pdfBuffer = await buildAccountingPdfBuffer(payload);
+
+  if (mode === "download") {
+    return {
+      success: true,
+      period: periodLabel,
+      dateFrom,
+      dateTo,
+      payload,
+      files: [],
+      downloads: {
+        jsonContent: jsonStr,
+        ksherCsvContent: csvBuffer.toString("utf8"),
+        omiseCsvContent: omiseCsvBuffer.toString("utf8"),
+        htmlContent: htmlBuffer.toString("utf8"),
+        pdfBase64: pdfBuffer.toString("base64")
+      },
+      warnings
+    };
+  }
 
   const folderId = await ensureGoogleDriveFolderPath([
     "Red Utilities Apps",
     "Flower Power Accounting",
-    period
+    periodLabel
   ]);
 
   const files = await Promise.all([
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `accounting_${period}.json`,
+      fileName: `accounting_${periodLabel}.json`,
       mimeType: "application/json",
       buffer: jsonBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `statement_${period}.csv`,
+      fileName: `statement_${periodLabel}.csv`,
       mimeType: "text/csv",
       buffer: csvBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `statement_${period}.pdf`,
+      fileName: `omise_statement_${periodLabel}.csv`,
+      mimeType: "text/csv",
+      buffer: omiseCsvBuffer
+    }),
+    upsertFileToGoogleDrive({
+      folderId,
+      fileName: `statement_${periodLabel}.pdf`,
       mimeType: "application/pdf",
       buffer: pdfBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `statement_${period}.html`,
+      fileName: `statement_${periodLabel}.html`,
       mimeType: "text/html",
       buffer: htmlBuffer
     })
@@ -716,9 +830,12 @@ export async function exportMonthlyAccountingToDrive(
 
   return {
     success: true,
-    period,
+    period: periodLabel,
+    dateFrom,
+    dateTo,
     folderId,
-    folderPath: `Red Utilities Apps / Flower Power Accounting / ${period}`,
+    folderPath: `Red Utilities Apps / Flower Power Accounting / ${periodLabel}`,
+    folderUrl: `https://drive.google.com/drive/folders/${folderId}`,
     payload,
     files,
     warnings
