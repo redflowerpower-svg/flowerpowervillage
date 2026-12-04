@@ -621,15 +621,27 @@ const PAGINATION_PARAM_NAME = "page";
 const PAGE_SIZE = 20;
 const MAX_PAGES_SAFETY_CAP = 30;
 
+// Client-side micro-cache (2 minuti) per evitare richieste ripetute cambiando solo `guests` o ricliccando le stesse date
+const clientAvailabilityCache = new Map<string, { ts: number; items: any[] }>();
+const CLIENT_AVAIL_CACHE_TTL_MS = 2 * 60 * 1000;
+
 export async function checkAvailability(
   checkIn: string,
   checkOut: string,
   guests: number
 ): Promise<AvailabilityResult[]> {
-  // 1. Try first via the optimized serverless backend endpoint (/api/octorate-grid?nocache=1)
-  // nocache=1 garantisce disponibilità sempre fresca (zero cache stantia di 5 minuti durante la ricerca date)
+  // 0. Micro-cache client per (checkIn, checkOut): cambiare il numero ospiti non fa nessuna nuova richiesta HTTP!
+  const rangeKey = `${checkIn}_${checkOut}`;
+  const localHit = clientAvailabilityCache.get(rangeKey);
+  if (localHit && Date.now() - localHit.ts < CLIENT_AVAIL_CACHE_TTL_MS) {
+    return mapCalendarDataToAvailability({ data: localHit.items }, checkIn, checkOut, guests);
+  }
+
+  // 1. Interroga l'endpoint serverless backed da Supabase Mirror Cache (0 chiamate Octorate!)
+  // Rimosso `&nocache=1` per azzerare i costi API Octorate (€0,01/call) sulle ricerche pubbliche.
+  // La sicurezza anti-overbooking è comunque garantita al 100% dal live-check mirato al checkout reale.
   try {
-    const gridRes = await fetch(`/api/octorate-grid?dateFrom=${checkIn}&dateTo=${checkOut}&nocache=1`);
+    const gridRes = await fetch(`/api/octorate-grid?dateFrom=${checkIn}&dateTo=${checkOut}`);
     if (gridRes.ok) {
       const payload = await gridRes.json();
       const items = payload && Array.isArray(payload.beGrid) && payload.beGrid.length > 0
@@ -637,6 +649,7 @@ export async function checkAvailability(
         : (payload && Array.isArray(payload.grid) ? payload.grid : (payload?.data || []));
 
       if (Array.isArray(items) && items.length > 0) {
+        clientAvailabilityCache.set(rangeKey, { ts: Date.now(), items });
         return mapCalendarDataToAvailability({ data: items }, checkIn, checkOut, guests);
       }
     }

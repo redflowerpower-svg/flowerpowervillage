@@ -324,12 +324,14 @@ export async function handleUpdateRateplanRestrictionsBulk(req: VercelRequest, r
 
       const { wave1, wave2 } = splitPayloadIntoAcWaves(bulkPayload);
       const sendBulkChunk = async (payloadChunk: any[]) => {
+        const { recordOctorateApiCall } = await import('../_helpers/octorate-fetch.js');
         const bulkUrl = 'https://api.octorate.com/connect/rest/v1/calendar/bulk';
         const bulkRes = await fetch(bulkUrl, {
           method: 'POST',
           headers,
           body: JSON.stringify(payloadChunk)
         });
+        await recordOctorateApiCall(supabaseAdmin, 'update-rateplan-restrictions-bulk', bulkUrl, !bulkRes.ok);
         const bulkText = await bulkRes.text();
         let bulkJson: any = null;
         try {

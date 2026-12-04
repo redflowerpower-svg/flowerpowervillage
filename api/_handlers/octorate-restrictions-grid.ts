@@ -2,6 +2,8 @@ import { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import fs from "fs";
 import path from "path";
+import { getOctorateAccessTokenLazy, octorateFetch } from "../_helpers/octorate-fetch.js";
+import { CACHE_KEY_RESTRICTIONS_MASTER, readCacheRow, writeCacheRow } from "../_helpers/octorate-cache.js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
@@ -199,74 +201,35 @@ export async function handleOctorateRestrictionsGrid(req: VercelRequest, res: Ve
 
   try {
     const testOnly = req.query.testOnly === 'true' || req.body?.testOnly === true || req.body?.testOnly === 'true';
-
-    // 1. Recupero token OAuth da Supabase con retry resiliente
-    let tokenData: any = null;
-    let tokenError: any = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const tRes = await supabaseAdmin
-        .from('octorate_tokens')
-        .select('access_token, refresh_token')
-        .eq('id', 'singleton')
-        .maybeSingle();
-      tokenData = tRes.data;
-      tokenError = tRes.error;
-      if (tokenData?.access_token) break;
-      if (attempt < 3) await new Promise(r => setTimeout(r, 200));
-    }
-
-    if (tokenError || !tokenData?.access_token) {
-      return res.status(401).json({ error: 'Token OAuth Octorate non presente o invalido' });
-    }
-
-    let accessToken = tokenData.access_token;
-    const refreshToken = tokenData.refresh_token;
+    const forceRefresh = req.query.forceRefresh === '1' || req.query.forceRefresh === 'true' || req.body?.forceRefresh === true;
     const structureId = process.env.VITE_OCTORATE_STRUCTURE_ID || process.env.OCTORATE_STRUCTURE_ID || '366879';
 
     // Intervallo stagionale completo (01/10/2026 - 31/10/2027)
     const dateFrom = (req.query?.dateFrom as string) || (req.body?.dateFrom as string) || '2026-10-01';
     const dateTo = (req.query?.dateTo as string) || (req.body?.dateTo as string) || '2027-10-31';
 
-    const tryRefreshToken = async () => {
-      const clientId = process.env.VITE_OCTORATE_CLIENT_ID;
-      const clientSecret = process.env.OCTORATE_SECRET_KEY;
-
-      if (!refreshToken || !clientId || !clientSecret) return null;
-
-      try {
-        const refreshUrl = "https://api.octorate.com/connect/rest/v1/identity/refresh";
-        const refreshRes = await fetch(refreshUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json"
-          },
-          body: new URLSearchParams({
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: clientId,
-            client_secret: clientSecret
-          }).toString()
+    const restrictionsCacheKey = `${CACHE_KEY_RESTRICTIONS_MASTER}_${testOnly ? 'test' : 'prod'}`;
+    if (!forceRefresh) {
+      const cached = await readCacheRow<any>(supabaseAdmin, restrictionsCacheKey);
+      if (cached?.payload?.grid) {
+        return res.status(200).json({
+          ...cached.payload,
+          cached: true,
+          cacheUpdatedAt: cached.updatedAt
         });
-
-        if (refreshRes.ok) {
-          const newTokens = await refreshRes.json();
-          await supabaseAdmin.from('octorate_tokens').upsert({
-            id: 'singleton',
-            access_token: newTokens.access_token,
-            refresh_token: newTokens.refresh_token || refreshToken,
-            expires_in: newTokens.expires_in,
-            updated_at: new Date().toISOString()
-          });
-          return newTokens.access_token;
-        }
-      } catch (err) {
-        console.warn("[octorate-restrictions-grid] Token refresh failed:", err);
       }
-      return null;
-    };
+    }
 
-    // Costruisce la query mirata dei prodotti per evitare payload enormi e socket timeout
+    // 1. Recupero token OAuth LAZY (nessun refresh inutile se ancora valido)
+    const { accessToken: initialToken } = await getOctorateAccessTokenLazy(supabaseAdmin, {
+      caller: 'octorate-restrictions-grid'
+    });
+    if (!initialToken) {
+      return res.status(401).json({ error: 'Token OAuth Octorate non presente o invalido' });
+    }
+    let accessToken = initialToken;
+
+    // Costruisce la query mirata dei prodotti per evitare payload enormi e ridurre le chiamate API
     const targetProductIds: number[] = [];
     const activeRateMap = testOnly ? TEST_PRODUCT_IDS : REAL_PRODUCT_IDS;
     if (testOnly) {
@@ -279,18 +242,26 @@ export async function handleOctorateRestrictionsGrid(req: VercelRequest, res: Ve
     const productQuery = uniqueProductIds.map(id => `product[]=${id}`).join('&');
 
     const fetchCalendarPage = async (token: string, pageNum: number) => {
-      const url = `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?dateFrom=${dateFrom}&dateTo=${dateTo}&size=50&page=${pageNum}`;
-      return await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json'
+      const url = `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?${productQuery}&dateFrom=${dateFrom}&dateTo=${dateTo}&size=50&page=${pageNum}`;
+      return await octorateFetch(
+        url,
+        {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/json'
+          },
+          signal: AbortSignal.timeout(15000)
         },
-        signal: AbortSignal.timeout(15000)
-      });
+        {
+          supabaseAdmin,
+          caller: 'octorate-restrictions-grid',
+          priority: forceRefresh ? 'normal' : 'low'
+        }
+      );
     };
 
-    // 2. Interroga Octorate Calendar API per ottenere i prodotti con i giorni del calendario
+    // 2. Interroga Octorate Calendar API per ottenere i soli prodotti target
     let allItems: any[] = [];
     for (let page = 1; page <= 3; page++) {
       let octorateRes: any = null;
@@ -298,38 +269,22 @@ export async function handleOctorateRestrictionsGrid(req: VercelRequest, res: Ve
         octorateRes = await fetchCalendarPage(accessToken, page);
       } catch (fErr: any) {
         console.warn(`[octorate-restrictions-grid] Fetch attempt failed on page ${page}:`, fErr?.message);
-        // Retry rapido una volta
-        await new Promise(r => setTimeout(r, 300));
-        try {
-          octorateRes = await fetchCalendarPage(accessToken, page);
-        } catch (retryErr: any) {
-          if (page === 1) {
-            return res.status(500).json({ error: `Timeout o errore connessione Octorate: ${retryErr?.message || 'fetch failed'}` });
+        if (page === 1) {
+          const fallbackCache = await readCacheRow<any>(supabaseAdmin, restrictionsCacheKey, true);
+          if (fallbackCache?.payload?.grid) {
+            return res.status(200).json({ ...fallbackCache.payload, cached: true, stale: true, cacheUpdatedAt: fallbackCache.updatedAt });
           }
-          break;
+          return res.status(500).json({ error: `Timeout o errore connessione Octorate: ${fErr?.message || 'fetch failed'}` });
         }
+        break;
       }
 
       if (!octorateRes || !octorateRes.ok) {
-        const errText = await octorateRes?.text?.().catch(() => '') || '';
-        if (errText.includes('Expired Token') || errText.includes('ApiLoginExpired') || octorateRes?.status === 401 || octorateRes?.status === 403) {
-          console.info('[octorate-restrictions-grid] Token scaduto. Tentativo di refresh automatico...');
-          const newAccessToken = await tryRefreshToken();
-          if (newAccessToken) {
-            accessToken = newAccessToken;
-            try {
-              octorateRes = await fetchCalendarPage(accessToken, page);
-            } catch (rErr) {}
-          }
+        const finalErrText = await octorateRes?.text?.().catch(() => '') || '';
+        if (page === 1) {
+          return res.status(octorateRes?.status || 500).json({ error: `Errore Octorate API: ${finalErrText}` });
         }
-
-        if (!octorateRes || !octorateRes.ok) {
-          const finalErrText = await octorateRes?.text?.().catch(() => '') || '';
-          if (page === 1) {
-            return res.status(octorateRes?.status || 500).json({ error: `Errore Octorate API: ${finalErrText}` });
-          }
-          break;
-        }
+        break;
       }
 
       const rawData = await octorateRes.json();
@@ -437,7 +392,7 @@ export async function handleOctorateRestrictionsGrid(req: VercelRequest, res: Ve
       }
     }
 
-    return res.status(200).json({
+    const finalResponsePayload = {
       success: true,
       testOnly,
       structureId,
@@ -445,7 +400,15 @@ export async function handleOctorateRestrictionsGrid(req: VercelRequest, res: Ve
       dateTo,
       grid: gridMap,
       minStayPeriods: liveMinStayPeriods
+    };
+
+    await writeCacheRow(supabaseAdmin, restrictionsCacheKey, finalResponsePayload, {
+      testOnly,
+      dateFrom,
+      dateTo
     });
+
+    return res.status(200).json({ ...finalResponsePayload, cached: false });
   } catch (err: any) {
     console.error('[octorate-restrictions-grid] Server error:', err);
     return res.status(500).json({ error: err.message || 'Errore interno server' });

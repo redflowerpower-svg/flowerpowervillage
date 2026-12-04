@@ -4,6 +4,15 @@
  * Modulo 100% puro e privo di logica di dominio (niente mirror, niente minStay, niente cascade).
  */
 
+import { createClient } from '@supabase/supabase-js';
+import { recordOctorateApiCall } from './octorate-fetch.js';
+
+function getFallbackSupabaseAdmin() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://gjqevgkbjkharczhikcl.supabase.co';
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  return url && key ? createClient(url, key) : null;
+}
+
 /**
  * Invia in sequenza chunk verso /calendar/bulk con pausa inter-batch e retry
  * automatico su risposte HTTP 403/429 / API_QUOTA_EXCEEDED di Octorate.
@@ -16,12 +25,14 @@ export async function postOctorateCalendarBulkWithRetry(
     quotaRetryDelayMs?: number;
     maxQuotaRetries?: number;
     logPrefix?: string;
+    supabaseAdmin?: any;
   }
 ): Promise<{ lastStatus: number; succeededItems: number }> {
   const interBatchDelayMs = options?.interBatchDelayMs ?? 1200;
   const quotaRetryDelayMs = options?.quotaRetryDelayMs ?? 2500;
   const maxQuotaRetries = options?.maxQuotaRetries ?? 2;
   const logPrefix = options?.logPrefix || '[OCTORATE BULK]';
+  const sbAdmin = options?.supabaseAdmin || getFallbackSupabaseAdmin();
   const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
   let lastStatus = 200;
@@ -34,11 +45,13 @@ export async function postOctorateCalendarBulkWithRetry(
     }
 
     for (let attempt = 0; attempt <= maxQuotaRetries; attempt++) {
-      const bulkRes = await fetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
+      const bulkUrl = 'https://api.octorate.com/connect/rest/v1/calendar/bulk';
+      const bulkRes = await fetch(bulkUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(chunk)
       });
+      await recordOctorateApiCall(sbAdmin, logPrefix.replace(/[\[\]]/g, '').trim() || 'calendar-bulk', bulkUrl, !bulkRes.ok);
       lastStatus = bulkRes.status;
       const bulkText = await bulkRes.text().catch(() => '');
       let bulkJson: any = null;

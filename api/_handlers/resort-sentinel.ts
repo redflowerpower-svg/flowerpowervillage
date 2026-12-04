@@ -49,70 +49,41 @@ import {
   loadStandardOtaConfig,
   saveStandardOtaConfig
 } from "../_helpers/octorate-standard-ota-window.js";
+import {
+  getOctorateAccessTokenLazy,
+  octorateFetch,
+  recordOctorateApiCall
+} from "../_helpers/octorate-fetch.js";
+import {
+  buildMasterGridPayload,
+  CACHE_KEY_BOOKINGS_MASTER,
+  CACHE_KEY_GRID_MASTER,
+  getTargetedProductIdsByStructure,
+  writeCacheRow
+} from "../_helpers/octorate-cache.js";
 
 async function resolveValidOctorateSession(supabaseAdmin: any): Promise<{
   token: string;
   clientId: string;
   headers: Record<string, string>;
 }> {
-  const { data: tokenData, error: tokenError } = await supabaseAdmin
-    .from('octorate_tokens')
-    .select('access_token, refresh_token')
-    .eq('id', 'singleton')
-    .maybeSingle();
+  // Token LAZY (0 chiamate probe /calendar&size=1 e 0 refresh inutili se il token salvato è valido!)
+  const { accessToken, clientId } = await getOctorateAccessTokenLazy(supabaseAdmin, {
+    caller: 'resort-sentinel'
+  });
 
-  if (tokenError || !tokenData?.access_token) {
+  if (!accessToken) {
     throw new Error("Nessun token Octorate disponibile nel database per il Sentinel.");
   }
 
-  let token = tokenData.access_token;
-  const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID || '';
-  const clientSecret = process.env.VITE_OCTORATE_CLIENT_SECRET || process.env.OCTORATE_CLIENT_SECRET || '';
-  const structureId = process.env.VITE_OCTORATE_STRUCTURE_ID || '366879';
-
-  try {
-    const probeRes = await fetch(
-      `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?dateFrom=${getThailandTodayStr()}&dateTo=${getThailandTodayStr()}&size=1&page=0`,
-      { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }
-    );
-    if ((probeRes.status === 401 || probeRes.status === 403) && tokenData.refresh_token && clientId && clientSecret) {
-      const refreshBody = new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        grant_type: 'refresh_token',
-        refresh_token: tokenData.refresh_token
-      });
-      const refreshRes = await fetch('https://api.octorate.com/connect/rest/v1/identity/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: refreshBody.toString()
-      });
-      if (refreshRes.ok) {
-        const refreshed = await refreshRes.json();
-        if (refreshed?.access_token) {
-          token = refreshed.access_token;
-          await supabaseAdmin.from('octorate_tokens').upsert({
-            id: 'singleton',
-            access_token: refreshed.access_token,
-            refresh_token: refreshed.refresh_token || tokenData.refresh_token,
-            updated_at: new Date().toISOString()
-          });
-          console.info('[Resort Sentinel] 🔄 Token Octorate rinnovato automaticamente.');
-        }
-      }
-    }
-  } catch (refreshErr) {
-    console.warn('[Resort Sentinel] Token probe/refresh warning:', refreshErr);
-  }
-
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
+    Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
     Accept: 'application/json'
   };
   if (clientId) headers['Octorate-Api-Key'] = clientId;
 
-  return { token, clientId, headers };
+  return { token: accessToken, clientId, headers };
 }
 
 /**
@@ -163,13 +134,24 @@ export async function applyStandardOtaConfigLive(
     try {
       const bookingsData: any[] = [];
       const liveCalendarItems: any[] = [];
+      const activeJungleSourcePeak = await getActiveJungleSource(supabaseAdmin);
+      const peakTargetedIdsByStruct = getTargetedProductIdsByStructure({
+        activeJungleSource: activeJungleSourcePeak,
+        includeStandbyMothers: true,
+        includeAgodaAc: false,
+        includeFakeBungalows: false
+      });
 
       await Promise.all(
         ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
           let resPage = 0;
           while (resPage <= 6) {
             const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${todayStr}&endDate=${PEAK_MIN_STAY_END_DATE}&size=100&page=${resPage}`;
-            const bRes = await fetch(resUrl, { headers });
+            const bRes = await octorateFetch(
+              resUrl,
+              { headers },
+              { supabaseAdmin, caller: 'standard-ota-config:bookings', priority: 'normal' }
+            );
             if (!bRes.ok) break;
             const bJson = await bRes.json();
             const items = Array.isArray(bJson?.data) ? bJson.data : (Array.isArray(bJson) ? bJson : (bJson?.reservations || []));
@@ -179,17 +161,20 @@ export async function applyStandardOtaConfigLive(
             resPage++;
           }
 
-          let calPage = 0;
-          while (calPage <= 8) {
-            const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?dateFrom=${todayStr}&dateTo=${PEAK_MIN_STAY_END_DATE}&size=50&page=${calPage}`;
-            const cRes = await fetch(calUrl, { headers });
-            if (!cRes.ok) break;
-            const cJson = await cRes.json();
-            const cItems = Array.isArray(cJson?.data) ? cJson.data : (Array.isArray(cJson) ? cJson : []);
-            if (!cItems.length) break;
-            liveCalendarItems.push(...cItems);
-            if (cItems.length < 50) break;
-            calPage++;
+          const targetIds = peakTargetedIdsByStruct[sId] || [];
+          if (targetIds.length > 0) {
+            const prodQuery = targetIds.map((id) => `product[]=${id}`).join('&');
+            const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?${prodQuery}&dateFrom=${todayStr}&dateTo=${PEAK_MIN_STAY_END_DATE}&size=50&page=0`;
+            const cRes = await octorateFetch(
+              calUrl,
+              { headers },
+              { supabaseAdmin, caller: 'standard-ota-config:cal', priority: 'normal' }
+            );
+            if (cRes.ok) {
+              const cJson = await cRes.json();
+              const cItems = Array.isArray(cJson?.data) ? cJson.data : (Array.isArray(cJson) ? cJson : []);
+              liveCalendarItems.push(...cItems);
+            }
           }
         })
       );
@@ -333,9 +318,11 @@ async function auditOtaConnections(token: string): Promise<NonNullable<SentinelA
     ALL_OCTORATE_STRUCTURE_IDS.map(async (structId) => {
       const structLabel = OCTORATE_STRUCTURES.find(s => s.id === structId)?.shortLabel || structId;
       try {
-        const res = await fetch(`https://api.octorate.com/connect/rest/v1/connection?accommodation=${structId}`, {
+        const connUrl = `https://api.octorate.com/connect/rest/v1/connection?accommodation=${structId}`;
+        const res = await fetch(connUrl, {
           headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
         });
+        await recordOctorateApiCall(null, 'resort-sentinel:connections', connUrl, !res.ok);
         if (!res.ok) {
           warnings.push(`${structLabel} (${structId}): HTTP ${res.status} su /connection`);
           return;
@@ -389,7 +376,7 @@ async function auditOtaConnections(token: string): Promise<NonNullable<SentinelA
  * 2. Soggiorno Minimo Dinamico (Gap-Fill dei buchi residui & Baseline MinStay su Octorate + Fake Bungalows)
  * 3. Sistema Last Minute (Sconti a cascata su Tariffe Madri per date odierne + Sync prezzi portale web)
  */
-export async function runResortSentinelAudit(options?: { sendTelegram?: boolean; forceReport?: boolean; alertOnly?: boolean }): Promise<SentinelAuditResult> {
+export async function runResortSentinelAudit(options?: { sendTelegram?: boolean; forceReport?: boolean; alertOnly?: boolean; fullAudit?: boolean }): Promise<SentinelAuditResult> {
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     throw new Error("Configurazione Supabase mancante per il Sentinel.");
@@ -398,6 +385,11 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   const { token, clientId, headers } = await resolveValidOctorateSession(supabaseAdmin);
 
   const todayStr = getThailandTodayStr();
+  const currentYear = new Date().getFullYear();
+  const endSeasonStr = `${currentYear + 1}-10-31`;
+  // Full 298-rate Audit + /connection check solo la Domenica (o su ?fullAudit=1); Lun-Sab usa query mirata `product[]=` (5-6 call totali!)
+  const isWeeklyFullAudit = new Date().getUTCDay() === 0 || Boolean(options?.fullAudit);
+
   const standardOtaConfig = await loadStandardOtaConfig(supabaseAdmin);
   const standardOtaRanges = computeStandardOtaRanges(todayStr, standardOtaConfig);
   const standardOtaContext = { todayStr, config: standardOtaConfig };
@@ -405,25 +397,196 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   const anomalies: Array<{ id: number; name: string; issue: string; date: string }> = [];
   const healPayload: any[] = [];
 
-  // Sincronizza preventivamente la finestra mobile a cascata sui prezzi reali di Octorate
+  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+
+  // =========================================================================
+  // 🚀 SINGLE-PASS SHARED FETCH (1 lettura prenotazioni + 1 lettura calendario)
+  // Alimenta: Cascade, 5-date Audit, MinStay Gap-Fill, Hard-Lock, Fake Bungalows
+  // + riscalda la Cache Supabase per Sito Pubblico, Social Studio LM1 (08:00 TH) & Admin!
+  // =========================================================================
+  const bookingsData: any[] = [];
+  const liveCalendarItems: any[] = [];
+
+  const targetedIdsByStruct = getTargetedProductIdsByStructure({
+    activeJungleSource,
+    includeStandbyMothers: isWeeklyFullAudit,
+    includeAgodaAc: true,
+    includeFakeBungalows: true
+  });
+
+  await Promise.all(
+    ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
+      try {
+        // 1A. Prenotazioni (1 pagina size=100 per struttura = ~3 call totali)
+        let resPage = 0;
+        let resHasMore = true;
+        while (resHasMore && resPage <= 10) {
+          const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${todayStr}&endDate=${endSeasonStr}&size=100&page=${resPage}`;
+          const bRes = await octorateFetch(
+            resUrl,
+            { headers },
+            { supabaseAdmin, caller: 'resort-sentinel:bookings', priority: 'normal' }
+          );
+          if (bRes.ok) {
+            const bJson = await bRes.json();
+            const items = bJson && Array.isArray(bJson.data) ? bJson.data : (Array.isArray(bJson) ? bJson : (bJson.reservations || []));
+            if (items.length > 0) {
+              bookingsData.push(...items);
+              if (items.length < 100) resHasMore = false;
+              else resPage++;
+            } else {
+              resHasMore = false;
+            }
+          } else {
+            resHasMore = false;
+          }
+        }
+
+        // 1B. Calendario (Lun-Sab: `product[]=` mirato ~1 call/struttura attiva, salta standby; Domenica: Full 298 rate plans `size=50`)
+        const targetedIds = targetedIdsByStruct[sId] || [];
+        if (isWeeklyFullAudit || targetedIds.length > 0) {
+          const prodQuery = !isWeeklyFullAudit
+            ? `${targetedIds.map((id) => `product[]=${id}`).join('&')}&`
+            : '';
+          const maxCalPages = isWeeklyFullAudit ? 10 : Math.max(2, Math.ceil(targetedIds.length / 50) + 1);
+
+          let calPage = 0;
+          let calHasMore = true;
+          while (calHasMore && calPage < maxCalPages) {
+            const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?${prodQuery}dateFrom=${todayStr}&dateTo=${endSeasonStr}&size=50&page=${calPage}`;
+            const cRes = await octorateFetch(
+              calUrl,
+              { headers },
+              { supabaseAdmin, caller: isWeeklyFullAudit ? 'resort-sentinel:cal-full' : 'resort-sentinel:cal-targeted', priority: 'normal' }
+            );
+            if (cRes.ok) {
+              const cJson = await cRes.json();
+              const cItems = cJson && Array.isArray(cJson.data) ? cJson.data : (Array.isArray(cJson) ? cJson : []);
+              if (cItems.length > 0) {
+                for (const ci of cItems) ci._structureId = String(sId);
+                liveCalendarItems.push(...cItems);
+                if (cItems.length < 50) calHasMore = false;
+                else calPage++;
+              } else {
+                calHasMore = false;
+              }
+            } else {
+              calHasMore = false;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn(`[Resort Sentinel Single-Pass] Warning fetching structure ${sId}:`, err);
+      }
+    })
+  );
+
+  // 🔥 WARM-UP IMMEDIATO CACHE SUPABASE (Sito Pubblico, Social LM1 08:00, Chatbot & Admin -> 0 call tutto il giorno!)
   try {
-    await checkAndSyncCascadeLastMinute(token, supabaseAdmin, false, 'resort-sentinel');
+    if (liveCalendarItems.length > 0) {
+      const masterGridPayload = buildMasterGridPayload({
+        allFetchedItems: liveCalendarItems,
+        activeJungleSource,
+        dateFrom: todayStr,
+        dateTo: endSeasonStr,
+        source: isWeeklyFullAudit ? 'resort-sentinel-weekly-full' : 'resort-sentinel-daily',
+        structuresQueried: ALL_OCTORATE_STRUCTURE_IDS.length
+      });
+      await writeCacheRow(supabaseAdmin, CACHE_KEY_GRID_MASTER, masterGridPayload, {
+        dateFrom: todayStr,
+        dateTo: endSeasonStr,
+        totalFetched: masterGridPayload.totalFetched,
+        source: 'resort-sentinel'
+      });
+      clearOctorateGridCache();
+    }
+
+    if (bookingsData.length > 0) {
+      const seenBIds = new Set<string>();
+      const normalizedBookings: any[] = [];
+      for (const r of bookingsData) {
+        const idStr = String(r?.id || r?.reservationId || '');
+        if (!idStr || seenBIds.has(idStr)) continue;
+        seenBIds.add(idStr);
+        const prodId = String(r.product || r.roomTypeId || r.roomId || r.accommodation_id || '');
+        const structCfg = r.accommodation?.id
+          ? (OCTORATE_STRUCTURES.find(s => s.id === String(r.accommodation.id)) || getOctorateStructureByRoomId(prodId))
+          : getOctorateStructureByRoomId(prodId);
+        const inStr = String(r.checkin || r.check_in || r.checkIn || r.startDate || '').slice(0, 10);
+        const outStr = String(r.checkout || r.check_out || r.checkOut || r.endDate || '').slice(0, 10);
+        normalizedBookings.push({
+          id: idStr,
+          refer: r.refer ? String(r.refer) : undefined,
+          channelRefer: r.channelRefer ? String(r.channelRefer) : undefined,
+          externalMappingReference: r.externalMappingReference ? String(r.externalMappingReference) : undefined,
+          createTime: r.createTime || undefined,
+          updateTime: r.updateTime || undefined,
+          guest_name: r.guestName || r.guest_name || `${r.firstName || r.first_name || 'Ospite'} ${r.lastName || r.last_name || ''}`.trim(),
+          guest_email: r.guestMailAddress || r.email || r.guestEmail || r.customerEmail || (r.guests && r.guests[0]?.email) || '',
+          guest_phone: r.phone || (r.guests && r.guests[0]?.phone) || '',
+          accommodation_id: prodId,
+          accommodation_name: r.roomName || r.accommodation_name || '',
+          product: prodId,
+          pmsProduct: r.pmsProduct ? String(r.pmsProduct) : undefined,
+          roomName: r.roomName || r.accommodation_name || '',
+          structure_id: structCfg.id,
+          structureId: structCfg.id,
+          structure_name: structCfg.name,
+          check_in: inStr,
+          check_out: outStr,
+          checkin: inStr,
+          checkout: outStr,
+          guests: Number(r.totalGuest || r.pax || r.guestsCount || 2),
+          total_price: Number(r.roomGross || r.totalGross || r.totalAmount || 0),
+          deposit_paid: Number(r.deposit || r.totalPaid || 0),
+          status: (['CANCELLED', 'CANCELED', 'DELETED', 'VOID', 'REJECTED'].includes(String(r.status || '').toUpperCase().trim()) || Boolean(r.cancelled || r.isCancelled)) ? 'cancelled' : 'confirmed',
+          channelId: r.channelId !== undefined ? Number(r.channelId) : undefined,
+          source_channel: r.channelName || r.ota || r.source_channel || r.channel || 'Booking.com',
+          channelName: r.channelName || r.ota || r.source_channel || r.channel || 'Booking.com'
+        });
+      }
+      await writeCacheRow(
+        supabaseAdmin,
+        CACHE_KEY_BOOKINGS_MASTER,
+        {
+          success: true,
+          dateFrom: todayStr,
+          dateTo: endSeasonStr,
+          updatedAt: new Date().toISOString(),
+          source: 'resort-sentinel',
+          data: normalizedBookings,
+          count: normalizedBookings.length
+        },
+        { dateFrom: todayStr, dateTo: endSeasonStr, count: normalizedBookings.length, source: 'resort-sentinel' }
+      );
+    }
+  } catch (warmErr) {
+    console.warn('[Resort Sentinel] Cache warm-up warning (non-blocking):', warmErr);
+  }
+
+  // Sincronizza preventivamente la finestra mobile a cascata riusando i dati già in memoria (0 chiamate extra!)
+  try {
+    await checkAndSyncCascadeLastMinute(token, supabaseAdmin, false, 'resort-sentinel', liveCalendarItems);
   } catch (cascadeErr) {
     console.warn('[Resort Sentinel] Cascade pre-sync warning:', cascadeErr);
   }
 
-  // Riallinea sulla struttura standby eventuali modifiche manuali fatte dentro il portale web Octorate (finestra 60gg)
-  try {
-    await syncActiveToStandbyCalendar(supabaseAdmin, token, { daysAhead: 60 });
-  } catch (mirrorSyncErr) {
-    console.warn('[Resort Sentinel] Standby calendar auto-sync warning (non-blocking):', mirrorSyncErr);
+  // Riallinea sulla struttura standby solo la Domenica (o fullAudit) per catturare ritocchi manuali sul portale web Octorate
+  if (isWeeklyFullAudit) {
+    try {
+      await syncActiveToStandbyCalendar(supabaseAdmin, token, { daysAhead: 60 });
+    } catch (mirrorSyncErr) {
+      console.warn('[Resort Sentinel] Standby calendar auto-sync warning (non-blocking):', mirrorSyncErr);
+    }
   }
 
-  // Blindatura perpetua post-stagione (chiusura all'infinito dal 01/11/2027 su tutto l'orizzonte mobile PMS)
-  try {
-    await ensurePerpetualPostSeasonClosure(token, supabaseAdmin, { clientId });
-  } catch (closureErr) {
-    console.warn('[Resort Sentinel] Perpetual closure warning (non-blocking):', closureErr);
+  // Blindatura perpetua post-stagione (solo la Domenica o fullAudit: la chiusura dal 01/11/2027 è già in vigore)
+  if (isWeeklyFullAudit) {
+    try {
+      await ensurePerpetualPostSeasonClosure(token, supabaseAdmin, { clientId });
+    } catch (closureErr) {
+      console.warn('[Resort Sentinel] Perpetual closure warning (non-blocking):', closureErr);
+    }
   }
 
   const cascadeLedger = await loadCascadeLedger(supabaseAdmin);
@@ -440,8 +603,6 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   // Regole del Sacro Graal da verificare (fonte unica da octorate-catalog.ts):
   // UNICHE 6 tariffe AC ammesse (esclusivamente Agoda in High Season 16 Dic - 31 Mar): Red, Green, Yellow AGD AC-7d / AC-14d
   const agodaBungalowAcIds = AGODA_BUNGALOW_AC_IDS;
-
-  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
 
   // Tariffe AC delle Ville e Piani Standard AC categoricamente CHIUSI SEMPRE per tutta la stagione (tutte le 3 strutture)
   const fullyClosedIds = PERMANENTLY_CLOSED_AC_RATE_IDS;
@@ -483,22 +644,16 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
   const auditedMotherIds = new Set<number>();
 
+  // 🚀 AUDIT IN-MEMORY SU TUTTE LE 5 DATE CHIAVE (0 chiamate Octorate extra — risparmia ~85 chiamate/giorno!)
   for (const ad of auditDates) {
-    for (const sIdAudit of ALL_OCTORATE_STRUCTURE_IDS) {
-      for (let page = 0; page < 25; page++) {
-        const url = `https://api.octorate.com/connect/rest/v1/calendar/${sIdAudit}?dateFrom=${ad.from}&dateTo=${ad.to}&size=20&page=${page}`;
-        const res = await fetch(url, { headers });
-        if (!res.ok) break;
-        const json = await res.json();
-        const items = Array.isArray(json) ? json : (json.data || json.calendar || []);
-        if (!items.length) break;
-
-        for (const it of items) {
-          totalAudited++;
-          const idNum = Number(it.id);
-          const name = String(it.name || '');
-          const day = it.days && it.days[0];
-          if (!day) continue;
+    for (const it of liveCalendarItems) {
+      totalAudited++;
+      const idNum = Number(it.id);
+      const name = String(it.name || '');
+      const day = Array.isArray(it.days)
+        ? it.days.find((d: any) => String(d?.date || d?.day || '').slice(0, 10) === ad.from)
+        : null;
+      if (!day) continue;
 
           const isStopSell = day.stopSells === true;
           const twinPair = getJungleTwinPairByRateId(idNum);
@@ -633,9 +788,6 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
               values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
             });
           }
-        }
-        if (items.length < 20) break;
-      }
     }
   }
 
@@ -646,65 +798,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   const verifiedActiveGapsToday: Array<{ name: string; dateFrom: string; dateTo: string; minStay: number }> = [];
   let fullSeasonMinStayHealedRooms = 0;
   try {
-    const currentYear = new Date().getFullYear();
-    const endSeasonStr = `${currentYear + 1}-10-31`;
-    const structuresToAudit = ALL_OCTORATE_STRUCTURE_IDS;
-    const bookingsData: any[] = [];
-    const liveCalendarItems: any[] = [];
-
-    await Promise.all(structuresToAudit.map(async (sId) => {
-      try {
-        let resPage = 0;
-        let resHasMore = true;
-        while (resHasMore && resPage <= 10) {
-          const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${todayStr}&endDate=${endSeasonStr}&size=100&page=${resPage}`;
-          const bRes = await fetch(resUrl, { headers });
-          if (bRes.ok) {
-            const bJson = await bRes.json();
-            const items = bJson && Array.isArray(bJson.data) ? bJson.data : (Array.isArray(bJson) ? bJson : (bJson.reservations || []));
-            if (items.length > 0) {
-              bookingsData.push(...items);
-              if (items.length < 100) {
-                resHasMore = false;
-              } else {
-                resPage++;
-              }
-            } else {
-              resHasMore = false;
-            }
-          } else {
-            resHasMore = false;
-          }
-        }
-
-        let calPage = 0;
-        let calHasMore = true;
-        while (calHasMore && calPage <= 10) {
-          const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?dateFrom=${todayStr}&dateTo=${endSeasonStr}&size=50&page=${calPage}`;
-          const cRes = await fetch(calUrl, { headers });
-          if (cRes.ok) {
-            const cJson = await cRes.json();
-            const cItems = cJson && Array.isArray(cJson.data) ? cJson.data : (Array.isArray(cJson) ? cJson : []);
-            if (cItems.length > 0) {
-              for (const ci of cItems) ci._structureId = String(sId);
-              liveCalendarItems.push(...cItems);
-              if (cItems.length < 50) {
-                calHasMore = false;
-              } else {
-                calPage++;
-              }
-            } else {
-              calHasMore = false;
-            }
-          } else {
-            calHasMore = false;
-          }
-        }
-      } catch (err) {
-        console.warn(`[Resort Sentinel] Warning fetching structure ${sId}:`, err);
-      }
-    }));
-
+    // Riusa direttamente `bookingsData` e `liveCalendarItems` già scaricati dal Single-Pass sopra (0 chiamate extra!)
     const nonMirrorBookings = bookingsData.filter(b => !isMirrorReservation(b));
 
     const calItemById = new Map<number, any>();
@@ -1281,13 +1375,11 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
     // -------------------------------------------------------------
     // 🧪 AUTO-APERTURA FAKE BUNGALOW 1 & 2 (SEMPRE APERTI SALVO PRENOTAZIONE O STOP-SELL MANUALE)
+    // Riusa direttamente 649669 e 921799 già scaricati nel Single-Pass sopra (0 chiamate extra!)
     // -------------------------------------------------------------
     try {
-      const fakeCalUrl = `https://api.octorate.com/connect/rest/v1/calendar/366879?product[]=649669&product[]=921799&dateFrom=${todayStr}&dateTo=${endSeasonStr}`;
-      const fakeCalRes = await fetch(fakeCalUrl, { headers });
-      if (fakeCalRes.ok) {
-        const fakeJson = await fakeCalRes.json();
-        const fakeItems: any[] = Array.isArray(fakeJson) ? fakeJson : (fakeJson?.data || []);
+      const fakeItems: any[] = liveCalendarItems.filter((it: any) => Number(it?.id) === 649669 || Number(it?.id) === 921799);
+      if (fakeItems.length > 0) {
 
         const fakeBookingsByMother: Record<number, Set<string>> = {
           649669: new Set<string>(),
@@ -1434,26 +1526,29 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
           }
 
           for (const [structId, dateSet] of datesByStructure.entries()) {
+            const structHealedIds = Array.from(healedAcTargets.keys()).filter(
+              (acId) => getOctorateStructureByRoomId(acId).id === structId
+            );
+            const prodQuery = structHealedIds.map((id) => `product[]=${id}`).join('&');
             for (const checkDate of dateSet) {
-              for (let page = 0; page < 25; page++) {
-                const verifyUrl = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?dateFrom=${checkDate}&dateTo=${checkDate}&size=50&page=${page}`;
-                const vRes = await fetch(verifyUrl, { headers });
-                if (!vRes.ok) break;
-                const vJson = await vRes.json();
-                const vItems = Array.isArray(vJson) ? vJson : (vJson?.data || vJson?.calendar || []);
-                if (!vItems.length) break;
-
-                for (const vit of vItems) {
-                  const vid = Number(vit?.id);
-                  const target = healedAcTargets.get(vid);
-                  if (!target || !target.sampleDates.has(checkDate)) continue;
-                  const vDay = Array.isArray(vit?.days) ? vit.days[0] : null;
-                  const vClosed = vDay?.stopSells === true || vDay?.closed === true;
-                  if (!vClosed && !stillOpenAfterHeal.some(s => s.id === vid && s.date === checkDate)) {
-                    stillOpenAfterHeal.push({ id: vid, name: target.name, date: checkDate });
-                  }
+              const verifyUrl = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?${prodQuery}&dateFrom=${checkDate}&dateTo=${checkDate}&size=50&page=0`;
+              const vRes = await octorateFetch(
+                verifyUrl,
+                { headers },
+                { supabaseAdmin, caller: 'resort-sentinel:readback', priority: 'normal' }
+              );
+              if (!vRes.ok) continue;
+              const vJson = await vRes.json();
+              const vItems = Array.isArray(vJson) ? vJson : (vJson?.data || vJson?.calendar || []);
+              for (const vit of vItems) {
+                const vid = Number(vit?.id);
+                const target = healedAcTargets.get(vid);
+                if (!target || !target.sampleDates.has(checkDate)) continue;
+                const vDay = Array.isArray(vit?.days) ? vit.days[0] : null;
+                const vClosed = vDay?.stopSells === true || vDay?.closed === true;
+                if (!vClosed && !stillOpenAfterHeal.some(s => s.id === vid && s.date === checkDate)) {
+                  stillOpenAfterHeal.push({ id: vid, name: target.name, date: checkDate });
                 }
-                if (vItems.length < 50) break;
               }
             }
           }
@@ -1538,7 +1633,14 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       : 'Tariffe Madri a prezzo pieno di listino (Nessuno sconto Last Minute applicato su Octorate).'
   };
 
-  const otaConnectionsResult = await auditOtaConnections(token);
+  const otaConnectionsResult = isWeeklyFullAudit
+    ? await auditOtaConnections(token)
+    : {
+        status: 'OK' as const,
+        checkedCount: 0,
+        warnings: [],
+        details: 'Controllo connessioni OTA schedulato settimanalmente (Domenica / ?fullAudit=1) per risparmio API.'
+      };
 
   const allClear = anomalies.length === 0;
   const result: SentinelAuditResult = {
@@ -1718,9 +1820,35 @@ export async function handleResortSentinel(req: VercelRequest, res: VercelRespon
     const alertOnly = req.query?.alertOnly === '1' || req.query?.alert_only === '1' || req.body?.alertOnly === true;
     const forceReport = alertOnly ? false : (req.query?.report === '1' || req.body?.report === true || isCron);
     const sendTelegram = req.query?.notify !== '0' && req.body?.notify !== false;
+    const fullAudit = req.query?.fullAudit === '1' || req.query?.fullAudit === 'true' || req.body?.fullAudit === true;
+    const forceLive = req.query?.forceLive === '1' || req.query?.force === '1' || req.body?.forceLive === true;
 
-    console.info(`[handleResortSentinel] Avvio audit (Cron: ${isCron}, Report: ${forceReport}, AlertOnly: ${alertOnly})...`);
-    const audit = await runResortSentinelAudit({ sendTelegram, forceReport, alertOnly });
+    // 🛡️ SCUDO ANTI-SPRECO CRON ESTERNI (es. cron-job.org ogni 2h su ?alertOnly=1):
+    // Se arriva un ping `alertOnly=1` e la cache Supabase `grid_master_v1` è già fresca (< 20 ore),
+    // risponde subito 200 OK a 0 chiamate Octorate (€0,00) evitando 12 scansioni al giorno inutili!
+    if (alertOnly && !forceLive && !isCron) {
+      const supabaseAdmin = getSupabaseAdmin();
+      if (supabaseAdmin) {
+        const { data: cacheMeta } = await supabaseAdmin
+          .from('octorate_cache_store')
+          .select('updated_at')
+          .eq('key', CACHE_KEY_GRID_MASTER)
+          .maybeSingle();
+        const ageMs = cacheMeta?.updated_at ? Date.now() - Date.parse(cacheMeta.updated_at) : Infinity;
+        if (!Number.isNaN(ageMs) && ageMs < 20 * 60 * 60 * 1000) {
+          console.info(`[handleResortSentinel] 🛡️ Ping alertOnly=1 saltato a €0,00 (cache fresca: ${Math.round(ageMs / 60000)} min fa).`);
+          return res.status(200).json({
+            success: true,
+            skipped: 'alert_only_zero_cost_cache_fresh',
+            cacheAgeMinutes: Math.round(ageMs / 60000),
+            message: 'Cache Supabase già aggiornata (<20h): 0 chiamate Octorate eseguite.'
+          });
+        }
+      }
+    }
+
+    console.info(`[handleResortSentinel] Avvio audit (Cron: ${isCron}, Report: ${forceReport}, AlertOnly: ${alertOnly}, FullAudit: ${fullAudit})...`);
+    const audit = await runResortSentinelAudit({ sendTelegram, forceReport, alertOnly, fullAudit });
 
     return res.status(200).json({
       success: true,

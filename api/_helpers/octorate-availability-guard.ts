@@ -22,6 +22,7 @@ import {
 } from "./octorate-catalog.js";
 import { toThailandDateStr } from "./date-formatter.js";
 import { findConflictingPendingBookingsAsync } from "./pending-bookings.js";
+import { recordOctorateApiCall } from "./octorate-fetch.js";
 
 export type AvailabilityErrorCode =
   | "INVALID_DATES"
@@ -534,6 +535,7 @@ export async function verifyLiveAvailabilityForCheckout(params: {
         Accept: "application/json"
       }
     });
+    await recordOctorateApiCall(supabaseAdmin, "checkout-availability-guard", url, !res.ok);
     if ((res.status === 401 || res.status === 403) && refreshToken) {
       const refreshed = await refreshOctorateToken(supabaseAdmin, refreshToken);
       if (refreshed) {
@@ -545,22 +547,25 @@ export async function verifyLiveAvailabilityForCheckout(params: {
             Accept: "application/json"
           }
         });
+        await recordOctorateApiCall(supabaseAdmin, "checkout-availability-guard:retry", url, !res.ok);
       }
     }
     return res;
   };
 
-  // 4. Controllo Calendario LIVE sulla struttura ATTIVA (`target.structureId`) con paginazione 0-indexed
+  // 4. Controllo Calendario LIVE MIRATO sulla sola camera scelta (`product[]=`) -> 1 chiamata (€0,01) invece di 5-6!
   let beItem: any = null;
   let motherItem: any = null;
   const checkInDate = String(checkIn).slice(0, 10);
   const checkOutDate = String(checkOut).slice(0, 10);
+  const targetProdIds = Array.from(new Set([target.productId, target.motherId].filter(Boolean)));
+  const targetedProdQuery = targetProdIds.map((id) => `product[]=${id}`).join("&");
 
   try {
     let page = 0;
-    const maxPages = 15;
+    const maxPages = 2;
     while (page < maxPages) {
-      const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${target.structureId}?dateFrom=${checkInDate}&dateTo=${checkOutDate}&size=50&page=${page}`;
+      const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${target.structureId}?${targetedProdQuery}&dateFrom=${checkInDate}&dateTo=${checkOutDate}&size=50&page=${page}`;
       const calRes = await fetchWithAuthRetry(calUrl);
       if (!calRes.ok) {
         return {
@@ -640,7 +645,7 @@ export async function verifyLiveAvailabilityForCheckout(params: {
       let page = 0;
       const maxPages = 10;
       while (page < maxPages) {
-        const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${checkInDate}&endDate=${checkOutDate}&size=50&page=${page}`;
+        const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${checkInDate}&endDate=${checkOutDate}&size=100&page=${page}`;
         const rRes = await fetchWithAuthRetry(resUrl);
         if (!rRes.ok) {
           return {
@@ -665,7 +670,7 @@ export async function verifyLiveAvailabilityForCheckout(params: {
         for (const row of rows) {
           fetchedReservations.push({ raw: row, structureId: structId });
         }
-        if (rows.length < 50) break;
+        if (rows.length < 100) break;
         page++;
       }
     }
