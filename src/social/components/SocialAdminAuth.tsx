@@ -36,20 +36,14 @@ export function SocialAdminAuth({ children }: SocialAdminAuthProps) {
         const diningUnlocked = typeof localStorage !== 'undefined' && localStorage.getItem('fp_dining_tablet_unlocked') === 'true';
         const socialUnlocked = typeof localStorage !== 'undefined' && localStorage.getItem('fp_social_studio_unlocked') === 'true';
 
-        // 3. Official Production Domain (TikTok Reviewers bypass: must stay 100% open and unobstructed)
-        const isOfficialProduction = typeof window !== 'undefined' && (
-          window.location.hostname.toLowerCase().includes('flowerpowerpizza.com') ||
-          window.location.hostname.toLowerCase().includes('flowerpowervillage.com')
-        );
-
-        // 4. Local development check
+        // 3. Local development check
         const isLocal = typeof window !== 'undefined' && (
           window.location.hostname === 'localhost' || 
           window.location.hostname === '127.0.0.1'
         );
 
-        // On official production domain (for TikTok review), or if already authenticated / unlocked in staging
-        if (isOfficialProduction || s || kitchenUnlocked || diningUnlocked || socialUnlocked || isLocal) {
+        // Production is locked behind Supabase Master Session / unified staff SSO (TikTok review bypass removed)
+        if (s || kitchenUnlocked || diningUnlocked || socialUnlocked || isLocal) {
           setIsUnlocked(true);
         } else {
           setIsUnlocked(false);
