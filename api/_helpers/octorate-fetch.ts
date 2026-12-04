@@ -33,11 +33,47 @@ export class OctorateBudgetExceededError extends Error {
 }
 
 export const OCTORATE_COST_PER_CALL_EUR = 0.01;
-export const DEFAULT_OCTORATE_DAILY_CALL_CAP = 50; // €0,50/giorno
+// Soglia avviso soft Telegram (NON bloccante): €0,20/giorno su tutte le chiamate totali
+export const DEFAULT_OCTORATE_DAILY_CALL_CAP = 20;
+// Tetti di blocco SOLO sulle chiamate discrezionali non essenziali (bug/loop/bot)
+export const DEFAULT_OCTORATE_DISCRETIONARY_LOW_CAP = 8; // €0,08/giorno
+export const DEFAULT_OCTORATE_DISCRETIONARY_NORMAL_CAP = 15; // €0,15/giorno
 
-// Cache in-memory del conteggio giornaliero (riduce letture DB sul circuit breaker)
+const CRITICAL_CALLER_PREFIXES = [
+  'octorate-webhook',
+  'octorate webhook',
+  'checkout-availability-guard',
+  'resort-sentinel',
+  'force-refresh',
+  'octorate-move',
+  'update-prices',
+  'update-restriction',
+  'update-rateplan',
+  'jungle-mirror',
+  'auto-shield',
+  'cascade-sync',
+  'standard-ota-config',
+  'handleoctorateminstay'
+];
+
+export function isCriticalOctorateCaller(caller: string): boolean {
+  const c = String(caller || '').toLowerCase().trim();
+  return CRITICAL_CALLER_PREFIXES.some((prefix) => c.includes(prefix));
+}
+
+export function getOctorateDiscretionaryCaps(): { low: number; normal: number } {
+  const lowRaw = Number(process.env.OCTORATE_DISCRETIONARY_LOW_CAP ?? DEFAULT_OCTORATE_DISCRETIONARY_LOW_CAP);
+  const normalRaw = Number(process.env.OCTORATE_DISCRETIONARY_NORMAL_CAP ?? DEFAULT_OCTORATE_DISCRETIONARY_NORMAL_CAP);
+  return {
+    low: Number.isFinite(lowRaw) && lowRaw > 0 ? Math.floor(lowRaw) : DEFAULT_OCTORATE_DISCRETIONARY_LOW_CAP,
+    normal: Number.isFinite(normalRaw) && normalRaw > 0 ? Math.floor(normalRaw) : DEFAULT_OCTORATE_DISCRETIONARY_NORMAL_CAP
+  };
+}
+
+// Cache in-memory del conteggio giornaliero (totale + discrezionali separati)
 let cachedDailyCountDate = '';
 let cachedDailyCountValue = 0;
+let cachedDailyDiscretionaryValue = 0;
 let cachedDailyCountFetchedAtMs = 0;
 const DAILY_COUNT_REFRESH_MS = 20_000;
 
@@ -72,42 +108,109 @@ export function classifyOctorateEndpoint(url: string): string {
 }
 
 /**
- * Restituisce il numero di chiamate Octorate già effettuate oggi (fuso Thailandia).
+ * Restituisce il conteggio odierno separato tra chiamate totali e sole chiamate discrezionali (non essenziali).
  */
-export async function getTodayOctorateCallCount(supabaseAdmin: any, forceRefresh = false): Promise<number> {
+export async function getTodayOctorateUsageSplit(
+  supabaseAdmin: any,
+  forceRefresh = false
+): Promise<{ totalCalls: number; discretionaryCalls: number }> {
   const today = getThailandTodayISO();
   if (
     !forceRefresh &&
     cachedDailyCountDate === today &&
     Date.now() - cachedDailyCountFetchedAtMs < DAILY_COUNT_REFRESH_MS
   ) {
-    return cachedDailyCountValue;
+    return {
+      totalCalls: cachedDailyCountValue,
+      discretionaryCalls: cachedDailyDiscretionaryValue
+    };
   }
 
-  if (!supabaseAdmin) return cachedDailyCountDate === today ? cachedDailyCountValue : 0;
+  if (!supabaseAdmin) {
+    return cachedDailyCountDate === today
+      ? { totalCalls: cachedDailyCountValue, discretionaryCalls: cachedDailyDiscretionaryValue }
+      : { totalCalls: 0, discretionaryCalls: 0 };
+  }
 
   try {
     const { data, error } = await supabaseAdmin
       .from('octorate_api_usage')
-      .select('calls_count')
+      .select('caller, calls_count')
       .eq('usage_date', today);
 
     if (!error && Array.isArray(data)) {
-      const total = data.reduce((sum: number, r: any) => sum + Number(r?.calls_count || 0), 0);
+      let total = 0;
+      let discretionary = 0;
+      for (const r of data) {
+        const c = Number(r?.calls_count || 0);
+        total += c;
+        if (!isCriticalOctorateCaller(String(r?.caller || ''))) {
+          discretionary += c;
+        }
+      }
       cachedDailyCountDate = today;
       cachedDailyCountValue = total;
+      cachedDailyDiscretionaryValue = discretionary;
       cachedDailyCountFetchedAtMs = Date.now();
-      return total;
+      return { totalCalls: total, discretionaryCalls: discretionary };
     }
   } catch {
     // Non bloccante se la tabella non esiste ancora prima della migrazione SQL
   }
 
-  return cachedDailyCountDate === today ? cachedDailyCountValue : 0;
+  return cachedDailyCountDate === today
+    ? { totalCalls: cachedDailyCountValue, discretionaryCalls: cachedDailyDiscretionaryValue }
+    : { totalCalls: 0, discretionaryCalls: 0 };
 }
 
 /**
- * Registra in modo non-bloccante una chiamata effettuata verso api.octorate.com.
+ * Restituisce il numero totale di chiamate Octorate già effettuate oggi (fuso Thailandia).
+ */
+export async function getTodayOctorateCallCount(supabaseAdmin: any, forceRefresh = false): Promise<number> {
+  const split = await getTodayOctorateUsageSplit(supabaseAdmin, forceRefresh);
+  return split.totalCalls;
+}
+
+async function notifySoftAlertOncePerDay(
+  supabaseAdmin: any,
+  totalCalls: number,
+  softThreshold: number,
+  latestCaller: string
+): Promise<void> {
+  const today = getThailandTodayISO();
+  const lockKey = `octorate_soft_alert_${today}`;
+  try {
+    if (supabaseAdmin) {
+      const { data: existing } = await supabaseAdmin
+        .from('octorate_cache_store')
+        .select('key')
+        .eq('key', lockKey)
+        .maybeSingle();
+      if (existing) return;
+
+      await supabaseAdmin.from('octorate_cache_store').upsert({
+        key: lockKey,
+        payload: { totalCalls, softThreshold, latestCaller, alertedAt: new Date().toISOString() },
+        updated_at: new Date().toISOString()
+      });
+    }
+
+    await sendDepartmentTelegramMessage(
+      'village',
+      `🔔 <b>[AVVISO SOGLIA API OCTORATE — NESSUN BLOCCO]</b>\n` +
+      `📊 Oggi raggiunte <b>${totalCalls} chiamate</b> (<b>€${(totalCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)}</b>, soglia attenzione: ${softThreshold} call / €${(softThreshold * OCTORATE_COST_PER_CALL_EUR).toFixed(2)}).\n` +
+      `🔎 Ultimo chiamante: <code>${latestCaller}</code>\n` +
+      `✅ <b>Nessun servizio è stato bloccato:</b> è solo un avviso informativo (le operazioni essenziali restano sempre attive).`,
+      { topic: 'ALERTS_OVERBOOKING', isCritical: false }
+    );
+  } catch {
+    // non bloccante
+  }
+}
+
+/**
+ * Registra in modo non-bloccante una chiamata effettuata verso api.octorate.com
+ * e invia 1 solo avviso informativo Telegram se il totale giornaliero raggiunge la soglia soft (20 call / €0,20).
  */
 export async function recordOctorateApiCall(
   supabaseAdmin: any,
@@ -117,12 +220,15 @@ export async function recordOctorateApiCall(
 ): Promise<void> {
   const today = getThailandTodayISO();
   const group = classifyOctorateEndpoint(url);
+  const isDiscretionary = !isCriticalOctorateCaller(caller);
 
   if (cachedDailyCountDate === today) {
     cachedDailyCountValue += 1;
+    if (isDiscretionary) cachedDailyDiscretionaryValue += 1;
   } else {
     cachedDailyCountDate = today;
     cachedDailyCountValue = 1;
+    cachedDailyDiscretionaryValue = isDiscretionary ? 1 : 0;
     cachedDailyCountFetchedAtMs = Date.now();
   }
 
@@ -155,6 +261,12 @@ export async function recordOctorateApiCall(
         error_count: Number(existing?.error_count || 0) + (isError ? 1 : 0),
         updated_at: new Date().toISOString()
       });
+    }
+
+    // Livello 1: Avviso soft non bloccante (max 1 volta al giorno) al superamento della soglia di attenzione (default 20 call = €0,20)
+    const softThreshold = getOctorateDailyCap();
+    if (cachedDailyCountValue >= softThreshold) {
+      await notifySoftAlertOncePerDay(supabaseAdmin, cachedDailyCountValue, softThreshold, caller || 'unknown');
     }
   } catch {
     // Telemetria sempre best-effort: non deve mai interrompere il flusso prenotazioni
@@ -199,7 +311,8 @@ async function notifyCircuitBreakerOncePerDay(
 }
 
 /**
- * Controlla il Circuit Breaker prima di una chiamata non critica.
+ * Controlla il Circuit Breaker SOLO sulle chiamate discrezionali non essenziali (`low` / `normal`).
+ * Le chiamate `critical` (checkout cliente, webhook OTA, Jungle Mirror, Sentinel, Sync Live) non vengono MAI bloccate.
  */
 export async function assertWithinOctorateBudget(
   supabaseAdmin: any,
@@ -208,14 +321,13 @@ export async function assertWithinOctorateBudget(
 ): Promise<void> {
   if (priority === 'critical') return;
 
-  const dailyCap = getOctorateDailyCap();
-  const currentCalls = await getTodayOctorateCallCount(supabaseAdmin);
+  const caps = getOctorateDiscretionaryCaps();
+  const { discretionaryCalls } = await getTodayOctorateUsageSplit(supabaseAdmin);
 
-  // Per priority 'low' blocca al 100% del cap; per 'normal' consente solo fino al 150% del cap
-  const effectiveCap = priority === 'low' ? dailyCap : Math.ceil(dailyCap * 1.5);
-  if (currentCalls >= effectiveCap) {
-    await notifyCircuitBreakerOncePerDay(supabaseAdmin, currentCalls, dailyCap, caller);
-    throw new OctorateBudgetExceededError(currentCalls, effectiveCap, caller);
+  const effectiveCap = priority === 'low' ? caps.low : caps.normal;
+  if (discretionaryCalls >= effectiveCap) {
+    await notifyCircuitBreakerOncePerDay(supabaseAdmin, discretionaryCalls, effectiveCap, caller);
+    throw new OctorateBudgetExceededError(discretionaryCalls, effectiveCap, caller);
   }
 }
 

@@ -447,7 +447,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
             const bRes = await octorateFetch(
               resUrl,
               { headers },
-              { supabaseAdmin, caller: 'resort-sentinel:bookings', priority: 'normal' }
+              { supabaseAdmin, caller: 'resort-sentinel:bookings', priority: 'critical' }
             );
             if (bRes.ok) {
               const bJson = await bRes.json();
@@ -480,7 +480,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
             const cRes = await octorateFetch(
               calUrl,
               { headers },
-              { supabaseAdmin, caller: isWeeklyFullAudit ? 'resort-sentinel:cal-full' : 'resort-sentinel:cal-targeted', priority: 'normal' }
+              { supabaseAdmin, caller: isWeeklyFullAudit ? 'resort-sentinel:cal-full' : 'resort-sentinel:cal-targeted', priority: 'critical' }
             );
             if (cRes.ok) {
               const cJson = await cRes.json();
@@ -1558,7 +1558,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
               const vRes = await octorateFetch(
                 verifyUrl,
                 { headers },
-                { supabaseAdmin, caller: 'resort-sentinel:readback', priority: 'normal' }
+                { supabaseAdmin, caller: 'resort-sentinel:readback', priority: 'critical' }
               );
               if (!vRes.ok) continue;
               const vJson = await vRes.json();
