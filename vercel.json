@@ -8,6 +8,10 @@
     {
       "path": "/api/resort-sentinel",
       "schedule": "45 0 * * *"
+    },
+    {
+      "path": "/api/octorate-daily-report",
+      "schedule": "0 1 * * *"
     }
   ],
   "redirects": [
