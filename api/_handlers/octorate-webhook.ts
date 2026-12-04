@@ -237,18 +237,32 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           console.warn('[OCTORATE WEBHOOK] Mirror ID early-lookup warning:', mirrorLookupErr);
         }
       }
-      // 🔄 LAYER 2.5 COALESCING / DEDUP (0 chiamate Octorate): raggruppa raffiche per ID + categoria (CANCEL vs ACTIVE) entro 30s
-      // Così RESERVATION_CREATED + RESERVATION_CHANGE + RESERVATION_NOTIFICATION sullo stesso ID in pochi secondi eseguono 1 sola volta!
+      // 🔄 LAYER 2.5 COALESCING / DEDUP (0 chiamate Octorate):
+      //  a) Per RESERVATION_CREATED: dedup 24 ore (Octorate spesso ritenta lo stesso CREATED 10-15 min dopo!)
+      //  b) Per altri eventi: raggruppa raffiche per ID + categoria (CANCEL vs ACTIVE) entro 60s
       if (earlyTargetResId) {
+        if (upperEventType === 'RESERVATION_CREATED' || upperEventType === 'BOOKING_CREATED') {
+          const isCreatedDup = await isDuplicateWebhookEvent(supabaseAdmin, `created_${earlyTargetResId}`, 24 * 3600);
+          if (isCreatedDup) {
+            console.log(`[OCTORATE WEBHOOK 24/7] Dedup 24h CREATED: #${earlyTargetResId} già elaborata -> 0 chiamate Octorate.`);
+            return res.status(200).json({
+              received: true,
+              skipped: 'duplicate_reservation_created_24h',
+              reservationId: String(earlyTargetResId),
+              eventType,
+              timestamp: new Date().toISOString()
+            });
+          }
+        }
         const dedupCategory = upperEventType.includes('CANCEL') || upperEventType.includes('DELETE') || upperEventType.includes('VOID')
           ? 'CANCEL'
           : 'ACTIVE';
-        const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${dedupCategory}`, 30);
+        const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${dedupCategory}`, 60);
         if (isDup) {
-          console.log(`[OCTORATE WEBHOOK 24/7] Coalescing 30s: duplicato #${earlyTargetResId} (${eventType} -> ${dedupCategory}) ignorato -> 0 chiamate Octorate.`);
+          console.log(`[OCTORATE WEBHOOK 24/7] Coalescing 60s: duplicato #${earlyTargetResId} (${eventType} -> ${dedupCategory}) ignorato -> 0 chiamate Octorate.`);
           return res.status(200).json({
             received: true,
-            skipped: 'duplicate_within_30s_coalescing',
+            skipped: 'duplicate_within_60s_coalescing',
             reservationId: String(earlyTargetResId),
             eventType,
             timestamp: new Date().toISOString()
@@ -316,8 +330,18 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
         let isMirrorWebhookEvent = false;
         let preResolvedTargetBooking: any = null;
 
-        // 1 sola chiamata mirata `GET /reservation/{structId}/{id}` se abbiamo l'ID (invece di 3-6 pagine di tutte le prenotazioni!)
-        if (earlyTargetResId) {
+        // Usa direttamente il payload inline del webhook se contiene già date + camera (0 chiamate GET /reservation + 0 errori 404!)
+        const inlineHasCoreFields = Boolean(
+          inlineBookingObj &&
+          (inlineBookingObj.checkin || inlineBookingObj.checkIn || inlineBookingObj.check_in || inlineBookingObj.startDate) &&
+          (inlineBookingObj.checkout || inlineBookingObj.checkOut || inlineBookingObj.check_out || inlineBookingObj.endDate) &&
+          (inlineBookingObj.product || inlineBookingObj.pmsProduct || inlineBookingObj.roomTypeId || inlineBookingObj.accommodation_id)
+        );
+
+        if (inlineHasCoreFields) {
+          preResolvedTargetBooking = { ...inlineBookingObj, id: inlineBookingObj.id || earlyTargetResId };
+        } else if (earlyTargetResId) {
+          // Solo se il webhook era incompleto, fai 1 chiamata mirata `GET /reservation/{structId}/{id}`
           const hintedProd = inlineBookingObj?.product || inlineBookingObj?.pmsProduct || inlineBookingObj?.roomTypeId || inlineBookingObj?.accommodation_id || '';
           const hintedStruct =
             (inlineBookingObj?.accommodation?.id ? String(inlineBookingObj.accommodation.id) : '') ||

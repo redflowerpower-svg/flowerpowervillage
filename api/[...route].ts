@@ -21,7 +21,8 @@ import {
   handleOctorateMoveReservation,
   handleOctorateJungleMirror,
   handleOctorateClosedRoomLocks,
-  handleOctorateUsage
+  handleOctorateUsage,
+  handleOctorateDailyUsageReport
 } from "./_handlers/octorate.js";
 import { handleOctorateWebhook } from "./_handlers/octorate-webhook.js";
 import { handleEmailAlerts } from "./_handlers/email-alerts.js";
@@ -225,6 +226,10 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
 
   if (cleanPath.includes('octorate-bookings') || cleanPath.includes('octorate_bookings')) {
     return handleOctorateBookings(req, res);
+  }
+
+  if (cleanPath.includes('octorate-daily-report') || cleanPath.includes('octorate_daily_report')) {
+    return handleOctorateDailyUsageReport(req, res);
   }
 
   if (cleanPath.includes('octorate-usage') || cleanPath.includes('octorate_usage')) {

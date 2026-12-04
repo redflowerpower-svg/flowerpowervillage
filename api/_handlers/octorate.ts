@@ -1209,3 +1209,122 @@ export async function handleOctorateUsage(req: VercelRequest, res: VercelRespons
     return res.status(500).json({ error: error.message || 'Errore lettura telemetria Octorate' });
   }
 }
+
+// 14. handleOctorateDailyUsageReport — Report giornaliero su Telegram alle 08:00 TH sulle 24h precedenti (0 chiamate Octorate!)
+export async function handleOctorateDailyUsageReport(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const supabaseAdmin = getSupabaseAdmin();
+  if (!supabaseAdmin) {
+    return res.status(500).json({ error: 'Supabase configuration missing' });
+  }
+
+  try {
+    const now = new Date();
+    const todayISO = getThailandTodayISO(now);
+    const yesterdayDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const yesterdayISO = getThailandTodayISO(yesterdayDate);
+    const monthStart = `${todayISO.slice(0, 7)}-01`;
+    const queryFrom = yesterdayISO < monthStart ? yesterdayISO : monthStart;
+    const dailyCap = getOctorateDailyCap();
+
+    const [{ data: usageRows }, gridCacheMeta, bookingsCacheMeta] = await Promise.all([
+      supabaseAdmin
+        .from('octorate_api_usage')
+        .select('usage_date, caller, endpoint_group, calls_count, error_count')
+        .gte('usage_date', queryFrom)
+        .order('usage_date', { ascending: false }),
+      supabaseAdmin
+        .from('octorate_cache_store')
+        .select('updated_at')
+        .eq('key', CACHE_KEY_GRID_MASTER)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('octorate_cache_store')
+        .select('updated_at, meta')
+        .eq('key', CACHE_KEY_BOOKINGS_MASTER)
+        .maybeSingle()
+    ]);
+
+    const rows = Array.isArray(usageRows) ? usageRows : [];
+    let yesterdayCalls = 0;
+    let yesterdayErrors = 0;
+    let todayCalls = 0;
+    let monthCalls = 0;
+    const yesterdayByCaller: Record<string, number> = {};
+    const todayByCaller: Record<string, number> = {};
+
+    for (const r of rows) {
+      const dStr = String(r.usage_date || '').slice(0, 10);
+      const calls = Number(r.calls_count || 0);
+      const errs = Number(r.error_count || 0);
+      const caller = String(r.caller || 'unknown');
+
+      if (dStr >= monthStart) {
+        monthCalls += calls;
+      }
+      if (dStr === yesterdayISO) {
+        yesterdayCalls += calls;
+        yesterdayErrors += errs;
+        yesterdayByCaller[caller] = (yesterdayByCaller[caller] || 0) + calls;
+      } else if (dStr === todayISO) {
+        todayCalls += calls;
+        todayByCaller[caller] = (todayByCaller[caller] || 0) + calls;
+      }
+    }
+
+    const fmtEur = (n: number) => `€${(n * OCTORATE_COST_PER_CALL_EUR).toFixed(2)}`;
+    const fmtDateIt = (iso: string) => {
+      const [y, m, d] = iso.split('-');
+      return `${d}/${m}/${y}`;
+    };
+
+    const topCallersYesterday = Object.entries(yesterdayByCaller)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([k, v]) => `  • <code>${k}</code>: <b>${v}</b> (${fmtEur(v)})`)
+      .join('\n');
+
+    const topCallersToday = Object.entries(todayByCaller)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([k, v]) => `  • <code>${k}</code>: <b>${v}</b> (${fmtEur(v)})`)
+      .join('\n');
+
+    const statusEmoji = yesterdayCalls <= 15 ? '🟢' : (yesterdayCalls <= dailyCap ? '🟡' : '🔴');
+    const tgMessage =
+      `${statusEmoji} <b>[REPORT COSTI API OCTORATE — 08:00]</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `📅 <b>Ultime 24h (${fmtDateIt(yesterdayISO)}):</b>\n` +
+      `• Chiamate totali: <b>${yesterdayCalls}</b>${yesterdayErrors > 0 ? ` <i>(${yesterdayErrors} errori)</i>` : ''}\n` +
+      `• Costo giornata: <b>${fmtEur(yesterdayCalls)}</b> <i>(tetto: ${dailyCap} call / ${fmtEur(dailyCap)})</i>\n` +
+      (topCallersYesterday ? `${topCallersYesterday}\n` : `  • <i>Nessuna chiamata API registrata ieri (0,00 €)</i>\n`) +
+      `\n🌅 <b>Stamattina (${fmtDateIt(todayISO)} · 00:00–08:00):</b>\n` +
+      `• Chiamate: <b>${todayCalls}</b> (<b>${fmtEur(todayCalls)}</b>)\n` +
+      (topCallersToday ? `${topCallersToday}\n` : '') +
+      `\n📊 <b>Cumulato Mese (${todayISO.slice(0, 7)}):</b> <b>${monthCalls} call</b> = <b>${fmtEur(monthCalls)}</b>\n` +
+      `💾 <b>Cache Supabase:</b> Griglia ${gridCacheMeta?.data?.updated_at ? '✅ OK' : '⚠️ Vuota'} · Prenotazioni: <b>${bookingsCacheMeta?.data?.meta?.count ?? 'N/D'}</b>`;
+
+    const skipTelegram = req.query?.notify === '0';
+    if (!skipTelegram) {
+      await sendDepartmentTelegramMessage('village', tgMessage, {
+        topic: 'DAILY_REPORT',
+        isCritical: false,
+        isServiceSuccess: true
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      sentToTelegram: !skipTelegram,
+      yesterday: { date: yesterdayISO, calls: yesterdayCalls, errors: yesterdayErrors, costEur: Number((yesterdayCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)), byCaller: yesterdayByCaller },
+      todayMorning: { date: todayISO, calls: todayCalls, costEur: Number((todayCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)), byCaller: todayByCaller },
+      month: { start: monthStart, calls: monthCalls, costEur: Number((monthCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)) }
+    });
+  } catch (error: any) {
+    console.error('[octorate-daily-report] Error:', error);
+    return res.status(500).json({ error: error.message || 'Errore invio report giornaliero Octorate' });
+  }
+}
