@@ -909,7 +909,7 @@ export async function handleOctorateEnrichEmails(req: VercelRequest, res: Vercel
                 'Accept': 'application/json'
               }
             },
-            { supabaseAdmin, caller: 'octorate-enrich-emails', priority: 'low' }
+            { supabaseAdmin, caller: 'octorate-enrich-emails', priority: 'critical' }
           );
           if (detailRes.ok) {
             const dJson = await detailRes.json();
