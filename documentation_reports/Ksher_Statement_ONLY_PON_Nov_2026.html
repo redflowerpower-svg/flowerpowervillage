@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ksher Payment Gateway Reconciliation — ONLY PON CO., LTD. (November 2026)</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 14mm 14mm 14mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      color: #1e293b;
+      background: #f1f5f9;
+      margin: 0;
+      padding: 24px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .toolbar {
+      max-width: 210mm;
+      margin: 0 auto 16px auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0f172a;
+      color: #fff;
+      padding: 12px 18px;
+      border-radius: 10px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+    }
+    .toolbar button {
+      background: #facc15;
+      color: #000;
+      border: none;
+      padding: 9px 18px;
+      border-radius: 6px;
+      font-weight: 800;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .toolbar button:hover { background: #eab308; }
+    .page {
+      max-width: 210mm;
+      margin: 0 auto;
+      background: #fff;
+      padding: 28px 32px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .company h1 {
+      margin: 0 0 4px 0;
+      font-size: 18px;
+      letter-spacing: 0.3px;
+      color: #0f172a;
+    }
+    .company p {
+      margin: 1px 0;
+      color: #475569;
+      font-size: 11px;
+    }
+    .doc-meta {
+      text-align: right;
+    }
+    .doc-meta .badge {
+      display: inline-block;
+      background: #0f172a;
+      color: #fff;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+    .doc-meta p {
+      margin: 2px 0;
+      font-size: 11px;
+      color: #334155;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 10px 12px;
+      background: #f8fafc;
+    }
+    .kpi .label {
+      font-size: 10px;
+      text-transform: uppercase;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .kpi .value {
+      font-size: 16px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .kpi .sub {
+      font-size: 10px;
+      color: #64748b;
+      margin-top: 2px;
+    }
+    h2 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #0f172a;
+      border-left: 4px solid #0f172a;
+      padding-left: 8px;
+      margin: 20px 0 8px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14px;
+      font-size: 11px;
+    }
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      text-align: left;
+      padding: 7px 8px;
+      border-top: 1px solid #cbd5e1;
+      border-bottom: 1.5px solid #94a3b8;
+      font-weight: 700;
+    }
+    td {
+      padding: 6px 8px;
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: top;
+    }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .total-row td {
+      background: #f8fafc;
+      font-weight: 800;
+      border-top: 1.5px solid #64748b;
+      border-bottom: 2px solid #0f172a;
+    }
+    .muted { color: #64748b; font-size: 10px; }
+    .note-box {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 10.5px;
+      color: #334155;
+      margin-top: 16px;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar { display: none !important; }
+      .page { box-shadow: none; padding: 0; border-radius: 0; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <strong>Ksher Monthly Statement (A4)</strong> — Press <strong>Ctrl + P</strong> (or open in Chrome/Edge) &rarr; <strong>Save as PDF</strong>.
+    </div>
+    <button type="button" onclick="try { window.print(); } catch(e) {}">Save as PDF / Print</button>
+  </div>
+
+  <div class="page">
+    <div class="header">
+      <div class="company">
+        <h1>ONLY PON CO., LTD.</h1>
+        <p>14/32 Moo 1, Tambon Koh Phayam, Mueang Ranong, Ranong 85000, Thailand</p>
+        <p>Bank Account: Kasikornbank (Ranong Branch) — A/C No. <strong>182-3-50786-7</strong></p>
+        <p>Payment Gateway: Ksher Pay (Merchant ID: mch39593)</p>
+      </div>
+      <div class="doc-meta">
+        <div class="badge">Ksher Payment Reconciliation Statement</div>
+        <p><strong>Period:</strong> 01/11/2026 – 30/11/2026</p>
+        <p><strong>Document Ref:</strong> KSH-2026-11-OP</p>
+        <p><strong>Issue Date:</strong> 02/12/2026</p>
+        <p><strong>Currency:</strong> THB (Thai Baht)</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="label">Ksher Gross (Settled Nov)</div>
+        <div class="value">13,618.00 ฿</div>
+        <div class="sub">Total Paid by Customers</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Ksher Fee + 7% VAT (Nov)</div>
+        <div class="value">510.00 ฿</div>
+        <div class="sub">3.5% MDR + 7% VAT (3.745%)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Ksher Net in Bank (Nov)</div>
+        <div class="value">13,108.00 ฿</div>
+        <div class="sub">3 Direct Credits on KBank</div>
+      </div>
+    </div>
+
+    <h2>1. Ksher Payment Gateway — Settled to Kasikornbank in November 2026</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Bank Credit Date</th>
+          <th>Bank Ref / Gateway Ref</th>
+          <th>Customer / Description</th>
+          <th class="num">Gross Paid</th>
+          <th class="num">Fee + 7% VAT</th>
+          <th class="num">Net to Bank</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>11/11/2026 17:17</td>
+          <td>Ref 20261111153424015847<br><span class="muted">FPBK98542667 / Oct #130209086</span></td>
+          <td>Andrea Selig (Card)</td>
+          <td class="num">1,504.00 ฿</td>
+          <td class="num">56.32 ฿</td>
+          <td class="num">1,447.68 ฿</td>
+        </tr>
+        <tr>
+          <td>18/11/2026 17:15</td>
+          <td>Ref 20261118154101015232<br><span class="muted">Ksher Batch Settlement</span></td>
+          <td>Other Ksher Payments (POS / Payment Link)</td>
+          <td class="num">4,725.00 ฿</td>
+          <td class="num">176.96 ฿</td>
+          <td class="num">4,548.04 ฿</td>
+        </tr>
+        <tr>
+          <td>25/11/2026 16:42</td>
+          <td>Ref 20261125154852019420<br><span class="muted">FPBK15945879 / Oct #130420411</span></td>
+          <td>Sabrina Altoe (Card — part of 25/11 batch)</td>
+          <td class="num">731.00 ฿</td>
+          <td class="num">27.38 ฿</td>
+          <td class="num">703.62 ฿</td>
+        </tr>
+        <tr>
+          <td>25/11/2026 16:42</td>
+          <td>Ref 20261125154852019420<br><span class="muted">Ksher Batch Settlement (part 2)</span></td>
+          <td>Other Ksher Payments (POS / Payment Link)</td>
+          <td class="num">6,658.00 ฿</td>
+          <td class="num">249.34 ฿</td>
+          <td class="num">6,408.66 ฿</td>
+        </tr>
+        <tr class="total-row">
+          <td colspan="3">TOTAL KSHER SETTLED TO KASIKORNBANK (NOVEMBER 2026)</td>
+          <td class="num">13,618.00 ฿</td>
+          <td class="num">510.00 ฿</td>
+          <td class="num">13,108.00 ฿</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="note-box">
+      <strong>Reconciliation Notes:</strong>
+      1) Ksher settles weekly on Wednesdays via Kasikornbank Direct Credit (<code>บจก. เคเชอร์ เพย์เมน+</code>) at a net rate of 96.255% (3.5% MDR + 7% VAT = 3.745%).
+      2) On the 25/11/2026 Ksher deposit of 7,112.28 ฿, 703.62 ฿ corresponds to Sabrina Altoe (731.00 ฿ gross) and 6,408.66 ฿ to other Ksher payments (6,658.00 ฿ gross).
+    </div>
+  </div>
+</body>
+</html>

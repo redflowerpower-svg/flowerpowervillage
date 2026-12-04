@@ -12,8 +12,13 @@ import {
   DollarSign,
   TrendingUp,
   Receipt,
-  FileText
+  FileText,
+  CloudUpload,
+  ExternalLink,
+  RefreshCw,
+  AlertTriangle
 } from 'lucide-react';
+import { supabase } from '../../../lib/supabase';
 
 export interface PaymentInvoiceRecord {
   id: string;
@@ -113,10 +118,22 @@ const INITIAL_RECORDS: PaymentInvoiceRecord[] = [
 export const AccountingReportsTab: React.FC = () => {
   const [selectedDept, setSelectedDept] = useState<'all' | 'resort' | 'pizza'>('all');
   const [selectedGateway, setSelectedGateway] = useState<'all' | 'ksher' | 'paypal'>('all');
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-08');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [records, setRecords] = useState<PaymentInvoiceRecord[]>(INITIAL_RECORDS);
   const [loading, setLoading] = useState<boolean>(false);
+  const [driveExportLoading, setDriveExportLoading] = useState<boolean>(false);
+  const [driveExportError, setDriveExportError] = useState<string | null>(null);
+  const [driveExportResult, setDriveExportResult] = useState<{
+    period: string;
+    folderPath: string;
+    files: Array<{ id: string; name: string; mimeType: string; webViewLink?: string }>;
+    warnings?: string[];
+    payload?: {
+      ksher?: { totals?: { gross: number; feeWithVat: number; netToBank: number }; items?: any[] };
+      omise?: { totals?: { gross: number; feeWithVat: number; net: number; availableBalance: number }; items?: any[] };
+    };
+  } | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -225,6 +242,41 @@ export const AccountingReportsTab: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const handleExportToGoogleDrive = async () => {
+    if (!selectedMonth || !/^\d{4}-\d{2}$/.test(selectedMonth)) {
+      setDriveExportError('Seleziona un mese valido (YYYY-MM) prima di esportare su Google Drive.');
+      return;
+    }
+    setDriveExportLoading(true);
+    setDriveExportError(null);
+    setDriveExportResult(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) {
+        throw new Error('Sessione Admin non attiva. Effettua nuovamente il login.');
+      }
+
+      const res = await fetch('/api/payments-admin?action=accounting-export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({ period: selectedMonth })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Errore durante esportazione contabile su Google Drive.');
+      }
+      setDriveExportResult(data);
+    } catch (err: any) {
+      setDriveExportError(err?.message || 'Errore di rete durante esportazione su Google Drive.');
+    } finally {
+      setDriveExportLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -277,8 +329,74 @@ export const AccountingReportsTab: React.FC = () => {
               <Download className="w-4 h-4" />
               <span>Esporta Tutto Unificato (CSV)</span>
             </button>
+
+            <button
+              type="button"
+              id="btn-export-accounting-drive"
+              disabled={driveExportLoading}
+              onClick={handleExportToGoogleDrive}
+              className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-60 text-stone-950 rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
+            >
+              {driveExportLoading ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <CloudUpload className="w-4 h-4" />
+              )}
+              <span>
+                {driveExportLoading
+                  ? `Esportazione ${selectedMonth} su Drive...`
+                  : `Esporta Fine Mese su Google Drive (PDF + CSV)`}
+              </span>
+            </button>
           </div>
         </div>
+
+        {/* Google Drive Export Feedback */}
+        {driveExportError && (
+          <div className="mt-4 p-4 bg-red-950/40 border border-red-700/50 rounded-2xl flex items-center gap-3 text-xs text-red-200">
+            <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0" />
+            <span>{driveExportError}</span>
+          </div>
+        )}
+
+        {driveExportResult && (
+          <div className="mt-4 p-4 bg-emerald-950/30 border border-emerald-500/40 rounded-2xl space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-emerald-300 font-bold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <span>
+                  Esportazione completata su Google Drive: <code className="font-mono text-white">{driveExportResult.folderPath}</code>
+                </span>
+              </div>
+              {driveExportResult.payload?.ksher?.totals && (
+                <span className="font-mono text-[11px] text-emerald-200 bg-emerald-900/40 px-2.5 py-1 rounded-lg border border-emerald-700/40">
+                  Ksher: ฿{driveExportResult.payload.ksher.totals.gross.toFixed(2)} Lordo → ฿{driveExportResult.payload.ksher.totals.netToBank.toFixed(2)} Netto ({driveExportResult.payload.ksher.items?.length || 0} tx)
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {driveExportResult.files.map((f) => (
+                <a
+                  key={f.id}
+                  href={f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-950/80 border border-stone-700 hover:border-emerald-400 text-stone-200 hover:text-emerald-300 font-mono text-[11px] transition-colors"
+                >
+                  <span>{f.name}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              ))}
+            </div>
+
+            {driveExportResult.warnings && driveExportResult.warnings.length > 0 && (
+              <div className="text-[11px] text-amber-300/90">
+                Note: {driveExportResult.warnings.join(' • ')}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* KPI Stats Cards */}
