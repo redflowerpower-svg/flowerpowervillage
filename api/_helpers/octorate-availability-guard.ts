@@ -645,7 +645,7 @@ export async function verifyLiveAvailabilityForCheckout(params: {
       let page = 0;
       const maxPages = 10;
       while (page < maxPages) {
-        const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${checkInDate}&endDate=${checkOutDate}&size=100&page=${page}`;
+        const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&status=CONFIRMED&startDate=${checkInDate}&endDate=${checkOutDate}&size=100&page=${page}`;
         const rRes = await fetchWithAuthRetry(resUrl);
         if (!rRes.ok) {
           return {
