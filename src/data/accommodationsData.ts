@@ -2,7 +2,7 @@ import {
   fetchAccommodations as fetchEnrichedAccommodations,
   type EnrichedAccommodation,
 } from '../booking/data/accommodationsService';
-import { findAccommodationIdentity } from '../booking/resort/config/accommodations';
+import { ACCOMMODATIONS, findAccommodationIdentity } from '../booking/resort/config/accommodations';
 
 export interface Accommodation {
   id: string;
@@ -110,6 +110,45 @@ function toDetailAccommodation(acc: EnrichedAccommodation): Accommodation {
     description_en: acc.description_en,
     description_th: acc.description_th,
     description_de: acc.description_de,
+  };
+}
+
+export function getStaticAccommodationFallback(slug: string): Accommodation | null {
+  if (!slug) return null;
+  const identity = findAccommodationIdentity(slug);
+  if (!identity) return null;
+
+  const room = ACCOMMODATIONS.find((r) => r.name.toLowerCase() === identity.name.toLowerCase());
+  const lowerName = identity.name.toLowerCase();
+  const type: Accommodation['type'] =
+    room?.category === 'VILLE' ? 'villa' :
+    room?.category === 'BUNGALOW' ? 'bungalow' :
+    room?.category === 'TENDE GLAMPING' ? 'tent' :
+    lowerName.includes('lodge') ? 'lodge' : 'room';
+
+  const isFullJungleVilla = lowerName.trim() === 'jungle villa';
+  const capacity = room ? room.baseGuests + room.maxExtraGuests : 2;
+
+  return {
+    id: identity.legacySlug,
+    slug: identity.legacySlug,
+    canonicalSlug: identity.canonicalSlug,
+    legacySlug: identity.legacySlug,
+    name: identity.name,
+    type,
+    description: `${identity.name} at Flower Power Farm Village & Spa, Buffalo Bay, Koh Phayam, Thailand. Direct booking with best rate guaranteed.`,
+    capacity,
+    rooms: isFullJungleVilla ? 2 : 1,
+    bathrooms: isFullJungleVilla ? 2 : 1,
+    beds: room?.beds || '1 King Size',
+    features: ['Free WiFi', 'Hot Shower', 'Terrace / Balcony', 'Pool Access'],
+    price_per_night: room?.pricePerNight || 1200,
+    images: [],
+    is_available: true,
+    title_en: identity.name,
+    title_it: identity.name,
+    title_th: identity.name,
+    title_de: identity.name,
   };
 }
 

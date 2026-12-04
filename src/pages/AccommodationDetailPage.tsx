@@ -2,7 +2,7 @@ import { formatAccommodationBeds } from '../booking/resort/config/accommodations
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Check, Users, BedDouble, Bath, ArrowLeft, Home, Loader2, Globe, ChevronDown, Calendar as CalendarIcon } from 'lucide-react';
-import { fetchAccommodationBySlug, type Accommodation, typeLabels } from '../data/accommodationsData';
+import { fetchAccommodationBySlug, getStaticAccommodationFallback, type Accommodation, typeLabels } from '../data/accommodationsData';
 import { getAccommodationAcConfig } from '../booking/resort/config/accommodations';
 import { Language } from '../booking/lib/translations';
 
@@ -123,7 +123,9 @@ const languages: { code: Language; label: string; flag: string }[] = [
 export default function AccommodationDetailPage({ slugOverride }: { slugOverride?: string } = {}) {
   const { slug: paramSlug } = useParams<{ slug: string }>();
   const slug = slugOverride || paramSlug;
-  const [accommodation, setAccommodation] = useState<Accommodation | null | undefined>(undefined);
+  const [accommodation, setAccommodation] = useState<Accommodation | null | undefined>(() =>
+    slug ? getStaticAccommodationFallback(slug) ?? undefined : null
+  );
   const [lang, setLang] = useState<Language>(() => {
     if (typeof window !== 'undefined') {
       const saved = document.documentElement.getAttribute('data-lang') as Language;
@@ -143,10 +145,16 @@ export default function AccommodationDetailPage({ slugOverride }: { slugOverride
 
   useEffect(() => {
     if (!slug) { setAccommodation(null); return; }
-    setAccommodation(undefined);
+    const fallback = getStaticAccommodationFallback(slug);
+    setAccommodation(fallback ?? undefined);
     fetchAccommodationBySlug(slug)
-      .then(setAccommodation)
-      .catch(() => setAccommodation(null));
+      .then((res) => {
+        if (res) setAccommodation(res);
+        else if (!fallback) setAccommodation(null);
+      })
+      .catch(() => {
+        if (!fallback) setAccommodation(null);
+      });
   }, [slug]);
 
   const localizedTitle = accommodation
