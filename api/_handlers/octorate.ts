@@ -427,7 +427,7 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
         const fetchFrom = dateFrom < defRange.dateFrom ? dateFrom : defRange.dateFrom;
         const fetchTo = dateTo > defRange.dateTo ? dateTo : defRange.dateTo;
         const pageSize = 100;
-        const maxPages = 15;
+        const maxPages = 20;
         const rawById = new Map<string, { item: any; fetchedStructureId: string }>();
 
         await Promise.all(
@@ -435,7 +435,8 @@ export async function handleOctorateBookings(req: VercelRequest, res: VercelResp
             let page = 0;
             let hasMore = true;
             while (hasMore && page < maxPages) {
-              const octUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${fetchFrom}&endDate=${fetchTo}&size=${pageSize}&page=${page}`;
+              // Filtro ufficiale Octorate `status=CONFIRMED`: salta le ~1.574 cancellazioni evitando troncamenti e tagliando l'83% delle chiamate!
+              const octUrl = `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&status=CONFIRMED&startDate=${fetchFrom}&endDate=${fetchTo}&size=${pageSize}&page=${page}`;
               const octRes = await octorateFetch(
                 octUrl,
                 {

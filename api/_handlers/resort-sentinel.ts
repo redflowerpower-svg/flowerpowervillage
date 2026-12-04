@@ -59,6 +59,8 @@ import {
   CACHE_KEY_BOOKINGS_MASTER,
   CACHE_KEY_GRID_MASTER,
   getTargetedProductIdsByStructure,
+  MasterBookingsCachePayload,
+  readCacheRow,
   writeCacheRow
 } from "../_helpers/octorate-cache.js";
 
@@ -146,7 +148,7 @@ export async function applyStandardOtaConfigLive(
         ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
           let resPage = 0;
           while (resPage <= 6) {
-            const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${todayStr}&endDate=${PEAK_MIN_STAY_END_DATE}&size=100&page=${resPage}`;
+            const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&status=CONFIRMED&startDate=${todayStr}&endDate=${PEAK_MIN_STAY_END_DATE}&size=100&page=${resPage}`;
             const bRes = await octorateFetch(
               resUrl,
               { headers },
@@ -406,6 +408,25 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   // =========================================================================
   const bookingsData: any[] = [];
   const liveCalendarItems: any[] = [];
+  let usedCachedBookings = false;
+
+  // 💾 Lun-Sab: riusa `bookings_master_v1` da Supabase (< 7gg, già aggiornato 24/7 dai webhook!) -> 0 chiamate prenotazioni!
+  // La Domenica (o su ?fullAudit=1) riesegue il refresh completo `status=CONFIRMED` (~3-4 chiamate/settimana).
+  if (!isWeeklyFullAudit) {
+    const cachedBookings = await readCacheRow<MasterBookingsCachePayload>(supabaseAdmin, CACHE_KEY_BOOKINGS_MASTER);
+    const cacheAgeMs = cachedBookings?.updatedAt ? Date.now() - Date.parse(cachedBookings.updatedAt) : Infinity;
+    if (
+      cachedBookings?.payload &&
+      Array.isArray(cachedBookings.payload.data) &&
+      cachedBookings.payload.data.length > 0 &&
+      !Number.isNaN(cacheAgeMs) &&
+      cacheAgeMs < 7 * 24 * 60 * 60 * 1000
+    ) {
+      bookingsData.push(...cachedBookings.payload.data);
+      usedCachedBookings = true;
+      console.info(`[Resort Sentinel Single-Pass] 💾 Riutilizzate ${bookingsData.length} prenotazioni dalla cache Supabase (0 chiamate Octorate).`);
+    }
+  }
 
   const targetedIdsByStruct = getTargetedProductIdsByStructure({
     activeJungleSource,
@@ -417,28 +438,30 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   await Promise.all(
     ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
       try {
-        // 1A. Prenotazioni (1 pagina size=100 per struttura = ~3 call totali)
-        let resPage = 0;
-        let resHasMore = true;
-        while (resHasMore && resPage <= 10) {
-          const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&startDate=${todayStr}&endDate=${endSeasonStr}&size=100&page=${resPage}`;
-          const bRes = await octorateFetch(
-            resUrl,
-            { headers },
-            { supabaseAdmin, caller: 'resort-sentinel:bookings', priority: 'normal' }
-          );
-          if (bRes.ok) {
-            const bJson = await bRes.json();
-            const items = bJson && Array.isArray(bJson.data) ? bJson.data : (Array.isArray(bJson) ? bJson : (bJson.reservations || []));
-            if (items.length > 0) {
-              bookingsData.push(...items);
-              if (items.length < 100) resHasMore = false;
-              else resPage++;
+        // 1A. Prenotazioni confermate (solo Domenica o se cache vuota/scaduta; filtro `status=CONFIRMED` = ~1 pagina/struttura)
+        if (!usedCachedBookings) {
+          let resPage = 0;
+          let resHasMore = true;
+          while (resHasMore && resPage <= 15) {
+            const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&status=CONFIRMED&startDate=${todayStr}&endDate=${endSeasonStr}&size=100&page=${resPage}`;
+            const bRes = await octorateFetch(
+              resUrl,
+              { headers },
+              { supabaseAdmin, caller: 'resort-sentinel:bookings', priority: 'normal' }
+            );
+            if (bRes.ok) {
+              const bJson = await bRes.json();
+              const items = bJson && Array.isArray(bJson.data) ? bJson.data : (Array.isArray(bJson) ? bJson : (bJson.reservations || []));
+              if (items.length > 0) {
+                bookingsData.push(...items);
+                if (items.length < 100) resHasMore = false;
+                else resPage++;
+              } else {
+                resHasMore = false;
+              }
             } else {
               resHasMore = false;
             }
-          } else {
-            resHasMore = false;
           }
         }
 
@@ -501,7 +524,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       clearOctorateGridCache();
     }
 
-    if (bookingsData.length > 0) {
+    if (!usedCachedBookings && bookingsData.length > 0) {
       const seenBIds = new Set<string>();
       const normalizedBookings: any[] = [];
       for (const r of bookingsData) {

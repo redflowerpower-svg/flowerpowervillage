@@ -388,9 +388,12 @@ export async function writeCacheRow(
   }
 }
 
+let inFlightGridRefresh: Promise<MasterGridCachePayload | null> | null = null;
+
 /**
  * Esegue un refresh mirato della griglia su Octorate usando `product[]=` + `size=50`
  * (solo 2-3 chiamate HTTP totali invece di 17-18!) e salva lo snapshot in Supabase.
+ * Include deduplicazione in-flight e lock distribuito 15s anti-doppio warm-up.
  */
 export async function refreshMasterGridFromOctorate(
   supabaseAdmin: any,
@@ -404,96 +407,139 @@ export async function refreshMasterGridFromOctorate(
     requestedStructure?: string;
   }
 ): Promise<MasterGridCachePayload | null> {
-  const def = getDefaultSeasonRange();
-  const dateFrom = options?.dateFrom || def.dateFrom;
-  const dateTo = options?.dateTo || def.dateTo;
-  const caller = options?.caller || 'octorate-cache-refresh';
-  const priority = options?.priority || 'normal';
-
-  const { accessToken, clientId } = await getOctorateAccessTokenLazy(supabaseAdmin, { caller });
-  if (!accessToken) return null;
-
-  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
-  const idsByStruct = getTargetedProductIdsByStructure({
-    activeJungleSource,
-    includeStandbyMothers: options?.includeStandbyMothers ?? true,
-    includeAgodaAc: false,
-    includeFakeBungalows: options?.includeFakeBungalows ?? false
-  });
-
-  const targetStructures = options?.requestedStructure
-    ? [options.requestedStructure]
-    : Object.keys(idsByStruct);
-
-  const allFetchedItems: any[] = [];
-  const PAGE_SIZE = 50;
-
-  await Promise.all(
-    targetStructures.map(async (structId) => {
-      const ids = idsByStruct[structId] || [];
-      if (ids.length === 0) return;
-
-      const productQuery = ids.map((id) => `product[]=${id}`).join('&');
-      let page = 0;
-      const maxPages = Math.max(2, Math.ceil(ids.length / PAGE_SIZE) + 1);
-
-      while (page < maxPages) {
-        const url = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?${productQuery}&dateFrom=${dateFrom}&dateTo=${dateTo}&size=${PAGE_SIZE}&page=${page}`;
-        const res = await octorateFetch(
-          url,
-          {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              ...(clientId ? { 'Octorate-Api-Key': clientId } : {}),
-              Accept: 'application/json'
-            }
-          },
-          { supabaseAdmin, caller, priority }
-        );
-
-        if (!res.ok) {
-          console.warn(`[octorate-cache] Struct ${structId} page ${page} HTTP ${res.status}`);
-          break;
-        }
-
-        const json = await res.json();
-        const pageItems = json && Array.isArray(json.data) ? json.data : (Array.isArray(json) ? json : []);
-        if (pageItems.length === 0) break;
-
-        for (const it of pageItems) {
-          it._structureId = structId;
-        }
-        allFetchedItems.push(...pageItems);
-
-        if (pageItems.length < PAGE_SIZE) break;
-        page++;
-      }
-    })
-  );
-
-  if (allFetchedItems.length === 0) return null;
-
-  const payload = buildMasterGridPayload({
-    allFetchedItems,
-    activeJungleSource,
-    dateFrom,
-    dateTo,
-    source: caller,
-    structuresQueried: targetStructures.length
-  });
-
-  // Salva come master solo se non è una query filtrata su singola struttura
-  if (!options?.requestedStructure) {
-    await writeCacheRow(supabaseAdmin, CACHE_KEY_GRID_MASTER, payload, {
-      dateFrom,
-      dateTo,
-      totalFetched: payload.totalFetched,
-      source: caller
-    });
+  const isForce = String(options?.caller || '').includes('force-refresh');
+  if (!options?.requestedStructure && !isForce && inFlightGridRefresh) {
+    return inFlightGridRefresh;
   }
 
-  return payload;
+  const runRefresh = async (): Promise<MasterGridCachePayload | null> => {
+    // Lock distribuito 15s anti-stampede tra istanze serverless parallele a cache fredda
+    if (supabaseAdmin && !options?.requestedStructure && !isForce) {
+      const lockKey = 'grid_warmup_lock';
+      try {
+        const { data: lockRow } = await supabaseAdmin
+          .from('octorate_cache_store')
+          .select('updated_at')
+          .eq('key', lockKey)
+          .maybeSingle();
+        const lockAgeMs = lockRow?.updated_at ? Date.now() - Date.parse(lockRow.updated_at) : Infinity;
+        if (!Number.isNaN(lockAgeMs) && lockAgeMs >= 0 && lockAgeMs < 15_000) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const nowCached = await readCacheRow<MasterGridCachePayload>(supabaseAdmin, CACHE_KEY_GRID_MASTER, true);
+          if (nowCached?.payload) {
+            return nowCached.payload;
+          }
+        }
+        await supabaseAdmin.from('octorate_cache_store').upsert({
+          key: lockKey,
+          payload: { caller: options?.caller || 'warmup', ts: Date.now() },
+          updated_at: new Date().toISOString()
+        });
+      } catch {
+        // non bloccante
+      }
+    }
+
+    const def = getDefaultSeasonRange();
+    const dateFrom = options?.dateFrom || def.dateFrom;
+    const dateTo = options?.dateTo || def.dateTo;
+    const caller = options?.caller || 'octorate-cache-refresh';
+    const priority = options?.priority || 'normal';
+
+    const { accessToken, clientId } = await getOctorateAccessTokenLazy(supabaseAdmin, { caller });
+    if (!accessToken) return null;
+
+    const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+    const idsByStruct = getTargetedProductIdsByStructure({
+      activeJungleSource,
+      includeStandbyMothers: options?.includeStandbyMothers ?? true,
+      includeAgodaAc: false,
+      includeFakeBungalows: options?.includeFakeBungalows ?? false
+    });
+
+    const targetStructures = options?.requestedStructure
+      ? [options.requestedStructure]
+      : Object.keys(idsByStruct);
+
+    const allFetchedItems: any[] = [];
+    const PAGE_SIZE = 50;
+
+    await Promise.all(
+      targetStructures.map(async (structId) => {
+        const ids = idsByStruct[structId] || [];
+        if (ids.length === 0) return;
+
+        const productQuery = ids.map((id) => `product[]=${id}`).join('&');
+        let page = 0;
+        const maxPages = Math.max(2, Math.ceil(ids.length / PAGE_SIZE) + 1);
+
+        while (page < maxPages) {
+          const url = `https://api.octorate.com/connect/rest/v1/calendar/${structId}?${productQuery}&dateFrom=${dateFrom}&dateTo=${dateTo}&size=${PAGE_SIZE}&page=${page}`;
+          const res = await octorateFetch(
+            url,
+            {
+              method: 'GET',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                ...(clientId ? { 'Octorate-Api-Key': clientId } : {}),
+                Accept: 'application/json'
+              }
+            },
+            { supabaseAdmin, caller, priority }
+          );
+
+          if (!res.ok) {
+            console.warn(`[octorate-cache] Struct ${structId} page ${page} HTTP ${res.status}`);
+            break;
+          }
+
+          const json = await res.json();
+          const pageItems = json && Array.isArray(json.data) ? json.data : (Array.isArray(json) ? json : []);
+          if (pageItems.length === 0) break;
+
+          for (const it of pageItems) {
+            it._structureId = structId;
+          }
+          allFetchedItems.push(...pageItems);
+
+          if (pageItems.length < PAGE_SIZE) break;
+          page++;
+        }
+      })
+    );
+
+    if (allFetchedItems.length === 0) return null;
+
+    const payload = buildMasterGridPayload({
+      allFetchedItems,
+      activeJungleSource,
+      dateFrom,
+      dateTo,
+      source: caller,
+      structuresQueried: targetStructures.length
+    });
+
+    // Salva come master solo se non è una query filtrata su singola struttura
+    if (!options?.requestedStructure) {
+      await writeCacheRow(supabaseAdmin, CACHE_KEY_GRID_MASTER, payload, {
+        dateFrom,
+        dateTo,
+        totalFetched: payload.totalFetched,
+        source: caller
+      });
+    }
+
+    return payload;
+  };
+
+  if (!options?.requestedStructure && !isForce) {
+    inFlightGridRefresh = runRefresh().finally(() => {
+      inFlightGridRefresh = null;
+    });
+    return inFlightGridRefresh;
+  }
+
+  return runRefresh();
 }
 
 /**
