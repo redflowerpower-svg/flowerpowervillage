@@ -129,12 +129,21 @@ function getMonthBounds(ym: string): { from: string; to: string } {
   return { from: `${ym}-01`, to: `${ym}-${lastDay}` };
 }
 
+function getDefaultAccountingMonth(): string {
+  const now = new Date();
+  if (now.getDate() <= 5) {
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+  }
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export const AccountingReportsTab: React.FC = () => {
   const [selectedDept, setSelectedDept] = useState<'all' | 'resort' | 'pizza'>('all');
   const [selectedGateway, setSelectedGateway] = useState<'all' | 'ksher' | 'omise' | 'paypal'>('all');
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
-  const [dateFrom, setDateFrom] = useState<string>(() => getMonthBounds(new Date().toISOString().slice(0, 7)).from);
-  const [dateTo, setDateTo] = useState<string>(() => getMonthBounds(new Date().toISOString().slice(0, 7)).to);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getDefaultAccountingMonth());
+  const [dateFrom, setDateFrom] = useState<string>(() => getMonthBounds(getDefaultAccountingMonth()).from);
+  const [dateTo, setDateTo] = useState<string>(() => getMonthBounds(getDefaultAccountingMonth()).to);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [records, setRecords] = useState<PaymentInvoiceRecord[]>(INITIAL_RECORDS);
   const [loading, setLoading] = useState<boolean>(false);
@@ -429,39 +438,12 @@ export const AccountingReportsTab: React.FC = () => {
           </div>
 
           {/* Quick Export Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleExportCSV('ksher')}
-              className="px-3.5 py-2 bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition-all cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Scarica Cash (Ksher)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleExportCSV('omise')}
-              className="px-3.5 py-2 bg-sky-950/70 hover:bg-sky-900 border border-sky-500/40 text-sky-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition-all cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
-              <span>Scarica Omise (Pizzeria)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleExportCSV('paypal')}
-              className="px-3.5 py-2 bg-amber-950/70 hover:bg-amber-900 border border-amber-500/40 text-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition-all cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 text-amber-400" />
-              <span>Scarica PayPal</span>
-            </button>
-
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               disabled={localDownloadLoading}
               onClick={handleDownloadLocalPackage}
-              className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
+              className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
             >
               {localDownloadLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
@@ -470,7 +452,7 @@ export const AccountingReportsTab: React.FC = () => {
               )}
               <span>
                 {localDownloadLoading
-                  ? 'Preparazione file...'
+                  ? 'Preparazione PDF + CSV + JSON...'
                   : 'Scarica Locale (PDF A4 + CSV Ksher/Omise + JSON)'}
               </span>
             </button>
@@ -480,7 +462,7 @@ export const AccountingReportsTab: React.FC = () => {
               id="btn-export-accounting-drive"
               disabled={driveExportLoading}
               onClick={handleExportToGoogleDrive}
-              className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-60 text-stone-950 rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
+              className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-60 text-stone-950 rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition-all cursor-pointer"
             >
               {driveExportLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
