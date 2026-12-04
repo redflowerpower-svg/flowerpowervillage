@@ -456,6 +456,8 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
   const [showPauseModal, setShowPauseModal] = useState(false);
   const showPauseModalRef = useRef(false);
   showPauseModalRef.current = showPauseModal;
+  const serviceStateRef = useRef(serviceCalc.state);
+  serviceStateRef.current = serviceCalc.state;
   const [showCompletedModal, setShowCompletedModal] = useState(false);
 
   // 2b. Table Reservations on Kitchen KDS (derived directly and reactively from Supabase Realtime orders)
@@ -521,10 +523,15 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
 
   useEffect(() => {
     refreshServiceStatus();
+    let closedStatusTicks = 0;
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        refreshServiceStatus();
+      if (document.visibilityState !== 'visible') return;
+      if (serviceStateRef.current === 'CLOSED') {
+        closedStatusTicks += 1;
+        if (closedStatusTicks < 2) return; // every 3 minutes when closed (90s when OPEN/PAUSED)
       }
+      closedStatusTicks = 0;
+      refreshServiceStatus();
     }, 90000);
 
     let bc: BroadcastChannel | null = null;
@@ -772,11 +779,24 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
       bcOrders2.onmessage = (ev) => handleIncomingBroadcast(ev.data);
     } catch {}
 
-    // Heartbeat safety polling every 60 seconds while tablet screen is open/visible (Realtime delivers new orders instantly)
+    // Heartbeat safety polling every 60 seconds while OPEN/active, or every 5 min when CLOSED with 0 active orders (Realtime delivers new orders instantly 24/7)
+    let closedPollTicks = 0;
     const pollInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchOrders();
+      if (document.visibilityState !== 'visible') return;
+      const isClosed = serviceStateRef.current === 'CLOSED';
+      const hasActiveOrders = usePizzaAdminStore
+        .getState()
+        .orders.some((o) =>
+          ['new', 'received', 'preparing', 'ready', 'delivering'].includes(o.status)
+        );
+      if (isClosed && !hasActiveOrders) {
+        closedPollTicks += 1;
+        if (closedPollTicks < 5) return;
+        closedPollTicks = 0;
+      } else {
+        closedPollTicks = 0;
       }
+      fetchOrders();
     }, 60000);
 
     // Instant re-fetch when tablet screen turns on, unlocks, or tab regains focus

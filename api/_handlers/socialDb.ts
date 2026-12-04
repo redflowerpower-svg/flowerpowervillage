@@ -16,6 +16,11 @@ const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL ||
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
 const sbFallback = (supabaseUrl && supabaseKey) ? createClient(supabaseUrl, supabaseKey) : null;
 
+const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+const EMPTY_CONFIG_CACHE_TTL_MS = 60 * 1000;
+const configCache = new Map<string, { value: SocialConfigRow | null; expiresAt: number }>();
+const listCache = new Map<string, { value: SocialConfigRow[]; expiresAt: number }>();
+
 export interface SocialConfigRow {
   id: string;
   chat_id: string;
@@ -27,11 +32,18 @@ export interface SocialConfigRow {
  * Legge una configurazione o token per ID (es: 'google_drive', 'tiktok_village', 'tiktok_pizza')
  */
 export async function getSocialConfig(id: string): Promise<SocialConfigRow | null> {
+  const cached = configCache.get(id);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   if (sql) {
     try {
       const rows = await sql`SELECT id, chat_id, bot_token, updated_at FROM telegram_config WHERE id = ${id} LIMIT 1;`;
       if (rows && rows.length > 0) {
-        return rows[0] as SocialConfigRow;
+        const row = rows[0] as SocialConfigRow;
+        configCache.set(id, { value: row, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
+        return row;
       }
     } catch (err) {
       console.warn(`[socialDb] Avviso lettura Neon (${id}):`, (err as Error).message);
@@ -42,12 +54,17 @@ export async function getSocialConfig(id: string): Promise<SocialConfigRow | nul
   if (sbFallback) {
     try {
       const { data } = await sbFallback.from('telegram_config').select('*').eq('id', id).maybeSingle();
-      if (data) return data as SocialConfigRow;
+      if (data) {
+        const row = data as SocialConfigRow;
+        configCache.set(id, { value: row, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
+        return row;
+      }
     } catch (sbErr) {
       console.warn(`[socialDb] Avviso fallback Supabase (${id}):`, (sbErr as Error).message);
     }
   }
 
+  configCache.set(id, { value: null, expiresAt: Date.now() + EMPTY_CONFIG_CACHE_TTL_MS });
   return null;
 }
 
@@ -87,6 +104,19 @@ export async function upsertSocialConfig(id: string, chatId: string, botToken: s
     }
   }
 
+  if (ok) {
+    configCache.set(id, {
+      value: {
+        id,
+        chat_id: chatId,
+        bot_token: botToken,
+        updated_at: new Date().toISOString()
+      },
+      expiresAt: Date.now() + CONFIG_CACHE_TTL_MS
+    });
+    listCache.clear();
+  }
+
   return ok;
 }
 
@@ -94,12 +124,19 @@ export async function upsertSocialConfig(id: string, chatId: string, botToken: s
  * Cerca tutte le configurazioni con prefisso (es: 'tiktok_%')
  */
 export async function listSocialConfigsLike(prefix: string): Promise<SocialConfigRow[]> {
+  const cached = listCache.get(prefix);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   if (sql) {
     try {
       const pattern = `${prefix}%`;
       const rows = await sql`SELECT id, chat_id, bot_token, updated_at FROM telegram_config WHERE id LIKE ${pattern} ORDER BY updated_at DESC;`;
       if (rows && rows.length > 0) {
-        return rows as SocialConfigRow[];
+        const result = rows as SocialConfigRow[];
+        listCache.set(prefix, { value: result, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
+        return result;
       }
     } catch (err) {
       console.warn(`[socialDb] Avviso lista Neon (${prefix}):`, (err as Error).message);
@@ -109,7 +146,11 @@ export async function listSocialConfigsLike(prefix: string): Promise<SocialConfi
   if (sbFallback) {
     try {
       const { data } = await sbFallback.from('telegram_config').select('*').like('id', `${prefix}%`).order('updated_at', { ascending: false });
-      if (data) return data as SocialConfigRow[];
+      if (data) {
+        const result = data as SocialConfigRow[];
+        listCache.set(prefix, { value: result, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
+        return result;
+      }
     } catch {}
   }
 

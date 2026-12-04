@@ -8,7 +8,7 @@
  */
 export function withCacheBust(url: string | undefined | null): string {
   if (!url) return '';
-  const cleanUrl = url.split('?')[0];
+  const cleanUrl = url.split('?')[0].replace(/ /g, '%20');
   if (!cleanUrl.includes('supabase.co')) return cleanUrl;
 
   // Proxy Cloudflare globale gratuito con compressione WebP e cache permanente
