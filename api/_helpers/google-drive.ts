@@ -112,7 +112,7 @@ export async function uploadFileToGoogleDrive(options: UploadOptions): Promise<U
     parents: [targetFolderId]
   };
 
-  const boundary = "----G禦iveUploadBoundary" + Date.now();
+  const boundary = "----GDriveUploadBoundary" + Date.now();
   const delimiter = "\r\n--" + boundary + "\r\n";
   const closeDelim = "\r\n--" + boundary + "--";
 
@@ -137,7 +137,7 @@ export async function uploadFileToGoogleDrive(options: UploadOptions): Promise<U
       "Content-Type": `multipart/related; boundary=${boundary}`,
       "Content-Length": bodyBuffer.length.toString()
     },
-    body: bodyBuffer
+    body: new Uint8Array(bodyBuffer)
   });
 
   const uploadData = await uploadRes.json();
