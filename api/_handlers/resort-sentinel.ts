@@ -22,6 +22,7 @@ import { checkAndSyncCascadeLastMinute, loadCascadeLedger, getThailandTodayStr }
 import { ALL_OCTORATE_STRUCTURE_IDS, OCTORATE_STRUCTURES, getOctorateStructureByRoomId } from "../_helpers/octorate-structures.js";
 import { clearOctorateGridCache } from "./octorate.js";
 import {
+  LOCKED_ROOM_FALLBACK_MINSTAY,
   ensurePerpetualPostSeasonClosure,
   isDateLockedForRoom,
   loadClosedRoomLocks,
@@ -208,11 +209,18 @@ export async function applyStandardOtaConfigLive(
         if (calDayMapById.size > 0 && !calDayMapById.has(roomId)) return;
         const segs = expandMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, minStay, activeJungleSource);
         for (const seg of segs) {
+          if (
+            isDateLockedForRoom(closedLocks, seg.room, seg.dateFrom) &&
+            isDateLockedForRoom(closedLocks, seg.room, seg.dateTo)
+          ) {
+            continue;
+          }
           const dayMap = calDayMapById.get(seg.room);
           let hasDiff = !dayMap;
           if (dayMap) {
             for (const [dStr, dObj] of dayMap.entries()) {
               if (dStr < seg.dateFrom || dStr > seg.dateTo) continue;
+              if (isDateLockedForRoom(closedLocks, seg.room, dStr)) continue;
               const obs = Number(dObj?.minStay ?? dObj?.minstay ?? dObj?.minNights ?? 0);
               if (obs !== seg.values.minstay) {
                 hasDiff = true;
@@ -1134,7 +1142,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
               dateFrom: dStr,
               dateTo: dStr,
               values: {
-                ...(isMother ? { availability: 0 } : {}),
+                ...(isMother ? { availability: 0, minstay: LOCKED_ROOM_FALLBACK_MINSTAY } : {}),
                 stopSells: true,
                 closed: true,
                 closedArrival: true,
@@ -1162,6 +1170,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       if (!(u.dateFrom <= todayStr && u.dateTo >= todayStr)) continue;
 
       const targetRateId = Number(u.roomTypeId);
+      if (isDateLockedForRoom(closedLocks, targetRateId, todayStr)) continue;
       const twinPair = getJungleTwinPairByRateId(targetRateId);
       const isStandbyTwin = Boolean(
         twinPair &&
@@ -1222,6 +1231,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
           for (const rId of targetIdsToHeal) {
             if (calItemById.size > 0 && !calItemById.has(rId)) continue;
+            if (isDateLockedForRoom(closedLocks, rId, u.dateFrom)) continue;
             healPayload.push({
               room: rId,
               dateFrom: u.dateFrom,
@@ -1312,6 +1322,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       const mismatchEntries: Array<{ date: string; observed: number }> = [];
       for (const [dStr, dayObj] of dayMap.entries()) {
         if (dStr < seg.dateFrom || dStr > seg.dateTo) continue;
+        if (isDateLockedForRoom(closedLocks, seg.room, dStr)) continue;
         const obs = Number(dayObj?.minStay ?? dayObj?.minstay ?? dayObj?.minNights ?? 0);
         if (obs > 0 && obs !== seg.values.minstay) {
           mismatchEntries.push({ date: dStr, observed: obs });

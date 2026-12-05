@@ -13,6 +13,7 @@
 import { postOctorateCalendarBulkWithRetry } from "./octorate-client.js";
 
 export const CLOSED_ROOM_LOCKS_ROW_ID = "resort_closed_room_locks_v1";
+export const LOCKED_ROOM_FALLBACK_MINSTAY = 30;
 
 export interface ClosedRoomLock {
   id: string;
@@ -283,7 +284,12 @@ export async function sealLockedRoomRangeOnOctorate(params: {
   dateTo: string;
   calendarItems?: any[];
   logPrefix?: string;
-}): Promise<{ sealedEntries: number; sealedDatesCount: number; lastStatus: number }> {
+}): Promise<{
+  sealedEntries: number;
+  sealedDatesCount: number;
+  lastStatus: number;
+  payloadItems: Array<{ room: number; dateFrom: string; dateTo: string; values: Record<string, any> }>;
+}> {
   const {
     accessToken,
     clientId,
@@ -296,7 +302,7 @@ export async function sealLockedRoomRangeOnOctorate(params: {
 
   const room = resolveLockableRoom(roomKeyOrId);
   if (!room || !accessToken || !dateFrom || !dateTo || dateFrom > dateTo) {
-    return { sealedEntries: 0, sealedDatesCount: 0, lastStatus: 200 };
+    return { sealedEntries: 0, sealedDatesCount: 0, lastStatus: 200, payloadItems: [] };
   }
 
   const motherIdsForRoom = new Set<number>([room.motherId]);
@@ -305,14 +311,18 @@ export async function sealLockedRoomRangeOnOctorate(params: {
   if (room.roomKey === "jvr") motherIdsForRoom.add(960387);
   if (room.roomKey === "pl") motherIdsForRoom.add(960383);
 
-  const payloadItems: any[] = [];
+  const payloadItems: Array<{ room: number; dateFrom: string; dateTo: string; values: Record<string, any> }> = [];
   const touchedDates = new Set<string>();
 
   if (calendarItems && calendarItems.length > 0) {
     const productSet = new Set<number>(room.productIds);
+    const seenInCalendar = new Set<number>();
+    const motherReopenedSegments: Array<{ from: string; to: string }> = [];
+
     for (const item of calendarItems) {
       const prodId = Number(item?.id || item?.productId || 0);
       if (!productSet.has(prodId)) continue;
+      seenInCalendar.add(prodId);
 
       const isMother = motherIdsForRoom.has(prodId);
       const daysList = Array.isArray(item?.calendar)
@@ -341,12 +351,15 @@ export async function sealLockedRoomRangeOnOctorate(params: {
       let segStart = openDates[0];
       let segPrev = openDates[0];
       const pushSegment = (from: string, to: string) => {
+        if (isMother) {
+          motherReopenedSegments.push({ from, to });
+        }
         payloadItems.push({
           room: prodId,
           dateFrom: from,
           dateTo: to,
           values: {
-            ...(isMother ? { availability: 0 } : {}),
+            ...(isMother ? { availability: 0, minstay: LOCKED_ROOM_FALLBACK_MINSTAY } : {}),
             stopSells: true,
             closed: true,
             closedArrival: true,
@@ -371,6 +384,26 @@ export async function sealLockedRoomRangeOnOctorate(params: {
       }
       pushSegment(segStart, segPrev);
     }
+
+    // Assicura lo StopSell anche su eventuali tariffe derivate non presenti nello snapshot calendarItems (36 item)
+    if (motherReopenedSegments.length > 0) {
+      for (const prodId of room.productIds) {
+        if (seenInCalendar.has(prodId) || motherIdsForRoom.has(prodId)) continue;
+        for (const seg of motherReopenedSegments) {
+          payloadItems.push({
+            room: prodId,
+            dateFrom: seg.from,
+            dateTo: seg.to,
+            values: {
+              stopSells: true,
+              closed: true,
+              closedArrival: true,
+              closedDeparture: true
+            }
+          });
+        }
+      }
+    }
   } else {
     // Modalità forzata diretta su tutto l'intervallo (es. attivazione immediata da Dashboard)
     for (const prodId of room.productIds) {
@@ -380,7 +413,7 @@ export async function sealLockedRoomRangeOnOctorate(params: {
         dateFrom,
         dateTo,
         values: {
-          ...(isMother ? { availability: 0 } : {}),
+          ...(isMother ? { availability: 0, minstay: LOCKED_ROOM_FALLBACK_MINSTAY } : {}),
           stopSells: true,
           closed: true,
           closedArrival: true,
@@ -392,7 +425,7 @@ export async function sealLockedRoomRangeOnOctorate(params: {
   }
 
   if (payloadItems.length === 0) {
-    return { sealedEntries: 0, sealedDatesCount: 0, lastStatus: 200 };
+    return { sealedEntries: 0, sealedDatesCount: 0, lastStatus: 200, payloadItems: [] };
   }
 
   const chunks: any[][] = [];
@@ -422,7 +455,8 @@ export async function sealLockedRoomRangeOnOctorate(params: {
   return {
     sealedEntries: succeededItems,
     sealedDatesCount: touchedDates.size,
-    lastStatus
+    lastStatus,
+    payloadItems: succeededItems > 0 ? payloadItems : []
   };
 }
 
