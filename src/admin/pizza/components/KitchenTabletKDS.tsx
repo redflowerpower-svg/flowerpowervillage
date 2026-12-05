@@ -528,11 +528,11 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
       if (document.visibilityState !== 'visible') return;
       if (serviceStateRef.current === 'CLOSED') {
         closedStatusTicks += 1;
-        if (closedStatusTicks < 2) return; // every 3 minutes when closed (90s when OPEN/PAUSED)
+        if (closedStatusTicks < 2) return; // every 10 minutes when closed (5m when OPEN/PAUSED)
       }
       closedStatusTicks = 0;
       refreshServiceStatus();
-    }, 90000);
+    }, 300000);
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -779,7 +779,7 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
       bcOrders2.onmessage = (ev) => handleIncomingBroadcast(ev.data);
     } catch {}
 
-    // Heartbeat safety polling every 60 seconds while OPEN/active, or every 5 min when CLOSED with 0 active orders (Realtime delivers new orders instantly 24/7)
+    // Heartbeat safety polling every 3 minutes while OPEN/active, or every 10 min when CLOSED with 0 active orders (Realtime delivers new orders instantly 24/7)
     let closedPollTicks = 0;
     const pollInterval = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
@@ -791,13 +791,13 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
         );
       if (isClosed && !hasActiveOrders) {
         closedPollTicks += 1;
-        if (closedPollTicks < 5) return;
+        if (closedPollTicks < 4) return; // ~12 min when closed with 0 active orders
         closedPollTicks = 0;
       } else {
         closedPollTicks = 0;
       }
       fetchOrders();
-    }, 60000);
+    }, 180000);
 
     // Instant re-fetch when tablet screen turns on, unlocks, or tab regains focus
     const handleWakeupAndFocus = () => {
@@ -843,22 +843,29 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
     return ageMs > maxHours * 60 * 60 * 1000;
   };
 
-  // Auto-archiviazione in background per tavoli di sala rimasti aperti oltre 2 ore
+  // Auto-archiviazione in background per tavoli di sala rimasti aperti oltre 2 ore (con cooldown 15 min per ID per evitare retry loop)
+  const staleArchiveAttemptedRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     const checkAndArchiveStaleTables = async () => {
       const now = Date.now();
       const twoHoursMs = 2 * 60 * 60 * 1000;
-      const staleTableOrders = orders.filter(o => 
-        isDiningTableOrder(o) && 
-        o.status !== 'completed' && 
-        o.status !== 'cancelled' && 
-        (o.status as any) !== 'rejected' &&
-        o.created_at && 
-        (now - new Date(o.created_at).getTime() > twoHoursMs)
-      );
+      const retryCooldownMs = 15 * 60 * 1000;
+      const staleTableOrders = orders.filter(o => {
+        const lastTry = staleArchiveAttemptedRef.current.get(String(o.id)) || 0;
+        if (now - lastTry < retryCooldownMs) return false;
+        return (
+          isDiningTableOrder(o) &&
+          o.status !== 'completed' &&
+          o.status !== 'cancelled' &&
+          (o.status as any) !== 'rejected' &&
+          o.created_at &&
+          (now - new Date(o.created_at).getTime() > twoHoursMs)
+        );
+      });
 
       if (staleTableOrders.length > 0) {
         for (const sto of staleTableOrders) {
+          staleArchiveAttemptedRef.current.set(String(sto.id), now);
           try {
             await updateOrderStatus(sto.id, 'completed');
             const targetTableKey = getCanonicalTableKey(extractTableFromAddress(sto.address) || sto.table_number || String(sto.id));
@@ -871,7 +878,7 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
     };
 
     checkAndArchiveStaleTables();
-    const staleInterval = setInterval(checkAndArchiveStaleTables, 60000);
+    const staleInterval = setInterval(checkAndArchiveStaleTables, 300000);
     return () => clearInterval(staleInterval);
   }, [orders]);
 

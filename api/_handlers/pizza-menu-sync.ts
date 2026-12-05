@@ -21,33 +21,62 @@ const DEFAULT_OVERRIDES: PizzaMenuOverrides = {
   lastUpdated: new Date().toISOString()
 };
 
+// In-memory runtime cache (5 min TTL) + Vercel Edge CDN shield to protect Supabase Log Ingestion
+let memoryOverrides: PizzaMenuOverrides | null = null;
+let memoryOverridesFetchedAt = 0;
+const MENU_SYNC_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function handlePizzaMenuSync(req: VercelRequest, res: VercelResponse) {
   const supabase = getSupabaseAdmin();
 
-  // Enable CORS & Disable Cache
+  // Enable CORS
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST,PUT');
   res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
   if (req.method === 'GET') {
+    const force = req.query.force === '1' || req.query.force === 'true';
+    if (force) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    } else {
+      res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    }
     try {
+      if (!force && memoryOverrides && Date.now() - memoryOverridesFetchedAt < MENU_SYNC_CACHE_TTL_MS) {
+        return res.status(200).json({
+          success: true,
+          overrides: memoryOverrides
+        });
+      }
+
       // 1. Leggi da storage site-images/pizza_menu_overrides.json
       const { data: storageData, error: storageErr } = await supabase.storage
         .from('site-images')
         .download('pizza_menu_overrides.json');
 
-      let cloudOverrides: PizzaMenuOverrides = { ...DEFAULT_OVERRIDES };
+      let cloudOverrides: PizzaMenuOverrides = {
+        availability: {},
+        dailySpecials: {},
+        prices: {},
+        lastUpdated: new Date().toISOString()
+      };
 
       if (!storageErr && storageData) {
         try {
           const text = await storageData.text();
-          cloudOverrides = JSON.parse(text);
+          const parsed = JSON.parse(text);
+          cloudOverrides = {
+            availability: parsed?.availability || {},
+            dailySpecials: parsed?.dailySpecials || {},
+            prices: parsed?.prices || {},
+            lastUpdated: parsed?.lastUpdated || new Date().toISOString()
+          };
         } catch (_) {}
       }
 
@@ -70,17 +99,21 @@ export async function handlePizzaMenuSync(req: VercelRequest, res: VercelRespons
         });
       }
 
+      memoryOverrides = cloudOverrides;
+      memoryOverridesFetchedAt = Date.now();
+
       return res.status(200).json({
         success: true,
         overrides: cloudOverrides
       });
     } catch (err: any) {
       console.error('[API pizza-menu-sync GET] Error:', err);
-      return res.status(200).json({ success: true, overrides: DEFAULT_OVERRIDES });
+      return res.status(200).json({ success: true, overrides: memoryOverrides || DEFAULT_OVERRIDES });
     }
   }
 
   if (req.method === 'POST') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     try {
       let body: any = {};
       if (typeof req.body === 'string') {
@@ -143,6 +176,9 @@ export async function handlePizzaMenuSync(req: VercelRequest, res: VercelRespons
           console.warn('[API pizza-menu-sync] Table upsert notice:', dbErr.message);
         }
       }
+
+      memoryOverrides = currentOverrides;
+      memoryOverridesFetchedAt = Date.now();
 
       return res.status(200).json({
         success: true,

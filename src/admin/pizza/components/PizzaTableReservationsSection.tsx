@@ -58,7 +58,7 @@ export function PizzaTableReservationsSection() {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchReservations();
-    }, 60000);
+    }, 180000);
     return () => clearInterval(timer);
   }, []);
 

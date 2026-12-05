@@ -1107,16 +1107,26 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
   const [occupiedWarningTable, setOccupiedWarningTable] = useState<string | null>(null);
   const [draftWarningTable, setDraftWarningTable] = useState<string | null>(null);
 
+  // Refs to keep Realtime subscription stable across table switches & prevent repeated stale-order updates
+  const currentTableRef = useRef<string>(currentTable);
+  useEffect(() => {
+    currentTableRef.current = currentTable;
+  }, [currentTable]);
+  const archivedStaleOrderIdsRef = useRef<Set<string>>(new Set());
+
   const fetchActiveDineInOrders = async () => {
     try {
+      const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const { data, error } = await supabase
         .from('pizza_orders')
         .select('*')
+        .gte('created_at', cutoff24h)
         .neq('status', 'completed')
         .neq('status', 'cancelled')
         .neq('status', 'rejected')
         .neq('status', 'settled')
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(50);
 
       if (error) {
         console.error('Error fetching active dining orders:', error);
@@ -1139,10 +1149,12 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
         if (order.created_at) {
           const ageMs = now - new Date(order.created_at).getTime();
           if (ageMs > MAX_ORDER_AGE_MS) {
-            if (String(order.id).startsWith('sb-')) {
-              updateSandboxOrderStatus(String(order.id), 'completed');
-            } else {
-              // Auto-archiviazione in background su Supabase per ordini rimasti aperti oltre 2 ore
+            const orderIdStr = String(order.id);
+            if (orderIdStr.startsWith('sb-')) {
+              updateSandboxOrderStatus(orderIdStr, 'completed');
+            } else if (!isGuestMobile && !archivedStaleOrderIdsRef.current.has(orderIdStr)) {
+              // Auto-archiviazione sicura una sola volta per sessione solo dal tablet staff (evita loop di errori RLS nei log)
+              archivedStaleOrderIdsRef.current.add(orderIdStr);
               supabase
                 .from('pizza_orders')
                 .update({ status: 'completed' })
@@ -1189,8 +1201,9 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
           }
         }
         if (payload?.new?.status === 'completed' || payload?.new?.status === 'settled') {
+          const activeTable = currentTableRef.current;
           const rawTable = extractTableFromAddress(payload?.new?.address) || payload?.new?.table_number || '';
-          if (rawTable && currentTable && getCanonicalTableKey(rawTable) === getCanonicalTableKey(currentTable)) {
+          if (rawTable && activeTable && getCanonicalTableKey(rawTable) === getCanonicalTableKey(activeTable)) {
             clearCart();
             setIsCheckoutModalOpen(false);
             if (isGuestMobile) {
@@ -1219,8 +1232,9 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
         }
       }
       if (evData.type === 'ORDER_COMPLETED' || evData.status === 'completed' || evData.type === 'TABLE_SETTLED') {
+        const activeTable = currentTableRef.current;
         const rawTable = evData.tableKey || extractTableFromAddress(evData.order?.address) || '';
-        if (rawTable && currentTable && getCanonicalTableKey(rawTable) === getCanonicalTableKey(currentTable)) {
+        if (rawTable && activeTable && getCanonicalTableKey(rawTable) === getCanonicalTableKey(activeTable)) {
           clearCart();
           setIsCheckoutModalOpen(false);
           if (!isGuestMobile) {
@@ -1244,8 +1258,9 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
       bcTable.onmessage = (ev) => {
         fetchActiveDineInOrders();
         if (ev.data?.type === 'TABLE_SETTLED' || ev.data?.type === 'TABLE_RESET') {
+          const activeTable = currentTableRef.current;
           const settledKey = ev.data?.tableKey ? getCanonicalTableKey(ev.data.tableKey) : '';
-          if (settledKey && currentTable && getCanonicalTableKey(currentTable) === settledKey) {
+          if (settledKey && activeTable && getCanonicalTableKey(activeTable) === settledKey) {
             clearCart();
             setIsCheckoutModalOpen(false);
             if (isGuestMobile) {
@@ -1264,11 +1279,11 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
       };
     } catch {}
 
-    // Fallback safety polling every 60s ONLY while screen is visible (Realtime handles instant updates)
+    // Fallback safety polling every 3 minutes ONLY while screen is visible (Realtime handles instant updates)
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchActiveDineInOrders();
-    }, 60000);
+    }, 180000);
 
     const handleVisibilityWake = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -1286,7 +1301,7 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityWake);
     };
-  }, [currentTable, clearCart]);
+  }, [clearCart, isGuestMobile]);
 
   const [isSettlementModalOpen, setIsSettlementModalOpen] = useState(false);
 
@@ -1632,12 +1647,12 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
     // 3. Carica immediatamente overrides ufficiali dal Cloud Supabase
     refreshCloudOverrides();
 
-    // 4. Polling di sicurezza ogni 120 secondi e al ritorno visibilità/focus dello schermo tablet (Realtime sincronizza istantaneamente)
+    // 4. Polling di sicurezza ogni 5 minuti e al ritorno visibilità/focus dello schermo tablet (Realtime sincronizza istantaneamente)
     const pollTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         refreshCloudOverrides();
       }
-    }, 120000);
+    }, 300000);
 
     const handleFocus = () => {
       if (document.visibilityState === 'visible') {

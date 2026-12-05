@@ -217,15 +217,14 @@ const PUBLIC_STATUS_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/o
 
 // Singleton in-memory cache + in-flight deduplication to prevent multiple mounted components
 // (PizzaSite + DeliveryMenu + ServiceStatusBanner) from firing parallel duplicate requests.
-const STATUS_CACHE_TTL_MS = 55000;
+const STATUS_CACHE_TTL_MS = 180000; // 3 minutes (BroadcastChannel + Realtime deliver instant updates)
 let memoryCachedStatus: PizzeriaServiceStatus | null = null;
 let memoryStatusFetchedAt = 0;
 let inFlightStatusPromise: Promise<PizzeriaServiceStatus> | null = null;
 
 /**
- * Fetch current status from Supabase public CDN & backend API
- * - Zero custom request headers on cross-origin GET -> eliminates 100% of CORS OPTIONS preflights
- * - Singleton TTL cache (55s) + in-flight deduplication -> eliminates parallel multi-component storms
+ * Fetch current status via Vercel Edge CDN-cached API first (0 Supabase logs on CDN hits),
+ * falling back to Supabase public Storage only if the API is unavailable.
  */
 export async function fetchPizzeriaStatus(options?: { force?: boolean }): Promise<PizzeriaServiceStatus> {
   const now = Date.now();
@@ -242,10 +241,28 @@ export async function fetchPizzeriaStatus(options?: { force?: boolean }): Promis
   const runFetch = async (): Promise<PizzeriaServiceStatus> => {
     const local = getLocalStatus();
 
-    // 1. Simple CORS GET (NO custom Cache-Control/Pragma headers -> ZERO OPTIONS preflight!)
-    // Uses a 1-minute bucketed query parameter when not forced so CDN/browser can cache cleanly.
+    // 1. Primary: Vercel Edge CDN-cached API route (zero Supabase Storage logs from browsers)
     try {
-      const cacheKey = force ? `${Date.now()}` : `${Math.floor(Date.now() / 60000)}`;
+      const apiUrl = force ? '/api/pizza-service-status?force=1' : '/api/pizza-service-status';
+      const res = await fetch(apiUrl, {
+        cache: force ? 'no-store' : 'default'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.status && data.status.openingHours) {
+          saveLocalStatus(data.status);
+          memoryCachedStatus = data.status;
+          memoryStatusFetchedAt = Date.now();
+          return data.status;
+        }
+      }
+    } catch (e) {
+      // Failover to public Storage JSON
+    }
+
+    // 2. Fallback: public Storage JSON with 5-minute bucket
+    try {
+      const cacheKey = force ? `${Date.now()}` : `${Math.floor(Date.now() / 300000)}`;
       const res = await fetch(`${PUBLIC_STATUS_URL}?_v=${cacheKey}`, {
         cache: force ? 'no-store' : 'default'
       });
@@ -259,23 +276,7 @@ export async function fetchPizzeriaStatus(options?: { force?: boolean }): Promis
         }
       }
     } catch (err) {
-      // Failover to API route
-    }
-
-    // 2. Fallback to API route
-    try {
-      const res = await fetch('/api/pizza-service-status');
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.status) {
-          saveLocalStatus(data.status);
-          memoryCachedStatus = data.status;
-          memoryStatusFetchedAt = Date.now();
-          return data.status;
-        }
-      }
-    } catch (e) {
-      console.warn('[pizzaServiceStatus] Fetch failed, using local/fallback:', e);
+      console.warn('[pizzaServiceStatus] Fetch failed, using local/fallback:', err);
     }
     return local || memoryCachedStatus || DEFAULT_PIZZERIA_STATUS;
   };
@@ -354,7 +355,7 @@ export function usePizzeriaStatus(): PizzeriaServiceStatus {
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       fetchPizzeriaStatus().then(setStatus);
-    }, 90000);
+    }, 300000);
 
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {

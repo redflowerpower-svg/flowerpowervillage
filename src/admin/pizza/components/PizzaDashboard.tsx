@@ -176,7 +176,7 @@ export function PizzaDashboard() {
         setServiceStatus(st);
         setServiceCalc(calculateServiceState(st));
       });
-    }, 90000);
+    }, 300000);
 
     let bc: BroadcastChannel | null = null;
     try {

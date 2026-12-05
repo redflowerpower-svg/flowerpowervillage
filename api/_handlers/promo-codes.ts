@@ -7,6 +7,10 @@ function getSupabaseAdmin() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
+// In-memory runtime cache (5 min TTL) + Vercel Edge CDN shield
+const PROMO_CACHE_TTL_MS = 5 * 60 * 1000;
+const promoMemCache = new Map<string, { codes: any[]; fetchedAt: number }>();
+
 export async function handlePromoCodes(req: VercelRequest, res: VercelResponse) {
   // CORS Headers
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -31,28 +35,45 @@ export async function handlePromoCodes(req: VercelRequest, res: VercelResponse) 
   const isPizza = type === "pizza" || String(action).includes("pizza");
   const fileName = isPizza ? "pizza_promo_codes.json" : "resort_promo_codes.json";
 
-  // GET: Fetch promo codes from Supabase Storage CDN
+  // GET: Fetch promo codes with RAM + Vercel CDN caching
   if (req.method === "GET") {
+    const force = req.query.force === "1" || req.query.force === "true";
+    if (force) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    } else {
+      res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");
+      res.setHeader("Vercel-CDN-Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");
+    }
     try {
+      const cached = promoMemCache.get(fileName);
+      if (!force && cached && Date.now() - cached.fetchedAt < PROMO_CACHE_TTL_MS) {
+        return res.status(200).json({ success: true, codes: cached.codes });
+      }
+
       const { data, error } = await supabase.storage
         .from("site-images")
         .download(fileName);
 
       if (error || !data) {
+        promoMemCache.set(fileName, { codes: [], fetchedAt: Date.now() });
         return res.status(200).json({ success: true, codes: [], message: "No cloud promo codes found" });
       }
 
       const text = await data.text();
       const parsed = JSON.parse(text);
-      return res.status(200).json({ success: true, codes: Array.isArray(parsed) ? parsed : [] });
+      const codes = Array.isArray(parsed) ? parsed : [];
+      promoMemCache.set(fileName, { codes, fetchedAt: Date.now() });
+      return res.status(200).json({ success: true, codes });
     } catch (err: any) {
       console.warn(`[PromoCodes API] GET ${fileName} error:`, err.message);
-      return res.status(200).json({ success: true, codes: [], error: err.message });
+      const cached = promoMemCache.get(fileName);
+      return res.status(200).json({ success: true, codes: cached?.codes || [], error: err.message });
     }
   }
 
   // POST: Save promo codes to Supabase Storage CDN with service_role key
   if (req.method === "POST") {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
     try {
       const promoCodes = body?.promoCodes || body?.codes || (Array.isArray(body) ? body : null);
       if (!Array.isArray(promoCodes)) {
@@ -72,6 +93,8 @@ export async function handlePromoCodes(req: VercelRequest, res: VercelResponse) 
         console.error(`[PromoCodes API] Save ${fileName} error:`, uploadError);
         return res.status(500).json({ success: false, error: uploadError.message });
       }
+
+      promoMemCache.set(fileName, { codes: promoCodes, fetchedAt: Date.now() });
 
       return res.status(200).json({
         success: true,

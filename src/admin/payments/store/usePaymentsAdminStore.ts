@@ -89,10 +89,11 @@ export const usePaymentsAdminStore = create<PaymentsAdminState>((set, get) => ({
   fetchSettings: async () => {
     set({ loading: true, errorMessage: null });
     try {
-      // 1. Try public storage JSON first (instant cross-device sync without DB table dependency)
+      // 1. Try public storage JSON first with 5-minute cache bucket (avoids uncached Date.now() log hits)
       try {
-        const publicUrl = `https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/payment_settings.json?_ts=${Date.now()}`;
-        const sRes = await fetch(publicUrl, { cache: 'no-store' });
+        const cacheBucket = Math.floor(Date.now() / 300000);
+        const publicUrl = `https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/payment_settings.json?_v=${cacheBucket}`;
+        const sRes = await fetch(publicUrl, { cache: 'default' });
         if (sRes.ok) {
           const sData = await sRes.json();
           if (sData && sData.active_promptpay_provider) {

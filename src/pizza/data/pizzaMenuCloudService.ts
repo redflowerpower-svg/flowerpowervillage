@@ -9,15 +9,15 @@ export interface PizzaMenuOverrides {
 
 const CLOUD_JSON_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/pizza_menu_overrides.json';
 
-// Singleton 60s TTL cache + in-flight deduplication to avoid hammering Supabase Storage
-const MENU_OVERRIDES_TTL_MS = 60000;
+// Singleton 3-min TTL cache + in-flight deduplication to avoid hammering Supabase Storage
+const MENU_OVERRIDES_TTL_MS = 180000;
 let memoryOverridesCache: PizzaMenuOverrides | null = null;
 let memoryOverridesFetchedAt = 0;
 let inFlightOverridesPromise: Promise<PizzaMenuOverrides> | null = null;
 
 /**
  * Carica gli overrides del menu (disponibilità, specialità del giorno, prezzi)
- * dal Cloud Supabase con deduplicazione in-flight e cache 60s.
+ * tramite API Vercel CDN-cached (0 log Supabase), con fallback su Storage e localStorage.
  */
 export async function fetchCloudMenuOverrides(options?: { force?: boolean }): Promise<PizzaMenuOverrides> {
   const force = Boolean(options?.force);
@@ -32,9 +32,36 @@ export async function fetchCloudMenuOverrides(options?: { force?: boolean }): Pr
   }
 
   const runFetch = async (): Promise<PizzaMenuOverrides> => {
-    // 1. Prova fetch da Cloud Storage pubblico (bucket 1-minuto per evitare tempeste uncached)
+    // 1. Primary: Vercel Edge CDN-cached API /api/pizza-menu-sync (zero Supabase Storage logs from browsers)
     try {
-      const cacheKey = force ? `${Date.now()}` : `${Math.floor(Date.now() / 60000)}`;
+      const apiUrl = force ? '/api/pizza-menu-sync?force=1' : '/api/pizza-menu-sync';
+      const apiRes = await fetch(apiUrl, {
+        cache: force ? 'no-store' : 'default'
+      });
+      if (apiRes.ok) {
+        const apiData = await apiRes.json();
+        if (apiData.success && apiData.overrides) {
+          const overrides: PizzaMenuOverrides = {
+            availability: apiData.overrides.availability || {},
+            dailySpecials: apiData.overrides.dailySpecials || {},
+            prices: apiData.overrides.prices || {},
+            lastUpdated: apiData.overrides.lastUpdated
+          };
+          memoryOverridesCache = overrides;
+          memoryOverridesFetchedAt = Date.now();
+          try {
+            localStorage.setItem('fp_pizza_availability_overrides', JSON.stringify(overrides.availability));
+            localStorage.setItem('fp_pizza_daily_specials_overrides', JSON.stringify(overrides.dailySpecials));
+            localStorage.setItem('fp_pizza_prices_overrides', JSON.stringify(overrides.prices));
+          } catch (_) {}
+          return overrides;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback: public Storage JSON con bucket 5 minuti
+    try {
+      const cacheKey = force ? `${Date.now()}` : `${Math.floor(Date.now() / 300000)}`;
       const res = await fetch(`${CLOUD_JSON_URL}?_v=${cacheKey}`, {
         cache: force ? 'no-store' : 'default'
       });
@@ -62,27 +89,8 @@ export async function fetchCloudMenuOverrides(options?: { force?: boolean }): Pr
         }
       }
     } catch (err) {
-      console.warn('[PizzaMenuCloudService] Fetch public storage notice, trying backend API:', err);
+      console.warn('[PizzaMenuCloudService] Fetch public storage notice:', err);
     }
-
-    // 2. Prova backend API /api/pizza-menu-sync
-    try {
-      const apiRes = await fetch('/api/pizza-menu-sync');
-      if (apiRes.ok) {
-        const apiData = await apiRes.json();
-        if (apiData.success && apiData.overrides) {
-          const overrides: PizzaMenuOverrides = apiData.overrides;
-          memoryOverridesCache = overrides;
-          memoryOverridesFetchedAt = Date.now();
-          try {
-            localStorage.setItem('fp_pizza_availability_overrides', JSON.stringify(overrides.availability || {}));
-            localStorage.setItem('fp_pizza_daily_specials_overrides', JSON.stringify(overrides.dailySpecials || {}));
-            localStorage.setItem('fp_pizza_prices_overrides', JSON.stringify(overrides.prices || {}));
-          } catch (_) {}
-          return overrides;
-        }
-      }
-    } catch (_) {}
 
     // 3. Fallback locale da localStorage
     const fallbackAvailability = (() => {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Calendar, Sparkles, Dumbbell, Flower, Mail, ChevronLeft, ChevronRight, Layers } from 'lucide-react';
 import { Language } from '../booking/lib/translations';
+import { withCacheBust } from '../pizza/utils/cacheBust';
 
 
 const realGymImages = [
@@ -574,8 +575,8 @@ export default function SpaSection({ lang = 'IT' }: Props) {
                 <div>
                   <div className="relative aspect-[16/10] overflow-hidden bg-stone-900 group/img select-none">
                     <img
-                      src={realGymImages[activeGymIdx].url}
-                      onError={(e) => { e.currentTarget.src = realGymImages[activeGymIdx].localUrl; }}
+                      src={realGymImages[activeGymIdx].localUrl || withCacheBust(realGymImages[activeGymIdx].url)}
+                      onError={(e) => { e.currentTarget.src = withCacheBust(realGymImages[activeGymIdx].url); }}
                       alt={t.gymTitle}
                       className="w-full h-full object-cover transition-all duration-500"
                     />
@@ -612,7 +613,7 @@ export default function SpaSection({ lang = 'IT' }: Props) {
                             activeGymIdx === idx ? 'border-emerald-400 scale-105 shadow-md' : 'border-transparent opacity-60 hover:opacity-100'
                           }`}
                         >
-                          <img src={img.url} onError={(e) => { e.currentTarget.src = img.localUrl; }} alt="" className="w-full h-full object-cover" />
+                          <img src={img.localUrl || withCacheBust(img.url)} onError={(e) => { e.currentTarget.src = withCacheBust(img.url); }} alt="" className="w-full h-full object-cover" />
                         </button>
                       ))}
                     </div>
@@ -665,8 +666,8 @@ export default function SpaSection({ lang = 'IT' }: Props) {
                 <div>
                   <div className="relative aspect-[16/10] overflow-hidden bg-stone-900 group/img select-none">
                     <img
-                      src={realYogaImages[activeYogaIdx].url}
-                      onError={(e) => { e.currentTarget.src = realYogaImages[activeYogaIdx].localUrl; }}
+                      src={realYogaImages[activeYogaIdx].localUrl || withCacheBust(realYogaImages[activeYogaIdx].url)}
+                      onError={(e) => { e.currentTarget.src = withCacheBust(realYogaImages[activeYogaIdx].url); }}
                       alt={t.yogaTitle}
                       className="w-full h-full object-cover transition-all duration-500"
                     />
@@ -703,7 +704,7 @@ export default function SpaSection({ lang = 'IT' }: Props) {
                             activeYogaIdx === idx ? 'border-emerald-400 scale-105 shadow-md' : 'border-transparent opacity-60 hover:opacity-100'
                           }`}
                         >
-                          <img src={img.url} onError={(e) => { e.currentTarget.src = img.localUrl; }} alt="" className="w-full h-full object-cover" />
+                          <img src={img.localUrl || withCacheBust(img.url)} onError={(e) => { e.currentTarget.src = withCacheBust(img.url); }} alt="" className="w-full h-full object-cover" />
                         </button>
                       ))}
                     </div>

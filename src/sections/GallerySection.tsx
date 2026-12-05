@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Language } from '../booking/lib/translations';
 import { VILLAGE_GALLERY_PHOTOS } from '../data/villageGalleryData';
+import { withCacheBust } from '../pizza/utils/cacheBust';
 
 interface Props {
   lang?: Language;
@@ -303,8 +304,8 @@ export default function GallerySection({ lang = 'IT' }: Props) {
               className="group relative aspect-[4/3] overflow-hidden rounded-2xl bg-stone-100 shadow-xs hover:shadow-xl transition-all duration-300 border border-stone-200/80 cursor-pointer"
             >
               <img
-                src={photo.localUrl || photo.url}
-                onError={(e) => { e.currentTarget.src = photo.url; }}
+                src={photo.localUrl || withCacheBust(photo.url)}
+                onError={(e) => { e.currentTarget.src = withCacheBust(photo.url); }}
                 alt={photo.categoryName}
                 loading="lazy"
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
@@ -395,8 +396,8 @@ export default function GallerySection({ lang = 'IT' }: Props) {
             onClick={(e) => e.stopPropagation()}
           >
             <img
-              src={filteredPhotos[lightboxIndex].url}
-              onError={(e) => { e.currentTarget.src = filteredPhotos[lightboxIndex].localUrl; }}
+              src={filteredPhotos[lightboxIndex].localUrl || withCacheBust(filteredPhotos[lightboxIndex].url)}
+              onError={(e) => { e.currentTarget.src = withCacheBust(filteredPhotos[lightboxIndex].url); }}
               alt={filteredPhotos[lightboxIndex].categoryName}
               className="max-h-[82vh] max-w-full w-auto object-contain rounded-xl shadow-2xl transition-all duration-300"
             />
