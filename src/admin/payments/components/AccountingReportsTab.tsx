@@ -445,7 +445,7 @@ export const AccountingReportsTab: React.FC = () => {
               <span>
                 {driveExportLoading
                   ? `Salvataggio su Google Drive...`
-                  : `Salva su Google Drive (Red Utilities Apps)`}
+                  : `Salva su Google Drive (Red-Utilities-Apps)`}
               </span>
             </button>
           </div>

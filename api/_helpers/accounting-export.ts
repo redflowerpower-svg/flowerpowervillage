@@ -1122,7 +1122,7 @@ export async function exportMonthlyAccountingToDrive(
   }
 
   const folderId = await ensureGoogleDriveFolderPath([
-    "Red Utilities Apps",
+    "Red-Utilities-Apps",
     "Flower Power Accounting",
     periodLabel
   ]);
@@ -1172,7 +1172,7 @@ export async function exportMonthlyAccountingToDrive(
     dateFrom,
     dateTo,
     folderId,
-    folderPath: `Red Utilities Apps / Flower Power Accounting / ${periodLabel}`,
+    folderPath: `Red-Utilities-Apps / Flower Power Accounting / ${periodLabel}`,
     folderUrl: `https://drive.google.com/drive/folders/${folderId}`,
     payload,
     files,

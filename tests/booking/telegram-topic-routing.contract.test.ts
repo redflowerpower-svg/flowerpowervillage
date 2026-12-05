@@ -251,12 +251,12 @@ describe("Routing Esclusivo Topic Telegram FPV Dashboard", () => {
       "octorate-auto-shield.ts deve inviare alert tecnici ad ALERTS_OVERBOOKING"
     );
 
-    const antiReopenIdx = webhookSrc.indexOf("[ANTI-REOPEN SHIELD —");
+    const antiReopenIdx = webhookSrc.indexOf("[ANTI-REOPEN SHIELD]");
     assert.ok(antiReopenIdx !== -1);
-    const antiReopenEndIdx = webhookSrc.indexOf(");", antiReopenIdx);
-    const antiReopenSlice = webhookSrc.slice(antiReopenIdx, antiReopenEndIdx + 2);
-    assert.equal(antiReopenSlice.includes("ALERTS_OVERBOOKING"), true, "ANTI-REOPEN SHIELD deve puntare ad ALERTS_OVERBOOKING");
-    assert.equal(antiReopenSlice.includes("MODIFICATIONS_CANCELLATIONS"), false, "ANTI-REOPEN SHIELD non deve puntare a MODIFICATIONS_CANCELLATIONS");
+    const antiReopenEndIdx = webhookSrc.indexOf("Rete di sicurezza per stanze NON in Hard-Lock", antiReopenIdx);
+    assert.ok(antiReopenEndIdx !== -1);
+    const antiReopenSlice = webhookSrc.slice(antiReopenIdx, antiReopenEndIdx);
+    assert.equal(antiReopenSlice.includes("sendDepartmentTelegramMessage"), false, "ANTI-REOPEN SHIELD deve restare silenzioso senza inviare su Telegram");
 
     const reopenWarnIdx = webhookSrc.indexOf("AVVISO NOTTI RIAPERTE TRA GIORNI CHIUSI");
     assert.ok(reopenWarnIdx !== -1);
