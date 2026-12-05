@@ -1102,7 +1102,7 @@ export async function handleOctorateClosedRoomLocks(req: VercelRequest, res: Ver
 
       if (tokenData?.access_token) {
         const clientId = process.env.VITE_OCTORATE_CLIENT_ID || process.env.OCTORATE_CLIENT_ID || '';
-        sealResult = await sealLockedRoomRangeOnOctorate({
+        const fullSealRes = await sealLockedRoomRangeOnOctorate({
           accessToken: tokenData.access_token,
           clientId,
           roomKeyOrId: room.roomKey,
@@ -1110,6 +1110,14 @@ export async function handleOctorateClosedRoomLocks(req: VercelRequest, res: Ver
           dateTo,
           logPrefix: '[ADMIN HARD-LOCK]'
         });
+        if (fullSealRes.payloadItems && fullSealRes.payloadItems.length > 0) {
+          await applyBulkPatchToGridCache(supabaseAdmin, fullSealRes.payloadItems, 'admin-hard-lock');
+        }
+        sealResult = {
+          sealedEntries: fullSealRes.sealedEntries,
+          sealedDatesCount: fullSealRes.sealedDatesCount,
+          lastStatus: fullSealRes.lastStatus
+        };
         gridCache.clear();
       }
     }

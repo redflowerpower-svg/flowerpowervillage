@@ -744,11 +744,12 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           await getActiveJungleSourceWithMeta(supabaseAdmin);
         const standardOtaConfig = await loadStandardOtaConfig(supabaseAdmin);
         const nonMirrorBookings = bookingsData.filter(b => !isMirrorReservation(b));
+        const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
+        const activeLocks = closedLocks.filter(l => l.enabled !== false);
 
         // 🔓 Dopo cancellazione su villa gemella: riapre le date liberate sulla struttura attiva e patcha calendarItems in memoria a latenza zero
         if (earlyCancelledTwin && calendarItems.length > 0) {
           try {
-            const earlyClosedLocks = await loadClosedRoomLocks(supabaseAdmin);
             const reopenRes = await reopenFreedTwinDatesOnActiveStructure({
               accessToken,
               clientId,
@@ -758,7 +759,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               checkOutDate: earlyCancelledTwin.checkOut,
               nonMirrorBookings,
               calendarItems,
-              closedLocks: earlyClosedLocks,
+              closedLocks,
               standardOtaContext: { todayStr: todayISO, config: standardOtaConfig }
             });
             if (reopenRes.blocksSent > 0) {
@@ -840,6 +841,10 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             let cur = seg.dateFrom;
             let guard = 0;
             while (cur <= seg.dateTo && guard++ < 800) {
+              if (isDateLockedForRoom(activeLocks, seg.room, cur)) {
+                cur = addOneDayISO(cur);
+                continue;
+              }
               const obs = liveMinStayByRoomDate.get(`${seg.room}_${cur}`);
               if (obs !== undefined && obs > 0 && obs !== seg.values.minstay) {
                 let dayMap = changedMinStayByRoom.get(seg.room);
@@ -1279,12 +1284,24 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
         }
 
         if (!isMirrorWebhookEvent || mirrorSyncedCounterpart) {
-          // 🔒 [ANTI-REOPEN SHIELD] Verifica e risigillatura immediata stanze chiuse (Hard-Lock)
+          // 🔒 [ANTI-REOPEN SHIELD] Verifica e risigillatura chirurgica silenziosa stanze chiuse (Hard-Lock + MinStay=30)
           try {
-            const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
-            const activeLocks = closedLocks.filter(l => l.enabled !== false);
-            if (activeLocks.length > 0 && calendarItems.length > 0) {
-              for (const lock of activeLocks) {
+            const targetLockProd =
+              preResolvedTargetBooking?.product ||
+              preResolvedTargetBooking?.pmsProduct ||
+              preResolvedTargetBooking?.roomTypeId ||
+              preResolvedTargetBooking?.accommodation_id ||
+              preResolvedTargetBooking?.roomId ||
+              '';
+            const targetLockRoom =
+              resolveLockableRoom(targetLockProd) ||
+              resolveLockableRoom(preResolvedTargetBooking?.roomName || preResolvedTargetBooking?.accommodation_name);
+            const locksToCheck = targetLockRoom
+              ? activeLocks.filter(l => l.roomKey === targetLockRoom.roomKey)
+              : activeLocks;
+
+            if (locksToCheck.length > 0 && calendarItems.length > 0) {
+              for (const lock of locksToCheck) {
                 const sealRes = await sealLockedRoomRangeOnOctorate({
                   accessToken,
                   clientId,
@@ -1296,17 +1313,13 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                 });
 
                 if (sealRes.sealedEntries > 0) {
+                  if (sealRes.payloadItems.length > 0) {
+                    await applyBulkPatchToGridCache(supabaseAdmin, sealRes.payloadItems, 'webhook-hard-lock');
+                  }
                   clearOctorateGridCache();
-                  const lockAlertMsg =
-                    `🛡️ <b>[ANTI-REOPEN SHIELD — STANZA CHIUSA RISIGILLATA]</b>\n` +
-                    `🏨 <b>Alloggio:</b> <b>${lock.roomName}</b>\n` +
-                    `📅 <b>Periodo Protetto:</b> <code>${formatDateDMY(lock.dateFrom)} ➔ ${formatDateDMY(lock.dateTo)}</code>\n` +
-                    `🔒 Rilevate <b>${sealRes.sealedDatesCount}</b> notti riaperte da Octorate (es. dopo cancellazione/riduzione): riportate istantaneamente a <code>avail=0</code> + <code>StopSell=ON</code> su Madre e tutte le derivate.`;
-                  await sendDepartmentTelegramMessage('village', lockAlertMsg, {
-                    topic: 'ALERTS_OVERBOOKING',
-                    isCritical: false,
-                    isServiceSuccess: true
-                  });
+                  console.log(
+                    `[OCTORATE WEBHOOK HARD-LOCK] ${lock.roomName} risigillata silenziosamente (${sealRes.sealedDatesCount} notti, ${sealRes.sealedEntries} entry, MinStay=30).`
+                  );
                 }
               }
             }
