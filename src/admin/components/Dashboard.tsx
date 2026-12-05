@@ -375,14 +375,14 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
     setEndDate(today);
   };
 
-  // Poll orders every 10 seconds (fallback) and listen to Supabase Realtime changes
+  // Poll orders every 3 minutes (fallback) and listen to Supabase Realtime changes
   useEffect(() => {
     fetchOrders();
 
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchOrders();
-    }, 60000);
+    }, 180000);
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {

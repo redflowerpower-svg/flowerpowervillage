@@ -89,32 +89,76 @@ export function savePizzaPromoCodes(codes: PizzaPromoCode[]): void {
   }
 }
 
-/**
- * Fetches Pizza Promo Codes from Supabase Cloud Storage (with cache-busting).
- * Falls back to localStorage or DEFAULT_PROMO_CODES if offline.
- */
-export async function fetchCloudPizzaPromoCodes(): Promise<PizzaPromoCode[]> {
-  try {
-    const res = await fetch(`${CLOUD_PIZZA_PROMO_URL}?_ts=${Date.now()}`, {
-      cache: 'no-store'
-    });
+// Client 5-min TTL cache + in-flight deduplication
+const PIZZA_PROMO_TTL_MS = 5 * 60 * 1000;
+let cachedPizzaPromos: PizzaPromoCode[] | null = null;
+let cachedPizzaPromosAt = 0;
+let inFlightPizzaPromos: Promise<PizzaPromoCode[]> | null = null;
 
-    if (res.ok) {
-      const cloudData = await res.json();
-      if (Array.isArray(cloudData) && cloudData.length > 0) {
-        if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem(STORAGE_KEY_PIZZA_PROMOS, JSON.stringify(cloudData));
-          } catch (_) {}
-        }
-        return cloudData;
-      }
-    }
-  } catch (err) {
-    console.warn('[PizzaPromoService] Cloud fetch failed, using local cache:', err);
+/**
+ * Fetches Pizza Promo Codes via Vercel Edge-cached API (/api/promo-codes?type=pizza),
+ * falling back to Storage (5-min bucket) or localStorage if offline.
+ */
+export async function fetchCloudPizzaPromoCodes(options?: { force?: boolean }): Promise<PizzaPromoCode[]> {
+  const force = Boolean(options?.force);
+  if (!force && cachedPizzaPromos && Date.now() - cachedPizzaPromosAt < PIZZA_PROMO_TTL_MS) {
+    return cachedPizzaPromos;
+  }
+  if (!force && inFlightPizzaPromos) {
+    return inFlightPizzaPromos;
   }
 
-  return loadPizzaPromoCodes();
+  const runFetch = async (): Promise<PizzaPromoCode[]> => {
+    // 1. Primary: Vercel CDN-cached API route
+    try {
+      const apiUrl = force ? '/api/promo-codes?type=pizza&force=1' : '/api/promo-codes?type=pizza';
+      const apiRes = await fetch(apiUrl, { cache: force ? 'no-store' : 'default' });
+      if (apiRes.ok) {
+        const apiData = await apiRes.json();
+        if (apiData?.success && Array.isArray(apiData.codes) && apiData.codes.length > 0) {
+          cachedPizzaPromos = apiData.codes;
+          cachedPizzaPromosAt = Date.now();
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(STORAGE_KEY_PIZZA_PROMOS, JSON.stringify(apiData.codes));
+            } catch (_) {}
+          }
+          return apiData.codes;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback: public Storage JSON con bucket 5 minuti
+    try {
+      const bucket = force ? `${Date.now()}` : `${Math.floor(Date.now() / 300000)}`;
+      const res = await fetch(`${CLOUD_PIZZA_PROMO_URL}?_v=${bucket}`, {
+        cache: force ? 'no-store' : 'default'
+      });
+
+      if (res.ok) {
+        const cloudData = await res.json();
+        if (Array.isArray(cloudData) && cloudData.length > 0) {
+          cachedPizzaPromos = cloudData;
+          cachedPizzaPromosAt = Date.now();
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(STORAGE_KEY_PIZZA_PROMOS, JSON.stringify(cloudData));
+            } catch (_) {}
+          }
+          return cloudData;
+        }
+      }
+    } catch (err) {
+      console.warn('[PizzaPromoService] Cloud fetch failed, using local cache:', err);
+    }
+
+    return loadPizzaPromoCodes();
+  };
+
+  inFlightPizzaPromos = runFetch().finally(() => {
+    inFlightPizzaPromos = null;
+  });
+  return inFlightPizzaPromos;
 }
 
 /**
@@ -124,6 +168,8 @@ export async function fetchCloudPizzaPromoCodes(): Promise<PizzaPromoCode[]> {
 export async function saveCloudPizzaPromoCodes(
   codes: PizzaPromoCode[]
 ): Promise<{ success: boolean; error?: string }> {
+  cachedPizzaPromos = codes;
+  cachedPizzaPromosAt = Date.now();
   // 1. Instant local persistence
   savePizzaPromoCodes(codes);
 

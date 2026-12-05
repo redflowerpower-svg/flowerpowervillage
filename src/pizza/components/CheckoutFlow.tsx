@@ -1836,8 +1836,15 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
       })
       .subscribe();
 
-    // 2. Polling fallback every 6 seconds (in case Realtime misses an update)
+    // 2. Polling fallback every 20 seconds (only while visible, auto-stops after 2 hours; Realtime handles instant updates)
+    const pollStartedAt = Date.now();
+    const MAX_ORDER_POLL_MS = 2 * 60 * 60 * 1000;
     const interval = setInterval(async () => {
+      if (Date.now() - pollStartedAt > MAX_ORDER_POLL_MS) {
+        clearInterval(interval);
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
         const { data, error } = await supabase
           .from('pizza_orders')
@@ -1848,7 +1855,7 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
       } catch (err) {
         console.error('[CheckoutFlow Polling] Error:', err);
       }
-    }, 6000);
+    }, 20000);
 
     return () => {
       supabase.removeChannel(channel);
@@ -2235,7 +2242,14 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
     if (!omiseChargeId || isPaymentConfirmed || paymentMethod !== 'promptpay') return;
 
     let isCancelled = false;
+    const qrPollStartedAt = Date.now();
+    const MAX_QR_POLL_MS = 20 * 60 * 1000; // Stop after 20 min (QR expiry guard)
     const interval = setInterval(async () => {
+      if (Date.now() - qrPollStartedAt > MAX_QR_POLL_MS) {
+        clearInterval(interval);
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
         const res = await checkOmiseChargeStatus({
           chargeId: omiseChargeId,

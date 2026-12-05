@@ -7,12 +7,32 @@ function getSupabaseAdmin() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
+// In-memory runtime cache (10 min TTL) + Vercel Edge CDN caching to protect Supabase Log Ingestion
+const WINE_CACHE_TTL_MS = 10 * 60 * 1000;
+const wineMemCache = new Map<string, { payload: any; fetchedAt: number }>();
+
 export async function handleWineCollection(req: VercelRequest, res: VercelResponse) {
   const supabase = getSupabaseAdmin();
 
   if (req.method === 'GET') {
+    const scope = req.query.scope === 'village' ? 'village' : 'default';
+    const force = req.query.force === '1' || req.query.force === 'true';
+    if (force) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    } else {
+      res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+    }
+
     try {
-      const scope = req.query.scope;
+      const cached = wineMemCache.get(scope);
+      if (!force && cached && Date.now() - cached.fetchedAt < WINE_CACHE_TTL_MS) {
+        if (scope === 'village') {
+          return res.status(200).json({ success: true, config: cached.payload });
+        }
+        return res.status(200).json({ success: true, collection: cached.payload });
+      }
+
       const fileName = scope === 'village' ? 'village_wine_config.json' : 'wine_collection.json';
 
       const { data, error } = await supabase.storage
@@ -21,24 +41,34 @@ export async function handleWineCollection(req: VercelRequest, res: VercelRespon
 
       if (error || !data) {
         if (scope === 'village') {
-          return res.status(200).json({ success: true, config: { disabledWineIds: [], priceOverrides: {} } });
+          const emptyCfg = { disabledWineIds: [], priceOverrides: {} };
+          wineMemCache.set(scope, { payload: emptyCfg, fetchedAt: Date.now() });
+          return res.status(200).json({ success: true, config: emptyCfg });
         }
         return res.status(200).json({ success: false, message: 'No cloud collection found', collection: [] });
       }
 
       const text = await data.text();
       const parsed = JSON.parse(text);
+      wineMemCache.set(scope, { payload: parsed, fetchedAt: Date.now() });
 
       if (scope === 'village') {
         return res.status(200).json({ success: true, config: parsed });
       }
       return res.status(200).json({ success: true, collection: parsed });
     } catch (err: any) {
+      const cached = wineMemCache.get(scope);
+      if (cached) {
+        return scope === 'village'
+          ? res.status(200).json({ success: true, config: cached.payload })
+          : res.status(200).json({ success: true, collection: cached.payload });
+      }
       return res.status(500).json({ success: false, error: err.message });
     }
   }
 
   if (req.method === 'POST') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     try {
       const { collection, uploadImage, scope, config } = req.body || {};
 
@@ -59,6 +89,8 @@ export async function handleWineCollection(req: VercelRequest, res: VercelRespon
           console.error('[API wine-collection] Village config save error:', saveErr);
           return res.status(500).json({ success: false, error: `Village config save failed: ${saveErr.message}` });
         }
+
+        wineMemCache.set('village', { payload: villagePayload, fetchedAt: Date.now() });
 
         return res.status(200).json({
           success: true,
@@ -119,6 +151,7 @@ export async function handleWineCollection(req: VercelRequest, res: VercelRespon
           console.error('[API wine-collection] JSON save error:', saveErr);
           return res.status(500).json({ success: false, error: `JSON save failed: ${saveErr.message}` });
         }
+        wineMemCache.set('default', { payload: collection, fetchedAt: Date.now() });
       }
 
       return res.status(200).json({

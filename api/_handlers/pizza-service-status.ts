@@ -33,14 +33,15 @@ const DEFAULT_STATUS: PizzeriaServiceStatus = {
 
 const PUBLIC_JSON_URL = 'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/site-images/pizzeria_service_status.json';
 
-// In-memory runtime cache (30s TTL) to avoid hammering Supabase Storage on every GET
+// In-memory runtime cache (5 min TTL) + Vercel Edge CDN caching to eliminate Supabase Storage log storms
 let memoryStatus: PizzeriaServiceStatus | null = null;
 let memoryStatusFetchedAt = 0;
-const SERVER_STATUS_TTL_MS = 30000;
+const SERVER_STATUS_TTL_MS = 5 * 60 * 1000;
 
-async function fetchFromStorageFresh(): Promise<PizzeriaServiceStatus | null> {
+async function fetchFromStorageFresh(force = false): Promise<PizzeriaServiceStatus | null> {
   try {
-    const res = await fetch(`${PUBLIC_JSON_URL}?_v=${Math.floor(Date.now() / 30000)}`, {
+    const cacheBucket = force ? `${Date.now()}` : `${Math.floor(Date.now() / 300000)}`;
+    const res = await fetch(`${PUBLIC_JSON_URL}?_v=${cacheBucket}`, {
       cache: 'no-store'
     });
     if (res.ok) {
@@ -58,29 +59,30 @@ async function fetchFromStorageFresh(): Promise<PizzeriaServiceStatus | null> {
 export async function handlePizzaServiceStatus(req: VercelRequest, res: VercelResponse) {
   const supabase = getSupabaseAdmin();
 
-  // Enable CORS & Disable Caching
+  // Enable CORS
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
   res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
-  res.setHeader('Surrogate-Control', 'no-store');
-  res.setHeader('CDN-Cache-Control', 'no-store');
-  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
   if (req.method === 'GET') {
+    const force = req.query.force === '1' || req.query.force === 'true';
+    if (force) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    } else {
+      res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    }
     try {
-      if (memoryStatus && Date.now() - memoryStatusFetchedAt < SERVER_STATUS_TTL_MS) {
+      if (!force && memoryStatus && Date.now() - memoryStatusFetchedAt < SERVER_STATUS_TTL_MS) {
         return res.status(200).json({ success: true, status: memoryStatus });
       }
 
-      const fresh = await fetchFromStorageFresh();
+      const fresh = await fetchFromStorageFresh(force);
       if (fresh) {
         memoryStatus = fresh;
         memoryStatusFetchedAt = Date.now();
@@ -99,6 +101,7 @@ export async function handlePizzaServiceStatus(req: VercelRequest, res: VercelRe
   }
 
   if (req.method === 'POST') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     try {
       let newStatus: Partial<PizzeriaServiceStatus> = {};
       if (typeof req.body === 'string') {
@@ -112,7 +115,7 @@ export async function handlePizzaServiceStatus(req: VercelRequest, res: VercelRe
       }
 
       // Fetch current status directly from public storage (fresh bypass) or memory
-      const fresh = await fetchFromStorageFresh();
+      const fresh = await fetchFromStorageFresh(true);
       const existingStatus: PizzeriaServiceStatus = fresh || memoryStatus || { ...DEFAULT_STATUS };
 
       const mergedStatus: PizzeriaServiceStatus = {
