@@ -24,6 +24,7 @@ import {
 } from '../services/autoContentEngine';
 import { generateFullAutoCutCampaign } from '../services/autoCutIntelligence';
 import { AutoCutReelPlayer } from './AutoCutReelPlayer';
+import { PAUSE_ACCOMMODATION_PUBLISHING } from '../config/socialPublishingFlags';
 
 export interface SchedulerChannelToggles {
   instagram: boolean;
@@ -188,64 +189,66 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
     });
 
     // 2. ORE 08:00 (CONTEMPORANEA) · 🎵 TikTok & IG Story Villaggio Koh Phayam (Alternanza V1 / CC1)
-    routinePosts.push({
-      id: `routine_tiktok_village_${dateStr}`,
-      brand: 'village',
-      platforms: ['tiktok'],
-      format: 'story',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T08:00:00`,
-      title: isCc1_0800_Village ? `CC1 Brezza del Mattino a Phayam` : `V1 TikTok Story: Risveglio Tropicale a Phayam`,
-      caption: isCc1_0800_Village
-        ? `Buongiorno da Koh Phayam! Il canto degli uccelli tropicali e il profumo del mare. 🌴🌊 #KohPhayam #ThailandLife`
-        : `Risveglio in paradiso a Koh Phayam. Amache all'ombra e natura rigogliosa. 🌴✨ #FlowerPowerVillage`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      status: 'scheduled',
-      tags: isCc1_0800_Village ? ['CC1', 'CapCut', 'TikTok', 'Manuale', 'Stories', 'tiktokStories'] : ['V1', 'TikTok', 'Manuale', 'Stories', 'tiktokStories'],
-      cta_url: 'https://flowerpowervillage.com',
-      badge: isCc1_0800_Village ? '🎬 CC1 TIKTOK STORY' : '✋ UPLOAD TIKTOK VILLAGE'
-    });
+    if (!PAUSE_ACCOMMODATION_PUBLISHING) {
+      routinePosts.push({
+        id: `routine_tiktok_village_${dateStr}`,
+        brand: 'village',
+        platforms: ['tiktok'],
+        format: 'story',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T08:00:00`,
+        title: isCc1_0800_Village ? `CC1 Brezza del Mattino a Phayam` : `V1 TikTok Story: Risveglio Tropicale a Phayam`,
+        caption: isCc1_0800_Village
+          ? `Buongiorno da Koh Phayam! Il canto degli uccelli tropicali e il profumo del mare. 🌴🌊 #KohPhayam #ThailandLife`
+          : `Risveglio in paradiso a Koh Phayam. Amache all'ombra e natura rigogliosa. 🌴✨ #FlowerPowerVillage`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        status: 'scheduled',
+        tags: isCc1_0800_Village ? ['CC1', 'CapCut', 'TikTok', 'Manuale', 'Stories', 'tiktokStories'] : ['V1', 'TikTok', 'Manuale', 'Stories', 'tiktokStories'],
+        cta_url: 'https://flowerpowervillage.com',
+        badge: isCc1_0800_Village ? '🎬 CC1 TIKTOK STORY' : '✋ UPLOAD TIKTOK VILLAGE'
+      });
 
-    // 3. ORE 08:00 (CONTEMPORANEA) · 👥 Gruppo Facebook Koh Phayam: REEL LM1 Alloggi Liberi Oggi (✋ Azione Manuale Staff via Telegram Topic 2)
-    routinePosts.push({
-      id: `routine_fb_group_alloggi_${dateStr}`,
-      brand: 'village',
-      platforms: ['facebook'],
-      format: 'reel',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T08:00:00`,
-      title: `LM1 Alloggi Liberi Oggi a Phayam: ${villageAsset.name}`,
-      caption: `🌴 ALLOGGI DISPONIBILI OGGI a Koh Phayam! Sei sull'isola o stai sbarcando al molo? ${villageAsset.name} e bungalow nel verde tropicale con sconto diretto su flowerpowervillage.com o WhatsApp: +66 (0)95.882.5573.`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      price: villageAsset.price,
-      status: 'scheduled',
-      tags: ['LM1', 'GruppiPhayam', 'Manuale', 'LastMinute', 'facebookGroup', 'reel'],
-      cta_url: villageAsset.cta_url || 'https://flowerpowervillage.com',
-      title_en: villageAsset.name,
-      badge: '🟡 GRUPPO PHAYAM ALLOGGI'
-    });
+      // 3. ORE 08:00 (CONTEMPORANEA) · 👥 Gruppo Facebook Koh Phayam: REEL LM1 Alloggi Liberi Oggi (✋ Azione Manuale Staff via Telegram Topic 2)
+      routinePosts.push({
+        id: `routine_fb_group_alloggi_${dateStr}`,
+        brand: 'village',
+        platforms: ['facebook'],
+        format: 'reel',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T08:00:00`,
+        title: `LM1 Alloggi Liberi Oggi a Phayam: ${villageAsset.name}`,
+        caption: `🌴 ALLOGGI DISPONIBILI OGGI a Koh Phayam! Sei sull'isola o stai sbarcando al molo? ${villageAsset.name} e bungalow nel verde tropicale con sconto diretto su flowerpowervillage.com o WhatsApp: +66 (0)95.882.5573.`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        price: villageAsset.price,
+        status: 'scheduled',
+        tags: ['LM1', 'GruppiPhayam', 'Manuale', 'LastMinute', 'facebookGroup', 'reel'],
+        cta_url: villageAsset.cta_url || 'https://flowerpowervillage.com',
+        title_en: villageAsset.name,
+        badge: '🟡 GRUPPO PHAYAM ALLOGGI'
+      });
 
-    // 4. ORE 09:30 · 📸 Instagram Story Mattino: Risveglio Tropicale / Brezza del Mattino (Alternanza con CC1)
-    routinePosts.push({
-      id: `routine_ig_story_morning_${dateStr}`,
-      brand: 'village',
-      platforms: ['instagram'],
-      format: 'story',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T09:30:00`,
-      title: isCc1_0930_IgStory ? `CC1 Brezza del Mattino a Phayam` : `V1 Risveglio Tropicale: ${villageAsset.name}`,
-      caption: isCc1_0930_IgStory 
-        ? `Il suono del vento tra le palme e la quiete del mattino a Koh Phayam. 🌴✨ #KohPhayam #TropicalVibes` 
-        : `Buongiorno da Flower Power Village. Colazione all'aperto circondati dal verde tropicale. #IslandLife`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      status: 'scheduled',
-      tags: isCc1_0930_IgStory ? ['CC1', 'CapCut', 'story', 'Resort', 'InstagramStory'] : ['V1', 'story', 'Resort', 'InstagramStory'],
-      cta_url: 'https://flowerpowervillage.com',
-      badge: isCc1_0930_IgStory ? '🎬 CC1 MORNING STORY' : '🌿 TROPICAL MORNING'
-    });
+      // 4. ORE 09:30 · 📸 Instagram Story Mattino: Risveglio Tropicale / Brezza del Mattino (Alternanza con CC1)
+      routinePosts.push({
+        id: `routine_ig_story_morning_${dateStr}`,
+        brand: 'village',
+        platforms: ['instagram'],
+        format: 'story',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T09:30:00`,
+        title: isCc1_0930_IgStory ? `CC1 Brezza del Mattino a Phayam` : `V1 Risveglio Tropicale: ${villageAsset.name}`,
+        caption: isCc1_0930_IgStory 
+          ? `Il suono del vento tra le palme e la quiete del mattino a Koh Phayam. 🌴✨ #KohPhayam #TropicalVibes` 
+          : `Buongiorno da Flower Power Village. Colazione all'aperto circondati dal verde tropicale. #IslandLife`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        status: 'scheduled',
+        tags: isCc1_0930_IgStory ? ['CC1', 'CapCut', 'story', 'Resort', 'InstagramStory'] : ['V1', 'story', 'Resort', 'InstagramStory'],
+        cta_url: 'https://flowerpowervillage.com',
+        badge: isCc1_0930_IgStory ? '🎬 CC1 MORNING STORY' : '🌿 TROPICAL MORNING'
+      });
+    }
 
     // 5. ORE 10:00 · 📍 Google Business Novità 4:3 (Martedì P1 Pizza / Venerdì V1 Villaggio)
     if (dayOfWeek === 2) {
@@ -266,7 +269,7 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
         cta_url: 'https://flowerpowerpizza.com?coupon=GOOGLE10',
         badge: '📍 GOOGLE 4:3 PIZZA'
       });
-    } else if (dayOfWeek === 5) {
+    } else if (dayOfWeek === 5 && !PAUSE_ACCOMMODATION_PUBLISHING) {
       routinePosts.push({
         id: `routine_google_village_${dateStr}`,
         brand: 'village',
@@ -385,26 +388,28 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
     });
 
     // 8. ORE 16:00 · 🎬 Instagram REEL: V2 Suite Tour / Relax Pomeridiano Phayam (SOLO INSTAGRAM - Alternanza con CC1)
-    routinePosts.push({
-      id: `routine_ig_afternoon_${dateStr}`,
-      brand: 'village',
-      platforms: ['instagram'],
-      format: 'reel',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T16:00:00`,
-      title: isCc1_1600_IgReel ? `CC1 CapCut Clip: Relax Koh Phayam` : `V2 Suite Tour: ${villageAsset.name}`,
-      caption: isCc1_1600_IgReel 
-        ? `Momenti di pura pace a Koh Phayam Island. Amache, brezze tropicali e natura incontaminata. #KohPhayam` 
-        : `Esplora ${villageAsset.name}. Suite ventilata nel cuore del giardino tropicale. #FlowerPowerVillage`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      price: villageAsset.price,
-      status: 'scheduled',
-      tags: isCc1_1600_IgReel ? ['CC1', 'CapCut', 'reel', 'InstagramOnly'] : ['V2', 'SuiteTour', 'reel', 'InstagramOnly'],
-      cta_url: villageAsset.cta_url || 'https://flowerpowervillage.com',
-      title_en: villageAsset.name,
-      badge: isCc1_1600_IgReel ? '🎬 CC1 RELAX REEL' : '🌿 SUITE INSTAGRAM'
-    });
+    if (!PAUSE_ACCOMMODATION_PUBLISHING) {
+      routinePosts.push({
+        id: `routine_ig_afternoon_${dateStr}`,
+        brand: 'village',
+        platforms: ['instagram'],
+        format: 'reel',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T16:00:00`,
+        title: isCc1_1600_IgReel ? `CC1 CapCut Clip: Relax Koh Phayam` : `V2 Suite Tour: ${villageAsset.name}`,
+        caption: isCc1_1600_IgReel 
+          ? `Momenti di pura pace a Koh Phayam Island. Amache, brezze tropicali e natura incontaminata. #KohPhayam` 
+          : `Esplora ${villageAsset.name}. Suite ventilata nel cuore del giardino tropicale. #FlowerPowerVillage`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        price: villageAsset.price,
+        status: 'scheduled',
+        tags: isCc1_1600_IgReel ? ['CC1', 'CapCut', 'reel', 'InstagramOnly'] : ['V2', 'SuiteTour', 'reel', 'InstagramOnly'],
+        cta_url: villageAsset.cta_url || 'https://flowerpowervillage.com',
+        title_en: villageAsset.name,
+        badge: isCc1_1600_IgReel ? '🎬 CC1 RELAX REEL' : '🌿 SUITE INSTAGRAM'
+      });
+    }
 
     // 9. ORE 17:00 (5 DI SERA) · 🎵 TikTok & IG Story Pizzeria Ranong (✋ Azione Manuale Staff via Telegram Topic 3)
     routinePosts.push({
@@ -425,24 +430,26 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
     });
 
     // 10. ORE 17:00 (CONTEMPORANEA) · 🎵 TikTok & IG Story Tramonto Villaggio (Alternanza V3 / CC1)
-    routinePosts.push({
-      id: `routine_tiktok_village_sunset_${dateStr}`,
-      brand: 'village',
-      platforms: ['tiktok'],
-      format: 'story',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T17:00:00`,
-      title: isCc1_1700_Village ? `CC1 Sunset Golden Hour: Tramonto Tropicale` : `V3 TikTok Story: Tramonto Tropicale a Phayam`,
-      caption: isCc1_1700_Village
-        ? `Il cielo che si colora di fuoco e la quiete serale sull'oceano a Koh Phayam. 🌅🌴 #KohPhayam #SunsetLovers`
-        : `Luce dorata e tramonto indimenticabile a Koh Phayam Island. 🌅🌴 #FlowerPowerVillage`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      status: 'scheduled',
-      tags: isCc1_1700_Village ? ['CC1', 'CapCut', 'TikTok', 'Manuale', 'Sunset', 'Stories', 'tiktokStories'] : ['V3', 'TikTok', 'Manuale', 'Sunset', 'Stories', 'tiktokStories'],
-      cta_url: 'https://flowerpowervillage.com',
-      badge: isCc1_1700_Village ? '🎬 CC1 TIKTOK TRAMONTO' : '✋ UPLOAD TIKTOK TRAMONTO'
-    });
+    if (!PAUSE_ACCOMMODATION_PUBLISHING) {
+      routinePosts.push({
+        id: `routine_tiktok_village_sunset_${dateStr}`,
+        brand: 'village',
+        platforms: ['tiktok'],
+        format: 'story',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T17:00:00`,
+        title: isCc1_1700_Village ? `CC1 Sunset Golden Hour: Tramonto Tropicale` : `V3 TikTok Story: Tramonto Tropicale a Phayam`,
+        caption: isCc1_1700_Village
+          ? `Il cielo che si colora di fuoco e la quiete serale sull'oceano a Koh Phayam. 🌅🌴 #KohPhayam #SunsetLovers`
+          : `Luce dorata e tramonto indimenticabile a Koh Phayam Island. 🌅🌴 #FlowerPowerVillage`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        status: 'scheduled',
+        tags: isCc1_1700_Village ? ['CC1', 'CapCut', 'TikTok', 'Manuale', 'Sunset', 'Stories', 'tiktokStories'] : ['V3', 'TikTok', 'Manuale', 'Sunset', 'Stories', 'tiktokStories'],
+        cta_url: 'https://flowerpowervillage.com',
+        badge: isCc1_1700_Village ? '🎬 CC1 TIKTOK TRAMONTO' : '✋ UPLOAD TIKTOK TRAMONTO'
+      });
+    }
 
     // 11. ORE 17:00 (CONTEMPORANEA) · 👥 Gruppo Facebook Koh Phayam: REEL R1 Ristorante & Cena (✋ Azione Manuale Staff via Telegram Topic 2)
     routinePosts.push({
@@ -464,24 +471,26 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
     });
 
     // 12. ORE 18:00 · 📸 Instagram Story Golden Hour: Sunset Phayam / CC1 Tramonto (Alternanza con CC1)
-    routinePosts.push({
-      id: `routine_ig_story_sunset_${dateStr}`,
-      brand: 'village',
-      platforms: ['instagram'],
-      format: 'story',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T18:00:00`,
-      title: isCc1_1800_IgStory ? `CC1 Sunset Golden Hour: Tramonto Tropicale` : `V3 Sunset Vibe: Luce Dorata a Phayam`,
-      caption: isCc1_1800_IgStory 
-        ? `Il cielo che si colora di fuoco e la brezza serale sull'oceano a Koh Phayam. 🌅🌴 #KohPhayam #SunsetLovers` 
-        : `Aria fresca e luce dorata tra i bungalow tropicali di Flower Power. 🌅✨ #FlowerPowerVillage`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      status: 'scheduled',
-      tags: isCc1_1800_IgStory ? ['CC1', 'CapCut', 'story', 'Sunset', 'InstagramStory'] : ['V3', 'Sunset', 'story', 'InstagramStory'],
-      cta_url: 'https://flowerpowervillage.com',
-      badge: isCc1_1800_IgStory ? '🎬 CC1 SUNSET STORY' : '🌅 GOLDEN HOUR IG'
-    });
+    if (!PAUSE_ACCOMMODATION_PUBLISHING) {
+      routinePosts.push({
+        id: `routine_ig_story_sunset_${dateStr}`,
+        brand: 'village',
+        platforms: ['instagram'],
+        format: 'story',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T18:00:00`,
+        title: isCc1_1800_IgStory ? `CC1 Sunset Golden Hour: Tramonto Tropicale` : `V3 Sunset Vibe: Luce Dorata a Phayam`,
+        caption: isCc1_1800_IgStory 
+          ? `Il cielo che si colora di fuoco e la brezza serale sull'oceano a Koh Phayam. 🌅🌴 #KohPhayam #SunsetLovers` 
+          : `Aria fresca e luce dorata tra i bungalow tropicali di Flower Power. 🌅✨ #FlowerPowerVillage`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        status: 'scheduled',
+        tags: isCc1_1800_IgStory ? ['CC1', 'CapCut', 'story', 'Sunset', 'InstagramStory'] : ['V3', 'Sunset', 'story', 'InstagramStory'],
+        cta_url: 'https://flowerpowervillage.com',
+        badge: isCc1_1800_IgStory ? '🎬 CC1 SUNSET STORY' : '🌅 GOLDEN HOUR IG'
+      });
+    }
 
     // 13. ORE 18:30 · 🎵 TikTok Feed Post Ufficiale (API Ufficiale TikTok - Disattivato di default fino ad approvazione v2)
     routinePosts.push({
@@ -566,26 +575,28 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
     });
 
     // 16. ORE 21:00 · 🌙 Instagram REEL: V3 Tropical Escape Villaggio Koh Phayam (SOLO INSTAGRAM - Alternanza con CC1)
-    routinePosts.push({
-      id: `routine_ig_night_${dateStr}`,
-      brand: 'village',
-      platforms: ['instagram'],
-      format: 'reel',
-      editorial_format: 'video_reel',
-      scheduled_for: `${dateStr}T21:00:00`,
-      title: isCc1_2100_IgReel ? `CC1 CapCut Clip: Notte Silenziosa a Phayam` : `V3 Tropical Escape Phayam: ${villageAsset.name}`,
-      caption: isCc1_2100_IgReel
-        ? `La quiete assoluta della notte a Koh Phayam Island. Suoni della giungla e brezze d'oceano. 🌴🌙 #KohPhayam`
-        : `Winter is coming in Europe... Escape to Koh Phayam Island! 🌴☀️ Wake up surrounded by tropical nature, turquoise waters and peaceful silence. Direct booking discounts on flowerpowervillage.com #KohPhayam #ThailandTravel #EscapeWinter #TropicalResort`,
-      media_url: villageAsset.image,
-      source_item_id: villageAsset.id,
-      price: villageAsset.price,
-      status: 'scheduled',
-      tags: isCc1_2100_IgReel ? ['CC1', 'CapCut', 'reel', 'NightEscape', 'InstagramOnly'] : ['V3', 'NightEscape', 'KohPhayam', 'InstagramOnly', 'reel'],
-      cta_url: 'https://flowerpowervillage.com',
-      title_en: villageAsset.name,
-      badge: isCc1_2100_IgReel ? '🎬 CC1 NIGHT REEL' : '🌙 NOTTE INSTAGRAM'
-    });
+    if (!PAUSE_ACCOMMODATION_PUBLISHING) {
+      routinePosts.push({
+        id: `routine_ig_night_${dateStr}`,
+        brand: 'village',
+        platforms: ['instagram'],
+        format: 'reel',
+        editorial_format: 'video_reel',
+        scheduled_for: `${dateStr}T21:00:00`,
+        title: isCc1_2100_IgReel ? `CC1 CapCut Clip: Notte Silenziosa a Phayam` : `V3 Tropical Escape Phayam: ${villageAsset.name}`,
+        caption: isCc1_2100_IgReel
+          ? `La quiete assoluta della notte a Koh Phayam Island. Suoni della giungla e brezze d'oceano. 🌴🌙 #KohPhayam`
+          : `Winter is coming in Europe... Escape to Koh Phayam Island! 🌴☀️ Wake up surrounded by tropical nature, turquoise waters and peaceful silence. Direct booking discounts on flowerpowervillage.com #KohPhayam #ThailandTravel #EscapeWinter #TropicalResort`,
+        media_url: villageAsset.image,
+        source_item_id: villageAsset.id,
+        price: villageAsset.price,
+        status: 'scheduled',
+        tags: isCc1_2100_IgReel ? ['CC1', 'CapCut', 'reel', 'NightEscape', 'InstagramOnly'] : ['V3', 'NightEscape', 'KohPhayam', 'InstagramOnly', 'reel'],
+        cta_url: 'https://flowerpowervillage.com',
+        title_en: villageAsset.name,
+        badge: isCc1_2100_IgReel ? '🎬 CC1 NIGHT REEL' : '🌙 NOTTE INSTAGRAM'
+      });
+    }
   }
 
   return routinePosts;
@@ -595,6 +606,18 @@ export function generateOfficialRoutineRange(startDate: Date, daysCount: number)
 export function generateOfficialMonthlyRoutine(year: number, month: number): ScheduledSocialPost[] {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   return generateOfficialRoutineRange(new Date(year, month, 1), daysInMonth);
+}
+
+// Identifica i post di routine dedicati alle sistemazioni/alloggi (escludendo categoricamente R1 Ristorante)
+export function isAccommodationRoutinePost(post: ScheduledSocialPost): boolean {
+  const tags = post.tags || [];
+  if (tags.includes('R1') || post.id.startsWith('routine_fb_group_dinner_')) {
+    return false;
+  }
+  if (tags.some((t) => t === 'V1' || t === 'V2' || t === 'V3' || t === 'LM1')) {
+    return true;
+  }
+  return post.brand === 'village';
 }
 
 // 🔄 TOP-UP ORIZZONTE: garantisce che il calendario arrivi sempre a `horizonDays` giorni da oggi.
@@ -608,10 +631,25 @@ export function extendRoutineHorizon(
   const now = new Date();
   // Inizia SEMPRE da OGGI (incluso), garantendo che la giornata odierna non sia mai vuota o cancellata
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const cleanedExisting = PAUSE_ACCOMMODATION_PUBLISHING
+    ? existing.filter((p) => {
+        const isFutureOrTodayRoutine =
+          p.id.startsWith('routine_') &&
+          p.status === 'scheduled' &&
+          String(p.scheduled_for || '').slice(0, 10) >= todayStr;
+        if (isFutureOrTodayRoutine && isAccommodationRoutinePost(p)) {
+          return false;
+        }
+        return true;
+      })
+    : existing;
+
   const generated = generateOfficialRoutineRange(today, horizonDays);
-  const existingIds = new Set(existing.map((p) => p.id));
+  const existingIds = new Set(cleanedExisting.map((p) => p.id));
   const missing = generated.filter((p) => !existingIds.has(p.id));
-  return missing.length > 0 ? [...existing, ...missing] : existing;
+  return missing.length > 0 ? [...cleanedExisting, ...missing] : cleanedExisting;
 }
 
 export function SocialCalendarView({
@@ -923,6 +961,20 @@ export function SocialCalendarView({
 
   return (
     <div className="space-y-5">
+
+      {PAUSE_ACCOMMODATION_PUBLISHING && (
+        <div className="bg-amber-950/40 border border-amber-500/40 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black uppercase tracking-wider text-[10px]">
+              ⏸️ Pausa Alloggi Attiva
+            </span>
+            <span>
+              Post, Stories e Reel delle sistemazioni (<strong className="text-white">V1, V2, V3, LM1</strong>) sono momentaneamente sospesi.{' '}
+              Restano pienamente attivi <strong className="text-emerald-300">Ristorante Flower Power Village (R1)</strong> e tutta <strong className="text-rose-300">Flower Power Pizza (P1–P3, DS)</strong>.
+            </span>
+          </div>
+        </div>
+      )}
       
       {/* 📖 AGENDA UFFICIALE DELLE SIGLE & LEGENDA COMPATTA */}
       <div className="bg-[#121826] border border-slate-800 rounded-2xl shadow-xl overflow-hidden">

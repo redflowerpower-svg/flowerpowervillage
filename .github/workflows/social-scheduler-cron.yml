@@ -21,10 +21,10 @@ name: Social Media Studio Scheduler (24/7 Serverless)
 
 on:
   schedule:
-    # 08:00 Bangkok = 01:00 UTC
+    # 08:00 Bangkok = 01:00 UTC (solo Watchdog + Pizza P1 mentre alloggi in pausa)
     - cron: '0 1 * * *'
-    # 09:30 Bangkok = 02:30 UTC
-    - cron: '30 2 * * *'
+    # [PAUSA TEMPORANEA ALLOGGI] 09:30 Bangkok = 02:30 UTC (Instagram Story V1)
+    # - cron: '30 2 * * *'
     # 10:30 Bangkok = 03:30 UTC
     - cron: '30 3 * * *'
     # 11:30 Bangkok = 04:30 UTC
@@ -35,12 +35,12 @@ on:
     - cron: '30 6 * * *'
     # 15:00 Bangkok = 08:00 UTC
     - cron: '0 8 * * *'
-    # 16:00 Bangkok = 09:00 UTC
-    - cron: '0 9 * * *'
-    # 17:00 Bangkok = 10:00 UTC
+    # [PAUSA TEMPORANEA ALLOGGI] 16:00 Bangkok = 09:00 UTC (Instagram Reel V2)
+    # - cron: '0 9 * * *'
+    # 17:00 Bangkok = 10:00 UTC (Pizza P1 + Ristorante Phayam R1; V3 alloggi in pausa)
     - cron: '0 10 * * *'
-    # 18:00 Bangkok = 11:00 UTC
-    - cron: '0 11 * * *'
+    # [PAUSA TEMPORANEA ALLOGGI] 18:00 Bangkok = 11:00 UTC (Instagram Story V3)
+    # - cron: '0 11 * * *'
     # 18:30 Bangkok = 11:30 UTC
     - cron: '30 11 * * *'
     # 19:30 Bangkok = 12:30 UTC
@@ -49,8 +49,8 @@ on:
     - cron: '0 13 * * *'
     # 20:30 Bangkok = 13:30 UTC
     - cron: '30 13 * * *'
-    # 21:00 Bangkok = 14:00 UTC
-    - cron: '0 14 * * *'
+    # [PAUSA TEMPORANEA ALLOGGI] 21:00 Bangkok = 14:00 UTC (Instagram Reel V3)
+    # - cron: '0 14 * * *'
   workflow_dispatch:
     inputs:
       slot:

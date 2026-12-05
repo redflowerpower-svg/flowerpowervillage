@@ -48,6 +48,7 @@ import { neon } from '@neondatabase/serverless';
 import {
   OFFICIAL_SLOTS,
   MAX_SLOT_ATTEMPTS,
+  PAUSE_ACCOMMODATION_PUBLISHING,
   SLOT_METADATA,
   TOPIC_KOH_PHAYAM_GROUP,
   TOPIC_TIKTOK_STORIES,
@@ -57,6 +58,8 @@ import {
   computeNextRetryHint,
   serializeRetryMeta,
   selectSlotToExecute,
+  isSlotPaused,
+  isModePaused,
   isPermanentError,
   buildDelayNoticeMessage,
   buildSubTopicNoticeMessage,
@@ -279,6 +282,8 @@ if (isPreflight) {
     if (!decision.slot) {
       if (decision.reason === 'already_completed') {
         console.log(`[preflight] 🛑 Slot ${rawSlotArg} già completato oggi a Bangkok. Skip runner.`);
+      } else if (decision.reason === 'paused_accommodation') {
+        console.log(`[preflight] ⏸️ Slot sospeso: pubblicazioni alloggi (V1/V2/V3/LM1) in pausa temporanea.`);
       } else {
         console.log(`[preflight] ℹ️ Nessuno slot attivo o in coda recovery per l'orario ${currentBk.timeStr} a Bangkok.`);
       }
@@ -296,10 +301,11 @@ if (isPreflight) {
     console.error('[preflight] Errore verifica:', err.message);
     const ghOutput = process.env.GITHUB_OUTPUT;
     const fallbackSlot = resolveScheduledSlot(rawSlotArg, currentBk);
+    const safeFallback = fallbackSlot && !isSlotPaused(fallbackSlot) ? fallbackSlot : null;
     if (ghOutput && fs.existsSync(ghOutput)) {
-      fs.appendFileSync(ghOutput, `should_run=${fallbackSlot ? 'true' : 'false'}\n`);
-      if (fallbackSlot) {
-        fs.appendFileSync(ghOutput, `target_slot=${fallbackSlot}\nattempt=1\nis_recovery=false\n`);
+      fs.appendFileSync(ghOutput, `should_run=${safeFallback ? 'true' : 'false'}\n`);
+      if (safeFallback) {
+        fs.appendFileSync(ghOutput, `target_slot=${safeFallback}\nattempt=1\nis_recovery=false\n`);
       }
     }
     process.exit(0);
@@ -2039,6 +2045,8 @@ async function run() {
     console.log(`\n======================================================`);
     if (decision.reason === 'already_completed') {
       console.log(`🛑 [IDEMPOTENCY LOCK] Slot ${rawSlotArg} già completato con successo oggi a Bangkok (${currentBk.date.toISOString().slice(0, 10)})!`);
+    } else if (decision.reason === 'paused_accommodation') {
+      console.log(`⏸️ [PAUSA TEMPORANEA ALLOGGI] Slot sospeso (${rawSlotArg || currentBk.timeStr} Bangkok): pubblicazioni alloggi V1/V2/V3/LM1 momentaneamente disattivate.`);
     } else {
       console.log(`ℹ️ [SCHEDULER A RIPOSO] Nessuno slot pianificato o in coda recovery all'orario attuale (${currentBk.timeStr} Bangkok).`);
       console.log(`Gli slot ufficiali attivi sono: ${OFFICIAL_SLOTS.join(', ')}.`);
@@ -2140,7 +2148,9 @@ async function run() {
     }
 
     // 2. Story Villaggio Koh Phayam (Topic 3: solo video + tasti)
-    if (completedItems.has('V1')) {
+    if (isModePaused('V1')) {
+      console.log('⏸️ [08:00] Item V1 saltato: pubblicazione alloggi in pausa temporanea.');
+    } else if (completedItems.has('V1')) {
       console.log('⏭️ [08:00] Item V1 già consegnato oggi: salto per evitare duplicati.');
     } else {
       try {
@@ -2165,7 +2175,9 @@ async function run() {
     }
 
     // 3. Reel Gruppo Facebook Koh Phayam: LM1 Alloggi Liberi Oggi (Topic 2: video + scheda bilingue 🇬🇧+🇹🇭)
-    if (completedItems.has('LM1')) {
+    if (isModePaused('LM1')) {
+      console.log('⏸️ [08:00] Item LM1 saltato: pubblicazione alloggi in pausa temporanea.');
+    } else if (completedItems.has('LM1')) {
       console.log('⏭️ [08:00] Item LM1 già consegnato oggi: salto per evitare duplicati.');
     } else {
       try {
@@ -2232,18 +2244,25 @@ async function run() {
     }
 
     const recoveryPrefix = currentAttempt > 1 ? `Auto-recuperato al tentativo ${currentAttempt}/${MAX_SLOT_ATTEMPTS}. ` : '';
+    if (PAUSE_ACCOMMODATION_PUBLISHING) {
+      lm1Format = 'P1';
+      lm1Title = 'Story Mattutina Pizzeria Ranong (Alloggi in pausa)';
+      lm1Details = 'Consegnata Story 9:16 P1 Pizza su Topic 3 (V1 e LM1 alloggi in pausa temporanea)';
+    }
     await sendPublishedLog({
-      brand: 'village',
-      channel: '👥 Gruppo Facebook Koh Phayam + 🎵 TikTok/IG Stories',
+      brand: PAUSE_ACCOMMODATION_PUBLISHING ? 'pizza' : 'village',
+      channel: PAUSE_ACCOMMODATION_PUBLISHING ? '🎵 TikTok/IG Stories' : '👥 Gruppo Facebook Koh Phayam + 🎵 TikTok/IG Stories',
       format: lm1Format,
       title: lm1Title,
       details: `${recoveryPrefix}${lm1Details}`
     });
 
     executedSummary = {
-      brand: 'flowerpower',
+      brand: PAUSE_ACCOMMODATION_PUBLISHING ? 'pizza' : 'flowerpower',
       title: lm1Title,
-      details: `${recoveryPrefix}Consegnate 2 Stories su Topic 3 e 1 Post Alloggi su Topic 2`
+      details: PAUSE_ACCOMMODATION_PUBLISHING
+        ? `${recoveryPrefix}Consegnata Story P1 su Topic 3 (V1/LM1 alloggi in pausa)`
+        : `${recoveryPrefix}Consegnate 2 Stories su Topic 3 e 1 Post Alloggi su Topic 2`
     };
   } else if (is0930) {
     console.log(`🌿 [09:30 BANGKOK] Slot Story Mattino — PUBBLICAZIONE INSTAGRAM STORIES V1`);
@@ -2430,7 +2449,9 @@ async function run() {
     }
 
     // 2. Story Serale Villaggio Koh Phayam (Topic 3: solo video + tasti - ZERO TRAMONTO)
-    if (completedItems.has('V3')) {
+    if (isModePaused('V3')) {
+      console.log('⏸️ [17:00] Item V3 saltato: pubblicazione alloggi in pausa temporanea.');
+    } else if (completedItems.has('V3')) {
       console.log('⏭️ [17:00] Item V3 già consegnato oggi: salto per evitare duplicati.');
     } else {
       try {
@@ -2488,17 +2509,27 @@ async function run() {
     }
 
     const recoveryPrefix = currentAttempt > 1 ? `Auto-recuperato al tentativo ${currentAttempt}/${MAX_SLOT_ATTEMPTS}. ` : '';
+    const v3Paused = isModePaused('V3');
+    const summary1700Title = v3Paused
+      ? 'Story Serale Pizza Ranong + Post Ristorante Phayam R1'
+      : 'Stories Serali Ranong & Phayam + Post Ristorante R1';
+    const summary1700Details = v3Paused
+      ? `${recoveryPrefix}Consegnata Story 9:16 P1 Pizza su Topic 3 e 1 Reel R1 Ristorante su Topic 2 (V3 alloggi in pausa temporanea)`
+      : `${recoveryPrefix}Consegnate 2 Stories 9:16 su Topic 3 (P1 Pizza + V3 Villaggio) e 1 Reel R1 Ristorante su Topic 2 con testo bilingue 🇬🇧+🇹🇭 e tasti interattivi`;
+
     await sendPublishedLog({
       brand: 'village',
       channel: '👥 Gruppo Facebook Koh Phayam + 🎵 TikTok/IG Stories',
-      format: 'R1 / P1 / V3',
-      title: 'Stories Serali Ranong & Phayam + Post Ristorante R1',
-      details: `${recoveryPrefix}Consegnate 2 Stories 9:16 su Topic 3 (P1 Pizza + V3 Villaggio) e 1 Reel R1 Ristorante su Topic 2 con testo bilingue 🇬🇧+🇹🇭 e tasti interattivi`
+      format: v3Paused ? 'R1 / P1' : 'R1 / P1 / V3',
+      title: summary1700Title,
+      details: summary1700Details
     });
     executedSummary = {
       brand: 'village',
-      title: 'Stories Serali Ranong & Phayam + Post Ristorante R1',
-      details: `${recoveryPrefix}Consegnate 2 Stories su Topic 3 e 1 Reel R1 su Topic 2`
+      title: summary1700Title,
+      details: v3Paused
+        ? `${recoveryPrefix}Consegnati P1 su Topic 3 e R1 Ristorante su Topic 2 (V3 alloggi in pausa)`
+        : `${recoveryPrefix}Consegnate 2 Stories su Topic 3 e 1 Reel R1 su Topic 2`
     };
   } else if (is1800) {
     console.log(`🌿 [18:00 BANGKOK] Slot Story Serale — PUBBLICAZIONE INSTAGRAM STORIES V3`);

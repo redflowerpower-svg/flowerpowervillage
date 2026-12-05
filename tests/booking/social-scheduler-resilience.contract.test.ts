@@ -8,6 +8,8 @@ import {
   MAX_SLOT_ATTEMPTS,
   MIN_SCENES_BY_MODE,
   OFFICIAL_SLOTS,
+  PAUSE_ACCOMMODATION_PUBLISHING,
+  PAUSED_ACCOMMODATION_SLOTS,
   RECOVERY_WINDOW_MINUTES,
   SLOT_METADATA,
   STALE_IN_PROGRESS_MINUTES,
@@ -20,7 +22,9 @@ import {
   buildSubTopicNoticeMessage,
   computeNextRetryHint,
   getSlotMaxDelayMinutes,
+  isModePaused,
   isPermanentError,
+  isSlotPaused,
   resolveFfmpegBinary,
   resolveScheduledSlot,
   selectSlotToExecute,
@@ -246,12 +250,13 @@ describe("Reparto /social — Coda Auto-Recupero (3 Tentativi & Finestra 3 Ore)"
       },
     ];
 
-    // Alle 18:00 esatte c'è lo slot corrente 18:00: ha la priorità su 17:00 in recovery
+    // Alle 18:00 esatte c'è lo slot corrente 18:00: ha la priorità su 17:00 in recovery (con pausa alloggi disattivata)
     const at1800 = selectSlotToExecute({
       rawSlot: "",
       bkTime: { hour: 18, min: 0 },
       nowMs,
       todayRows: rows,
+      pauseAccommodations: false,
     });
     assert.equal(at1800.slot, "18:00");
     assert.equal(at1800.reason, "scheduled");
@@ -645,5 +650,109 @@ describe("Reparto /social — Firewall Anti-Contaminazione Format/Brand & Isolam
     assert.equal(vaultSrc.includes("META_VILLAGE_IG_ID=17841404137072110"), true);
     assert.equal(vaultSrc.includes("17841469176521344"), false);
     assert.equal(vaultSrc.includes("17841444373676743"), false);
+  });
+});
+
+describe("Reparto /social — Pausa Temporanea Pubblicazioni Alloggi (V1/V2/V3/LM1)", () => {
+  it("mette in pausa 09:30, 16:00, 18:00 e 21:00 ma mantiene attivi Pizza, Ristorante R1 (17:00) e 08:00", () => {
+    assert.equal(PAUSE_ACCOMMODATION_PUBLISHING, true);
+    assert.deepEqual(
+      Array.from(PAUSED_ACCOMMODATION_SLOTS).sort(),
+      ["09:30", "16:00", "18:00", "21:00"]
+    );
+
+    const nowMs = Date.now();
+    const pausedChecks = [
+      { slot: "09:30", bkTime: { hour: 9, min: 30 } },
+      { slot: "16:00", bkTime: { hour: 16, min: 0 } },
+      { slot: "18:00", bkTime: { hour: 18, min: 0 } },
+      { slot: "21:00", bkTime: { hour: 21, min: 0 } },
+    ];
+
+    for (const check of pausedChecks) {
+      assert.equal(isSlotPaused(check.slot), true);
+      const explicitRes = selectSlotToExecute({
+        rawSlot: check.slot,
+        bkTime: check.bkTime,
+        nowMs,
+        todayRows: priorCompletedRows(check.slot, nowMs),
+      });
+      assert.equal(explicitRes.slot, null);
+      assert.equal(explicitRes.reason, "paused_accommodation");
+
+      const autoRes = selectSlotToExecute({
+        rawSlot: "",
+        bkTime: check.bkTime,
+        nowMs,
+        todayRows: priorCompletedRows(check.slot, nowMs),
+      });
+      assert.equal(autoRes.slot, null);
+      assert.equal(autoRes.reason, "paused_accommodation");
+    }
+
+    // Anche alle 18:00 (slot V3 in pausa), uno slot attivo precedente in recovery (17:00 P1+R1) viene recuperato
+    const recover1700At1800 = selectSlotToExecute({
+      rawSlot: "",
+      bkTime: { hour: 18, min: 0 },
+      nowMs,
+      todayRows: [
+        ...priorCompletedRows("17:00", nowMs),
+        {
+          id: 700,
+          slot: "17:00",
+          status: "retry_pending",
+          copy_text: serializeRetryMeta({ attempt: 1, pendingItems: ["R1"] }),
+          created_at: new Date(nowMs - 20 * 60_000).toISOString(),
+        },
+      ],
+    });
+    assert.equal(recover1700At1800.slot, "17:00");
+    assert.equal(recover1700At1800.reason, "recovery_queue");
+
+    // Tutti gli slot Pizza + 08:00 + 17:00 (R1 + P1) restano attivi
+    const activeSlots = [
+      { slot: "08:00", bkTime: { hour: 8, min: 0 } },
+      { slot: "10:30", bkTime: { hour: 10, min: 30 } },
+      { slot: "11:30", bkTime: { hour: 11, min: 30 } },
+      { slot: "12:30", bkTime: { hour: 12, min: 30 } },
+      { slot: "13:30", bkTime: { hour: 13, min: 30 } },
+      { slot: "15:00", bkTime: { hour: 15, min: 0 } },
+      { slot: "17:00", bkTime: { hour: 17, min: 0 } },
+      { slot: "18:30", bkTime: { hour: 18, min: 30 } },
+      { slot: "19:30", bkTime: { hour: 19, min: 30 } },
+      { slot: "20:00", bkTime: { hour: 20, min: 0 } },
+      { slot: "20:30", bkTime: { hour: 20, min: 30 } },
+    ];
+    for (const active of activeSlots) {
+      assert.equal(isSlotPaused(active.slot), false);
+      const res = selectSlotToExecute({
+        rawSlot: "",
+        bkTime: active.bkTime,
+        nowMs,
+        todayRows: priorCompletedRows(active.slot, nowMs),
+      });
+      assert.equal(res.slot, active.slot);
+      assert.equal(res.reason, "scheduled");
+    }
+
+    // Reversibilità immediata con pauseAccommodations: false
+    const resumed = selectSlotToExecute({
+      rawSlot: "",
+      bkTime: { hour: 16, min: 0 },
+      nowMs,
+      todayRows: priorCompletedRows("16:00", nowMs),
+      pauseAccommodations: false,
+    });
+    assert.equal(resumed.slot, "16:00");
+    assert.equal(resumed.reason, "scheduled");
+
+    // Modalità in pausa vs attive
+    for (const m of ["V1", "V2", "V3", "LM1"]) {
+      assert.equal(isModePaused(m), true);
+      assert.equal(isModePaused(m, false), false);
+    }
+    for (const m of ["R1", "P1", "P2", "P3", "DS"]) {
+      assert.equal(isModePaused(m), false);
+    }
   });
 });

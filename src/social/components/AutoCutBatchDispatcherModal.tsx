@@ -20,6 +20,7 @@ import { AutoCutLabMode, AutoCutTestRun } from '../services/autoCutLabEngine';
 import { StudioTopicKey, TELEGRAM_STUDIO_CONFIG } from '../config/telegramStudioConfig';
 import { dispatchPostToTelegramTopic } from '../services/telegramStudioDispatcher';
 import { generatePostCopy } from '../services/autoCutCopywriterEngine';
+import { PAUSE_ACCOMMODATION_PUBLISHING, isAccommodationModePaused } from '../config/socialPublishingFlags';
 
 export interface AutoCutBatchDispatcherModalProps {
   isOpen: boolean;
@@ -536,6 +537,11 @@ export function AutoCutBatchDispatcherModal({
                             >
                               {is43 ? '4:3' : '9:16'}
                             </span>
+                            {isAccommodationModePaused(opt.mode) && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                ⏸️ PAUSA
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] truncate opacity-90">{opt.title}</div>
                         </div>
@@ -555,6 +561,11 @@ export function AutoCutBatchDispatcherModal({
                 <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                   <Palmtree className="w-3.5 h-3.5" />
                   <span>Villaggio Koh Phayam</span>
+                  {PAUSE_ACCOMMODATION_PUBLISHING && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[9px] font-black">
+                      ⏸️ PAUSA
+                    </span>
+                  )}
                 </div>
                 <span className="text-[10px] text-emerald-400/80 font-mono">4 Opzioni</span>
               </div>
@@ -601,6 +612,11 @@ export function AutoCutBatchDispatcherModal({
                             >
                               {is43 ? '4:3' : '9:16'}
                             </span>
+                            {isAccommodationModePaused(opt.mode) && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                ⏸️ PAUSA
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] truncate opacity-90">{opt.title}</div>
                         </div>
@@ -664,6 +680,11 @@ export function AutoCutBatchDispatcherModal({
                             >
                               {is43 ? '4:3' : '9:16'}
                             </span>
+                            {isAccommodationModePaused(opt.mode) && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                ⏸️ PAUSA
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] truncate opacity-90">{opt.title}</div>
                         </div>

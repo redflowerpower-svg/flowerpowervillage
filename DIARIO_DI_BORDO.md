@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### ⏸️ [05/12/2026 - ORE 22:15] · PAUSA TEMPORANEA PUBBLICAZIONI ALLOGGI SOCIAL STUDIO (ATTIVI RISTORANTE R1 & PIZZERIA)
+- **Cosa abbiamo fatto:**
+  1. 🛑 **Sospensione Reversibile Scheduler 24/7 ([social-scheduler-core.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/social-scheduler-core.mjs), [social-scheduler-dispatch.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/social-scheduler-dispatch.mjs), [social-scheduler-cron.yml](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/.github/workflows/social-scheduler-cron.yml))**: Introdotto il flag unico `PAUSE_ACCOMMODATION_PUBLISHING = true` per mettere in pausa gli slot dedicati agli alloggi (`09:30`, `16:00`, `18:00`, `21:00`) e saltare solo gli elementi alloggi (`V1`, `LM1`, `V3`) negli slot misti `08:00` e `17:00`, mantenendo **100% attivi il Ristorante Flower Power Village (`R1`)** alle `17:00`, il controllo giornaliero alle `08:00` e tutta **Flower Power Pizza (`P1`, `P2`, `P3`, `DS`)**.
+  2. 🗓️ **Calendario & Social Studio Frontend ([socialPublishingFlags.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/social/config/socialPublishingFlags.ts), [SocialCalendarView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/social/components/SocialCalendarView.tsx), [AutoCutLabView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/social/components/AutoCutLabView.tsx), [AutoCutBatchDispatcherModal.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/social/components/AutoCutBatchDispatcherModal.tsx))**: Sospesa la generazione futura nel calendario dei blocchi alloggi (ripulendo in automatico eventuali blocchi futuri già in `localStorage`), mantenendo intatti i post di **Ristorante `R1`** e **Pizzeria**, con badge `⏸️ PAUSA` sui formati `V1/V2/V3/LM1`.
+  3. 🧪 **Test di Contratto ([social-scheduler-resilience.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/social-scheduler-resilience.contract.test.ts))**: Aggiunta la verifica automatica dello stop su `09:30/16:00/18:00/21:00`, della piena operatività di `R1` e Pizza e della reversibilità immediata.
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (in attesa di push su GitHub per aggiornare i cron cloud).
+
+---
+
 ### 🔒 [05/12/2026 - ORE 07:50] · HARD-LOCK STANZE CHIUSE SILENZIOSO + PARACADUTE MINSTAY 30 NOTTI (ZERO LOOP & ZERO SPAM TELEGRAM)
 - **Cosa abbiamo fatto:**
   1. 🛡️ **Paracadute `minStay = 30` nell'Hard-Lock ([octorate-closed-room-lock.ts](file:///d:/01%20ANTIGRAVITY/flower-power-village-com/flowerpowervillage/api/_helpers/octorate-closed-room-lock.ts))**: Aggiunta la costante `LOCKED_ROOM_FALLBACK_MINSTAY = 30` sui sigilli Madre (insieme ad `availability: 0` + `StopSell=ON`), estesa la copertura alle derivate assenti nello snapshot a 36 item e restituito `payloadItems` per il sync cache istantaneo.

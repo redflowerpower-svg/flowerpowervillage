@@ -25,6 +25,7 @@ import { AutoCutLabPlayer } from './AutoCutLabPlayer';
 import { AutoCutPostCopywriter, PostCaptionsBundle } from './AutoCutPostCopywriter';
 import { AutoCutDistributionPanel, DistributionChannelId, ChannelFormatMap } from './AutoCutDistributionPanel';
 import { AutoCutBatchDispatcherModal } from './AutoCutBatchDispatcherModal';
+import { PAUSE_ACCOMMODATION_PUBLISHING } from '../config/socialPublishingFlags';
 
 export function AutoCutLabView() {
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
@@ -443,8 +444,13 @@ export function AutoCutLabView() {
             <div className="flex items-center justify-between gap-2 mb-2 px-1">
               <div className="flex items-center gap-2">
                 <Palmtree className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
-                  Villaggio Koh Phayam
+                <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>Villaggio Koh Phayam</span>
+                  {PAUSE_ACCOMMODATION_PUBLISHING && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[9px] font-black">
+                      ⏸️ PAUSA
+                    </span>
+                  )}
                 </span>
               </div>
               <span className="text-[10px] text-emerald-400/80 font-mono">EN / Thai · Octorate</span>
@@ -534,7 +540,14 @@ export function AutoCutLabView() {
                     : 'bg-slate-950/50 text-slate-300 border-slate-800 hover:border-amber-500/50 hover:bg-slate-900'
                 }`}
               >
-                <span className="text-sm font-black tracking-tight">LM1</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-sm font-black tracking-tight">LM1</span>
+                  {PAUSE_ACCOMMODATION_PUBLISHING && (
+                    <span className="text-[9px] px-1 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40 font-bold">
+                      ⏸️ PAUSA
+                    </span>
+                  )}
+                </div>
                 <span className="text-[10px] font-semibold mt-0.5 leading-tight">Last Minute Live</span>
                 <span className="text-[9px] opacity-80 text-amber-300 font-mono">Prezzo Reale Oggi</span>
               </button>

@@ -16,6 +16,21 @@ export const OFFICIAL_SLOTS = [
   '16:00', '17:00', '18:00', '18:30', '19:30', '20:00', '20:30', '21:00'
 ];
 
+// ⏸️ SOSPENSIONE TEMPORANEA & REVERSIBILE PUBBLICAZIONI ALLOGGI (V1, V2, V3, LM1)
+// Mantiene 100% attivi Ristorante Flower Power Village (R1) e tutta Flower Power Pizza (P1, P2, P3, DS).
+// Per riattivare gli alloggi: impostare a `false` e decommentare i 4 cron in `.github/workflows/social-scheduler-cron.yml`.
+export const PAUSE_ACCOMMODATION_PUBLISHING = true;
+export const PAUSED_ACCOMMODATION_SLOTS = new Set(['09:30', '16:00', '18:00', '21:00']);
+export const PAUSED_ACCOMMODATION_MODES = new Set(['V1', 'V2', 'V3', 'LM1']);
+
+export function isSlotPaused(slot, pauseAccommodations = PAUSE_ACCOMMODATION_PUBLISHING) {
+  return Boolean(pauseAccommodations && slot && PAUSED_ACCOMMODATION_SLOTS.has(String(slot)));
+}
+
+export function isModePaused(mode, pauseAccommodations = PAUSE_ACCOMMODATION_PUBLISHING) {
+  return Boolean(pauseAccommodations && mode && PAUSED_ACCOMMODATION_MODES.has(String(mode).toUpperCase()));
+}
+
 export const MAX_SLOT_ATTEMPTS = 3;
 export const RECOVERY_WINDOW_MINUTES = 180;
 export const STALE_IN_PROGRESS_MINUTES = 18;
@@ -312,7 +327,8 @@ export function selectSlotToExecute({
   nowMs = Date.now(),
   todayRows = [],
   forceRun = false,
-  dryRun = false
+  dryRun = false,
+  pauseAccommodations = PAUSE_ACCOMMODATION_PUBLISHING
 } = {}) {
   const history = analyzeSlotHistory(todayRows, nowMs);
 
@@ -320,6 +336,9 @@ export function selectSlotToExecute({
   if (rawSlot && rawSlot !== 'auto') {
     if (!OFFICIAL_SLOTS.includes(rawSlot)) {
       return { slot: null, reason: 'invalid_slot' };
+    }
+    if (!forceRun && isSlotPaused(rawSlot, pauseAccommodations)) {
+      return { slot: null, reason: 'paused_accommodation' };
     }
     const st = history[rawSlot];
     if (!dryRun && !forceRun && st.completed) {
@@ -338,25 +357,31 @@ export function selectSlotToExecute({
   }
 
   // 2. Slot corrente nella finestra oraria programmata
+  let schedPaused = false;
   const sched = resolveScheduledSlot('', bkTime);
   if (sched) {
-    const st = history[sched];
-    if (!st.completed && !st.failedFinal && !st.activeInProgress && st.failedAttempts < MAX_SLOT_ATTEMPTS) {
-      return {
-        slot: sched,
-        reason: st.failedAttempts > 0 ? 'retry_in_window' : 'scheduled',
-        attempt: st.failedAttempts + 1,
-        isRecovery: st.failedAttempts > 0,
-        completedItems: st.completedItems,
-        lastNotice: st.lastNotice,
-        state: st
-      };
+    if (isSlotPaused(sched, pauseAccommodations)) {
+      schedPaused = true;
+    } else {
+      const st = history[sched];
+      if (!st.completed && !st.failedFinal && !st.activeInProgress && st.failedAttempts < MAX_SLOT_ATTEMPTS) {
+        return {
+          slot: sched,
+          reason: st.failedAttempts > 0 ? 'retry_in_window' : 'scheduled',
+          attempt: st.failedAttempts + 1,
+          isRecovery: st.failedAttempts > 0,
+          completedItems: st.completedItems,
+          lastNotice: st.lastNotice,
+          state: st
+        };
+      }
     }
   }
 
-  // 3. Coda di auto-recupero: slot di oggi entro 180 minuti non ancora completati
+  // 3. Coda di auto-recupero: slot di oggi entro 180 minuti non ancora completati (salta gli slot alloggi in pausa)
   const nowMins = (bkTime?.hour ?? 0) * 60 + (bkTime?.min ?? 0);
   for (const s of OFFICIAL_SLOTS) {
+    if (isSlotPaused(s, pauseAccommodations)) continue;
     const sMins = timeToMinutes(s);
     const elapsed = nowMins - sMins;
     if (elapsed > 0 && elapsed <= RECOVERY_WINDOW_MINUTES) {
@@ -376,7 +401,7 @@ export function selectSlotToExecute({
   }
 
   // 4. Nessuno slot da eseguire
-  return { slot: null, reason: 'idle' };
+  return { slot: null, reason: schedPaused ? 'paused_accommodation' : 'idle' };
 }
 
 export function isPermanentError(err) {
