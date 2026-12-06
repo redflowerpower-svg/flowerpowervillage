@@ -11,8 +11,29 @@
  *        con mirroring bidirezionale se arrivasse una prenotazione a prezzo raddoppiato.
  */
 
+import { createClient } from '@supabase/supabase-js';
 import { toThailandDateStr } from './date-formatter.js';
 import { postOctorateCalendarBulkWithRetry, parseOctorateTimestampMs } from './octorate-client.js';
+import { octorateFetch } from './octorate-fetch.js';
+
+function getMirrorFallbackSupabaseAdmin() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://gjqevgkbjkharczhikcl.supabase.co';
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  return url && key ? createClient(url, key) : null;
+}
+
+function mirrorFetch(
+  url: string,
+  init: RequestInit = {},
+  caller = 'jungle-mirror',
+  supabaseAdmin?: any
+): Promise<Response> {
+  return octorateFetch(url, init, {
+    supabaseAdmin: supabaseAdmin || getMirrorFallbackSupabaseAdmin(),
+    caller,
+    priority: 'critical'
+  });
+}
 import {
   getStandard7dDateMode,
   StandardOtaWindowConfig
@@ -361,15 +382,16 @@ async function cancelOctorateReservationDirect(
   reservationId: string,
   privateNotes: string
 ): Promise<void> {
-  const delRes = await fetch(
+  const delRes = await mirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${structureId}/${reservationId}`,
     {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-    }
+    },
+    'jungle-mirror:cancel'
   );
   if (!delRes.ok) {
-    await fetch(
+    await mirrorFetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${structureId}/${reservationId}`,
       {
         method: 'PATCH',
@@ -447,9 +469,9 @@ async function findExistingMirrorsOnTarget(params: {
   const matches: Array<{ id: string; refer: string }> = [];
   for (let page = 0; page < 5; page++) {
     const url = `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}?type=STAY&startDate=${startDate}&endDate=${endDate}&size=50&page=${page}`;
-    const res = await fetch(url, {
+    const res = await mirrorFetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-    }).catch(() => null);
+    }, 'jungle-mirror:find-existing').catch(() => null);
     if (!res || !res.ok) break;
     const json: any = await res.json().catch(() => ({}));
     const rows: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
@@ -719,9 +741,11 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
 
   if (!isCancelled && needsSourceHydration) {
     try {
-      const srcRes = await fetch(
+      const srcRes = await mirrorFetch(
         `https://api.octorate.com/connect/rest/v1/reservation/${srcStruct}/${sourceReservationId}`,
-        { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+        { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+        'jungle-mirror:hydrate-src',
+        supabaseAdmin
       ).catch(() => null);
       if (srcRes && srcRes.ok) {
         const srcData: any = await srcRes.json().catch(() => null);
@@ -784,9 +808,11 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
 
   if (existingMirrorId) {
     // Verifica se la copia esistente ha ancora stesse date, stessa villa/tariffa, ospiti, canale OTA, colore e importo allineati
-    const checkRes = await fetch(
+    const checkRes = await mirrorFetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
-      { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+      { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+      'jungle-mirror:check-existing',
+      supabaseAdmin
     ).catch(() => null);
 
     if (checkRes && checkRes.ok) {
@@ -898,7 +924,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
     totalInfants: resolvedTotalInfants
   };
 
-  let res = await fetch(
+  let res = await mirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
     {
       method: 'POST',
@@ -945,7 +971,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
     }
 
     const suffix = Date.now().toString(36).slice(-3);
-    res = await fetch(
+    res = await mirrorFetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
       {
         method: 'POST',
@@ -967,7 +993,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         `[JUNGLE MIRROR] POST su tariffa derivata ${targetProductId} rifiutato (400) per #${sourceReservationId}: fallback difensivo a Madre ${targetMotherId} per bloccare disponibilità.`
       );
       const fallbackSuffix = Date.now().toString(36).slice(-3);
-      res = await fetch(
+      res = await mirrorFetch(
         `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
         {
           method: 'POST',
@@ -1473,7 +1499,7 @@ async function postCalendarBulkBlocks(
       const chunk = waveBlocks.slice(i, i + CHUNK_SIZE);
 
       for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        const bulkRes = await fetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
+        const bulkRes = await mirrorFetch('https://api.octorate.com/connect/rest/v1/calendar/bulk', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${accessToken}`,
@@ -1524,16 +1550,14 @@ async function fetchTwin52RateSnapshot(
   const targetRateIdList = getJungleTwinRateIds(structureId);
   const targetRateIds = new Set(targetRateIdList);
   const snapshot = new Map<number, Map<string, SnapshotDay>>();
-  const { recordOctorateApiCall } = await import('./octorate-fetch.js');
 
   const prodQuery = targetRateIdList.map((id) => `product[]=${id}`).join('&');
   let page = 0;
   while (page < 4) {
     const url = `https://api.octorate.com/connect/rest/v1/calendar/${structureId}?${prodQuery}&dateFrom=${dateFrom}&dateTo=${dateTo}&size=50&page=${page}`;
-    const res = await fetch(url, {
+    const res = await mirrorFetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-    });
-    await recordOctorateApiCall(null, 'jungle-mirror:twin52-snapshot', url, !res.ok);
+    }, 'jungle-mirror:twin52-snapshot');
     if (!res.ok) {
       throw new Error(`Calendar GET failed (${structureId} page ${page}): ${res.status}`);
     }
@@ -2196,9 +2220,9 @@ async function fetchTwinActiveReservations(
 
   while (page < 10) {
     const url = `https://api.octorate.com/connect/rest/v1/reservation/${structureId}?type=STAY&startDate=${dateFrom}&endDate=${dateTo}&size=50&page=${page}`;
-    const res = await fetch(url, {
+    const res = await mirrorFetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-    });
+    }, 'jungle-mirror:list-res');
     if (!res.ok) {
       throw new Error(`Reservation GET failed (${structureId} page ${page}): ${res.status}`);
     }
@@ -2329,18 +2353,22 @@ export async function syncManualMirrorEditToCounterpart(params: {
 
   let mirrorData = mirrorBooking;
   if (!mirrorData.updateTime || !mirrorData.createTime || !mirrorData.checkin) {
-    const mRes = await fetch(
+    const mRes = await mirrorFetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${mirrorStruct}/${mirrorResId}`,
-      { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+      { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+      'jungle-mirror:sync-manual',
+      supabaseAdmin
     ).catch(() => null);
     if (mRes && mRes.ok) {
       mirrorData = await mRes.json().catch(() => mirrorBooking);
     }
   }
 
-  const origRes = await fetch(
+  const origRes = await mirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`,
-    { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+    { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+    'jungle-mirror:sync-manual',
+    supabaseAdmin
   ).catch(() => null);
 
   if (!origRes || !origRes.ok) {
@@ -2370,12 +2398,14 @@ export async function syncManualMirrorEditToCounterpart(params: {
     // Also cancel counterpart if it wasn't already cancelled
     const oStatus = String(origData?.status || '').toUpperCase().trim();
     if (oStatus !== 'CANCELLED' && oStatus !== 'CANCELED') {
-      const delOrig = await fetch(
+      const delOrig = await mirrorFetch(
         `https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`,
-        { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+        { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+        'jungle-mirror:sync-cancel',
+        supabaseAdmin
       ).catch(() => null);
       if (!delOrig || !delOrig.ok) {
-        await fetch(
+        await mirrorFetch(
           `https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`,
           {
             method: 'PATCH',
@@ -2430,7 +2460,7 @@ export async function syncManualMirrorEditToCounterpart(params: {
     ...(updatedGuests ? { guests: updatedGuests } : {})
   };
 
-  await fetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`, {
+  await mirrorFetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -2438,11 +2468,13 @@ export async function syncManualMirrorEditToCounterpart(params: {
       Accept: 'application/json'
     },
     body: JSON.stringify(patchPayload)
-  }).catch(() => null);
+  }, 'jungle-mirror:sync-patch', supabaseAdmin).catch(() => null);
 
-  const verifyOrigRes = await fetch(
+  const verifyOrigRes = await mirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`,
-    { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+    { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+    'jungle-mirror:sync-verify',
+    supabaseAdmin
   ).catch(() => null);
   const verifyOrigData: any = verifyOrigRes && verifyOrigRes.ok ? await verifyOrigRes.json().catch(() => null) : null;
   const verifiedIn = toThailandDateStr(verifyOrigData?.checkin);
@@ -2515,7 +2547,7 @@ export async function syncManualMirrorEditToCounterpart(params: {
     ...(origData.channelRefer ? { channelRefer: String(origData.channelRefer) } : {})
   };
 
-  const createRes = await fetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}`, {
+  const createRes = await mirrorFetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -2537,10 +2569,10 @@ export async function syncManualMirrorEditToCounterpart(params: {
   }
 
   // Cancella la vecchia scheda ormai sostituita e aggiorna le chiavi mappa + note mirror
-  await fetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`, {
+  await mirrorFetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-  }).catch(() => null);
+  }, 'jungle-mirror:sync-replace-del', supabaseAdmin).catch(() => null);
 
   if (supabaseAdmin) {
     const now = new Date().toISOString();

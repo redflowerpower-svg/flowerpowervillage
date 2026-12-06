@@ -529,9 +529,10 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                   bookingsData[existingIdx].check_in = newInDate;
                   bookingsData[existingIdx].check_out = newOutDate;
                 } else {
-                  const freshCRes = await fetch(
+                  const freshCRes = await octorateFetch(
                     `https://api.octorate.com/connect/rest/v1/reservation/${propRes.counterpartStructureId}/${cIdStr}`,
-                    { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } }
+                    { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+                    { supabaseAdmin, caller: 'octorate-webhook:mirror-counterpart', priority: 'critical' }
                   ).catch(() => null);
                   if (freshCRes && freshCRes.ok) {
                     const freshCData = await freshCRes.json().catch(() => null);
