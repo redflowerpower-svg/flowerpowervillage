@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔍 [06/12/2026 - ORE 12:55] · TELEMETRIA & MURO AL 100% SU `octorate-jungle-mirror.ts` (ZERO CHIAMATE FUORI CONTROLLO)
+- **Cosa abbiamo fatto:**
+  1. 📡 **Chiusura Totale Chiamate Dirette ([octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Instradate tutte le chiamate HTTP verso `api.octorate.com` tramite `mirrorFetch` / `octorateFetch` (rimosso il doppio conteggio manuale su `twin52-snapshot`), così anche tutte le operazioni di mirroring e clonazione prezzi sono al 100% conteggiate nel report Telegram e protette dal Muro Invalicabile da €5/mese.
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (verificato `tsc --noEmit`, `0` chiamate `fetch(` dirette residue).
+
+---
+
 ### 🧱 [06/12/2026 - ORE 12:40] · MURO INVALICABILE AUTOMAZIONI OCTORATE (€5,00/MESE — 20 CALL/GIORNO & 500 CALL/MESE)
 - **Cosa abbiamo fatto:**
   1. 🛑 **Tetto Invalicabile Giornaliero & Mensile ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts))**: Introdotti `DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP = 20` (€0,20/giorno) e `DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP = 500` (€5,00/mese, con decorrenza pulita da `2026-12-07` per non paralizzare dicembre dopo il picco 1–6 dic) dentro `assertWithinOctorateBudget`, con avviso Telegram dedicato `octorate_hardwall_*` (max 1/giorno). Restano **sempre esenti** i clienti paganti (`checkout-availability-guard`, creazione prenotazione) e le azioni manuali Admin (`force-refresh`, `ADMIN HARD-LOCK`, `octorate-move`).
