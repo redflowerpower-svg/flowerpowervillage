@@ -1237,24 +1237,35 @@ export function patchCalendarItemsForFreedTwinDates(params: {
 
   for (const key of affectedKeys) {
     const pairs = JUNGLE_RATE_PAIRS.filter(p => p.key === key);
+    const motherPair = pairs.find(p => p.isMother);
     let cur = checkInDate;
     let guard = 0;
 
     while (cur < checkOutDate && guard++ < 800) {
       if (!isTwinKeyOccupiedOnDate(occupied, key, cur) && !isTwinKeyLockedOnDate(closedLocks, key, cur)) {
+        const motherRateId = motherPair
+          ? (activeJungleSource === '366879' ? motherPair.fpvId : motherPair.jungleId)
+          : 0;
+        const motherDayObj = motherRateId ? dayByRateDate.get(`${motherRateId}_${cur}`) : undefined;
+        const motherNeedsReopen = motherDayObj
+          ? (Number(motherDayObj.availability ?? 0) <= 0 || motherDayObj.stopSells === true || motherDayObj.closed === true)
+          : false;
+
         for (const pair of pairs) {
           if (shouldTwinRateStayClosedOnDate(pair, cur, standardOtaContext)) continue;
           const rateId = activeJungleSource === '366879' ? pair.fpvId : pair.jungleId;
           const dayObj = dayByRateDate.get(`${rateId}_${cur}`);
 
           const curAvail = dayObj ? Number(dayObj.availability ?? 0) : 0;
-          const curClosed = dayObj ? (dayObj.stopSells === true || dayObj.closed === true) : true;
+          const curClosed = pair.isMother
+            ? (dayObj ? (dayObj.stopSells === true || dayObj.closed === true) : false)
+            : (dayObj ? (dayObj.stopSells === true || dayObj.closed === true) : motherNeedsReopen);
           const std7dOnlyCheckOut =
             Boolean(pair.isStandard7d && standardOtaContext?.config) &&
             getStandard7dDateMode(cur, standardOtaContext!.todayStr, standardOtaContext!.config) === 'only_checkout';
 
           if (pair.isMother) {
-            const needsAvail = curAvail <= 0;
+            const needsAvail = dayObj ? curAvail <= 0 : false;
             if (dayObj) {
               dayObj.availability = Math.max(1, curAvail);
               dayObj.stopSells = false;
@@ -1321,10 +1332,11 @@ export async function reopenFreedTwinDatesOnActiveStructure(params: {
   calendarItems: any[];
   closedLocks?: Array<{ roomKey: string; dateFrom: string; dateTo: string; enabled?: boolean }>;
   standardOtaContext?: StandardOtaContext | null;
-}): Promise<{ blocksSent: number }> {
+  supabaseAdmin?: any;
+}): Promise<{ blocksSent: number; blocks: CompressedBulkBlock[] }> {
   const blocks = patchCalendarItemsForFreedTwinDates(params);
   if (blocks.length === 0) {
-    return { blocksSent: 0 };
+    return { blocksSent: 0, blocks: [] };
   }
 
   const chunkSize = 250;
@@ -1341,10 +1353,10 @@ export async function reopenFreedTwinDatesOnActiveStructure(params: {
       Accept: 'application/json'
     },
     chunks,
-    { logPrefix: '[JUNGLE REOPEN]' }
+    { logPrefix: '[JUNGLE REOPEN]', supabaseAdmin: params.supabaseAdmin }
   );
 
-  return { blocksSent: blocks.length };
+  return { blocksSent: blocks.length, blocks };
 }
 
 const sleepMs = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));

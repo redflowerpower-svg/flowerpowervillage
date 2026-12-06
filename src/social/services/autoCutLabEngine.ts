@@ -1441,7 +1441,7 @@ export async function fetchLiveLastMinuteRooms(): Promise<LiveLastMinuteRoomEntr
     const dEnd = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
     const dateTo = dEnd.toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
 
-    const res = await fetch(`/api/octorate-grid?dateFrom=${today}&dateTo=${dateTo}`);
+    const res = await fetch(`/api/octorate-grid?dateFrom=${today}&dateTo=${dateTo}&cacheOnly=1`);
     if (!res.ok) throw new Error(`Octorate grid HTTP ${res.status}`);
 
     const payload = await res.json();

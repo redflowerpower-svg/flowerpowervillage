@@ -35,9 +35,42 @@ export class OctorateBudgetExceededError extends Error {
 export const OCTORATE_COST_PER_CALL_EUR = 0.01;
 // Soglia avviso soft Telegram (NON bloccante): €0,20/giorno su tutte le chiamate totali
 export const DEFAULT_OCTORATE_DAILY_CALL_CAP = 20;
-// Tetti di blocco SOLO sulle chiamate discrezionali non essenziali (bug/loop/bot)
+// Tetti di blocco sulle chiamate discrezionali non essenziali (bug/loop/bot)
 export const DEFAULT_OCTORATE_DISCRETIONARY_LOW_CAP = 8; // €0,08/giorno
 export const DEFAULT_OCTORATE_DISCRETIONARY_NORMAL_CAP = 15; // €0,15/giorno
+// 🧱 MURO INVALICABILE AUTOMAZIONI (garantisce budget <= €5,00/mese = 500 call/mese):
+// Blocca TUTTE le automazioni (Sentinel, Webhook, Bulk, MinStay, Reopen, Hard-Lock) oltre soglia,
+// lasciando SEMPRE attivi solo i clienti reali paganti (checkout + creazione prenotazione) e azioni manuali Admin.
+export const DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP = 20; // €0,20/giorno
+export const DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP = 500; // €5,00/mese
+export const OCTORATE_MONTHLY_CAP_EFFECTIVE_FROM = '2026-12-07';
+
+const NEVER_BLOCK_CUSTOMER_CALLERS = [
+  'checkout-availability-guard',
+  'octorate-book',
+  'create-reservation',
+  'confirm-booking',
+  'ksher',
+  'stripe',
+  'octorate-move',
+  'force-refresh',
+  'admin hard-lock',
+  'enrich-emails'
+];
+
+export function isCustomerOrManualOctorateCaller(caller: string): boolean {
+  const c = String(caller || '').toLowerCase().trim();
+  return NEVER_BLOCK_CUSTOMER_CALLERS.some((prefix) => c.includes(prefix));
+}
+
+export function getOctorateAutomationHardCaps(): { daily: number; monthly: number } {
+  const dailyRaw = Number(process.env.OCTORATE_AUTOMATION_DAILY_CAP ?? DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP);
+  const monthlyRaw = Number(process.env.OCTORATE_AUTOMATION_MONTHLY_CAP ?? DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP);
+  return {
+    daily: Number.isFinite(dailyRaw) && dailyRaw > 0 ? Math.floor(dailyRaw) : DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP,
+    monthly: Number.isFinite(monthlyRaw) && monthlyRaw > 0 ? Math.floor(monthlyRaw) : DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP
+  };
+}
 
 const CRITICAL_CALLER_PREFIXES = [
   'octorate-webhook',
@@ -70,12 +103,17 @@ export function getOctorateDiscretionaryCaps(): { low: number; normal: number } 
   };
 }
 
-// Cache in-memory del conteggio giornaliero (totale + discrezionali separati)
+// Cache in-memory del conteggio giornaliero e mensile (totale + discrezionali separati)
 let cachedDailyCountDate = '';
 let cachedDailyCountValue = 0;
 let cachedDailyDiscretionaryValue = 0;
 let cachedDailyCountFetchedAtMs = 0;
 const DAILY_COUNT_REFRESH_MS = 20_000;
+
+let cachedMonthlyKey = '';
+let cachedMonthlyCountValue = 0;
+let cachedMonthlyFetchedAtMs = 0;
+const MONTHLY_COUNT_REFRESH_MS = 60_000;
 
 export function getThailandTodayISO(now: Date = new Date()): string {
   try {
@@ -164,6 +202,45 @@ export async function getTodayOctorateUsageSplit(
 }
 
 /**
+ * Restituisce il conteggio mensile di chiamate Octorate dal max(1° del mese, OCTORATE_MONTHLY_CAP_EFFECTIVE_FROM).
+ */
+export async function getMonthlyOctorateCallCount(supabaseAdmin: any, forceRefresh = false): Promise<number> {
+  const today = getThailandTodayISO();
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const effectiveFrom = monthStart > OCTORATE_MONTHLY_CAP_EFFECTIVE_FROM ? monthStart : OCTORATE_MONTHLY_CAP_EFFECTIVE_FROM;
+  if (today < effectiveFrom) return 0;
+
+  const key = `${effectiveFrom}_${today}`;
+  if (!forceRefresh && cachedMonthlyKey === key && Date.now() - cachedMonthlyFetchedAtMs < MONTHLY_COUNT_REFRESH_MS) {
+    return cachedMonthlyCountValue;
+  }
+
+  if (!supabaseAdmin) {
+    return cachedMonthlyKey === key ? cachedMonthlyCountValue : 0;
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('octorate_api_usage')
+      .select('calls_count')
+      .gte('usage_date', effectiveFrom)
+      .lte('usage_date', today);
+
+    if (!error && Array.isArray(data)) {
+      const total = data.reduce((sum: number, r: any) => sum + Number(r?.calls_count || 0), 0);
+      cachedMonthlyKey = key;
+      cachedMonthlyCountValue = total;
+      cachedMonthlyFetchedAtMs = Date.now();
+      return total;
+    }
+  } catch {
+    // non bloccante
+  }
+
+  return cachedMonthlyKey === key ? cachedMonthlyCountValue : 0;
+}
+
+/**
  * Restituisce il numero totale di chiamate Octorate già effettuate oggi (fuso Thailandia).
  */
 export async function getTodayOctorateCallCount(supabaseAdmin: any, forceRefresh = false): Promise<number> {
@@ -230,6 +307,9 @@ export async function recordOctorateApiCall(
     cachedDailyCountValue = 1;
     cachedDailyDiscretionaryValue = isDiscretionary ? 1 : 0;
     cachedDailyCountFetchedAtMs = Date.now();
+  }
+  if (cachedMonthlyKey && cachedMonthlyKey.endsWith(`_${today}`)) {
+    cachedMonthlyCountValue += 1;
   }
 
   if (!supabaseAdmin) return;
@@ -310,20 +390,78 @@ async function notifyCircuitBreakerOncePerDay(
   }
 }
 
+async function notifyHardWallOncePerDay(
+  supabaseAdmin: any,
+  reason: 'daily' | 'monthly',
+  currentCalls: number,
+  cap: number,
+  caller: string
+): Promise<void> {
+  const today = getThailandTodayISO();
+  const lockKey = `octorate_hardwall_${reason}_${today}`;
+  try {
+    if (supabaseAdmin) {
+      const { data: existing } = await supabaseAdmin
+        .from('octorate_cache_store')
+        .select('key')
+        .eq('key', lockKey)
+        .maybeSingle();
+      if (existing) return;
+
+      await supabaseAdmin.from('octorate_cache_store').upsert({
+        key: lockKey,
+        payload: { reason, currentCalls, cap, caller, alertedAt: new Date().toISOString() },
+        updated_at: new Date().toISOString()
+      });
+    }
+
+    const label = reason === 'monthly' ? 'MENSILE (€5,00)' : 'GIORNALIERO (€0,20)';
+    await sendDepartmentTelegramMessage(
+      'village',
+      `🧱 <b>[MURO INVALICABILE OCTORATE ATTIVO — ${label}]</b>\n` +
+      `📊 Raggiunte <b>${currentCalls}/${cap}</b> chiamate (<b>€${(currentCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)}</b>).\n` +
+      `🛑 Tutte le automazioni (<code>${caller}</code>, webhook, Sentinel, bulk) sono state <b>fermate automaticamente</b> per proteggere il budget di €5/mese.\n` +
+      `✅ Il sito continua a rispondere dalla <b>Cache Supabase</b> e il checkout dei clienti paganti resta sempre attivo.`,
+      { topic: 'ALERTS_OVERBOOKING', isCritical: true }
+    );
+  } catch {
+    // non bloccante
+  }
+}
+
 /**
- * Controlla il Circuit Breaker SOLO sulle chiamate discrezionali non essenziali (`low` / `normal`).
- * Le chiamate `critical` (checkout cliente, webhook OTA, Jungle Mirror, Sentinel, Sync Live) non vengono MAI bloccate.
+ * Controlla:
+ * 1) Muro Invalicabile Automazioni (20 call/giorno e 500 call/mese = €5,00) su TUTTE le automazioni
+ *    (inclusi webhook, Sentinel, MinStay, Reopen, Bulk), lasciando sempre liberi SOLO checkout clienti paganti e azioni manuali Admin.
+ * 2) Circuit Breaker discrezionale (8 low / 15 normal) sulle chiamate non critiche.
  */
 export async function assertWithinOctorateBudget(
   supabaseAdmin: any,
   caller: string,
   priority: OctorateCallPriority = 'normal'
 ): Promise<void> {
+  // Clienti reali che pagano sul sito + azioni manuali esplicite Admin non vengono MAI bloccati
+  if (isCustomerOrManualOctorateCaller(caller)) return;
+
+  const hardCaps = getOctorateAutomationHardCaps();
+  const { totalCalls, discretionaryCalls } = await getTodayOctorateUsageSplit(supabaseAdmin);
+
+  // 1A. Muro Invalicabile Giornaliero Automazioni (default 20 call/giorno = €0,20)
+  if (totalCalls >= hardCaps.daily) {
+    await notifyHardWallOncePerDay(supabaseAdmin, 'daily', totalCalls, hardCaps.daily, caller);
+    throw new OctorateBudgetExceededError(totalCalls, hardCaps.daily, caller);
+  }
+
+  // 1B. Muro Invalicabile Mensile Automazioni (default 500 call/mese = €5,00)
+  const monthlyCalls = await getMonthlyOctorateCallCount(supabaseAdmin);
+  if (monthlyCalls >= hardCaps.monthly) {
+    await notifyHardWallOncePerDay(supabaseAdmin, 'monthly', monthlyCalls, hardCaps.monthly, caller);
+    throw new OctorateBudgetExceededError(monthlyCalls, hardCaps.monthly, caller);
+  }
+
   if (priority === 'critical') return;
 
   const caps = getOctorateDiscretionaryCaps();
-  const { discretionaryCalls } = await getTodayOctorateUsageSplit(supabaseAdmin);
-
   const effectiveCap = priority === 'low' ? caps.low : caps.normal;
   if (discretionaryCalls >= effectiveCap) {
     await notifyCircuitBreakerOncePerDay(supabaseAdmin, discretionaryCalls, effectiveCap, caller);

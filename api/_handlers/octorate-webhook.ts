@@ -239,7 +239,8 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
       }
       // 🔄 LAYER 2.5 COALESCING / DEDUP (0 chiamate Octorate):
       //  a) Per RESERVATION_CREATED: dedup 24 ore (Octorate spesso ritenta lo stesso CREATED 10-15 min dopo!)
-      //  b) Per altri eventi: raggruppa raffiche per ID + categoria (CANCEL vs ACTIVE) entro 60s
+      //  b) Per CANCEL/DELETE/VOID: dedup 24 ore (una cancellazione va gestita 1 sola volta, stop rimbalzi a €0,00)
+      //  c) Per altri eventi: raggruppa raffiche per ID + categoria ACTIVE entro 60s
       if (earlyTargetResId) {
         if (upperEventType === 'RESERVATION_CREATED' || upperEventType === 'BOOKING_CREATED') {
           const isCreatedDup = await isDuplicateWebhookEvent(supabaseAdmin, `created_${earlyTargetResId}`, 24 * 3600);
@@ -257,6 +258,19 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
         const dedupCategory = upperEventType.includes('CANCEL') || upperEventType.includes('DELETE') || upperEventType.includes('VOID')
           ? 'CANCEL'
           : 'ACTIVE';
+        if (dedupCategory === 'CANCEL') {
+          const isCancelledDup = await isDuplicateWebhookEvent(supabaseAdmin, `cancelled_${earlyTargetResId}`, 24 * 3600);
+          if (isCancelledDup) {
+            console.log(`[OCTORATE WEBHOOK 24/7] Dedup 24h CANCEL: #${earlyTargetResId} (${eventType}) già gestita -> 0 chiamate Octorate.`);
+            return res.status(200).json({
+              received: true,
+              skipped: 'duplicate_reservation_cancelled_24h',
+              reservationId: String(earlyTargetResId),
+              eventType,
+              timestamp: new Date().toISOString()
+            });
+          }
+        }
         const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${dedupCategory}`, 60);
         if (isDup) {
           console.log(`[OCTORATE WEBHOOK 24/7] Coalescing 60s: duplicato #${earlyTargetResId} (${eventType} -> ${dedupCategory}) ignorato -> 0 chiamate Octorate.`);
@@ -348,9 +362,16 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             (eventPayload?.accommodation?.id ? String(eventPayload.accommodation.id) : '') ||
             (hintedProd ? getOctorateStructureByRoomId(hintedProd).id : '');
 
+          let activeStructsForLookup = ALL_OCTORATE_STRUCTURE_IDS;
+          if (!hintedStruct) {
+            const { activeSource } = await getActiveJungleSourceWithMeta(supabaseAdmin);
+            activeStructsForLookup = ALL_OCTORATE_STRUCTURE_IDS.filter(
+              (s) => s !== '807324' || activeSource === '807324'
+            );
+          }
           const structsToTry = hintedStruct
-            ? [hintedStruct, ...ALL_OCTORATE_STRUCTURE_IDS.filter(s => s !== hintedStruct)]
-            : ALL_OCTORATE_STRUCTURE_IDS;
+            ? [hintedStruct, ...ALL_OCTORATE_STRUCTURE_IDS.filter(s => s !== hintedStruct && s !== '807324')]
+            : activeStructsForLookup;
 
           try {
             for (const sId of structsToTry) {
@@ -412,6 +433,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           };
 
           const existingIdx = bookingsData.findIndex(b => String(b?.id || '') === tId);
+          const prevCachedBooking = existingIdx >= 0 ? bookingsData[existingIdx] : null;
           if (existingIdx >= 0) {
             bookingsData[existingIdx] = { ...bookingsData[existingIdx], ...normalizedEntry };
           } else {
@@ -419,6 +441,26 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           }
 
           await upsertBookingInMasterCache(supabaseAdmin, normalizedEntry, `webhook:${eventType}`);
+
+          // 🔍 State Fingerprint (0 chiamate extra): se un CHANGE/UPDATE non cambia stato, check-in, check-out né camera, esci subito
+          if (!isCreateOnlyEvent && tStatusNorm !== 'cancelled' && prevCachedBooking && tIn.length === 10 && tOut.length === 10 && tProd) {
+            const prevIn = toThailandDateStr(prevCachedBooking.check_in || prevCachedBooking.checkin || prevCachedBooking.checkIn || prevCachedBooking.startDate);
+            const prevOut = toThailandDateStr(prevCachedBooking.check_out || prevCachedBooking.checkout || prevCachedBooking.checkOut || prevCachedBooking.endDate);
+            const prevProd = String(prevCachedBooking.product || prevCachedBooking.room_id || prevCachedBooking.accommodation_id || prevCachedBooking.pmsProduct || '');
+            const prevStatusRaw = String(prevCachedBooking.status || '').toUpperCase().trim();
+            const prevStatusNorm = ['CANCELLED', 'CANCELED', 'DELETED', 'VOID', 'REJECTED'].includes(prevStatusRaw) ? 'cancelled' : 'confirmed';
+
+            if (prevIn === tIn && prevOut === tOut && prevProd === tProd && prevStatusNorm === tStatusNorm) {
+              console.log(`[OCTORATE WEBHOOK 24/7] No-op State Fingerprint: #${tId} (${eventType}) senza cambi di stato/date/camera -> 0 chiamate Octorate.`);
+              return res.status(200).json({
+                received: true,
+                skipped: 'unchanged_reservation_state_zero_cost',
+                reservationId: tId,
+                eventType,
+                timestamp: new Date().toISOString()
+              });
+            }
+          }
         }
 
         // 🔄 LAYER 3 ANTI-LOOP / SYNC BIDIREZIONALE: se la prenotazione è [MIRROR_SYNC], ignora eco recenti o creazioni, ma propaga modifiche/cancellazioni manuali
@@ -681,27 +723,72 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               patchTo = dTo.toISOString().slice(0, 10);
             }
 
+            // 🛡️ Paracadute giornaliero Anti-Tempesta per targeted-cal (evita rimbalzi > tetto giornaliero)
+            const MAX_DAILY_WEBHOOK_CAL = Number(process.env.OCTORATE_WEBHOOK_DAILY_CAL_CAP || 30);
+            const guardKey = `wh_cal_guard_${todayISO}`;
+            let guardBlocked = false;
+            try {
+              const { data: gData } = await supabaseAdmin
+                .from('octorate_cache_store')
+                .select('payload')
+                .eq('key', guardKey)
+                .maybeSingle();
+              const guardCount = Number(gData?.payload?.count || 0);
+              if (guardCount >= MAX_DAILY_WEBHOOK_CAL) {
+                guardBlocked = true;
+                console.warn(`[OCTORATE WEBHOOK 24/7] 🛡️ Paracadute Anti-Tempesta attivo (${guardCount}/${MAX_DAILY_WEBHOOK_CAL} targeted-cal oggi) -> salto chiamate Octorate e uso cache Supabase.`);
+                if (!gData?.payload?.alerted) {
+                  await supabaseAdmin.from('octorate_cache_store').upsert({
+                    key: guardKey,
+                    payload: { count: guardCount, alerted: true, updatedAt: new Date().toISOString() },
+                    updated_at: new Date().toISOString()
+                  });
+                  await sendDepartmentTelegramMessage(
+                    'village',
+                    `🛡️ <b>[PARACADUTE WEBHOOK OCTORATE ATTIVO]</b>\n` +
+                    `📊 Raggiunto il tetto giornaliero di <b>${guardCount}/${MAX_DAILY_WEBHOOK_CAL}</b> letture calendario da webhook.\n` +
+                    `⏸️ Eventuali nuovi webhook oggi useranno la <b>Cache Supabase</b> a €0,00 (prenotazioni reali e specchi restano attivi).`,
+                    { topic: 'ALERTS_OVERBOOKING', isCritical: true }
+                  );
+                }
+              } else {
+                await supabaseAdmin.from('octorate_cache_store').upsert({
+                  key: guardKey,
+                  payload: {
+                    count: guardCount + targetIdsByStruct.size,
+                    alerted: Boolean(gData?.payload?.alerted),
+                    updatedAt: new Date().toISOString()
+                  },
+                  updated_at: new Date().toISOString()
+                });
+              }
+            } catch (guardErr) {
+              console.warn('[OCTORATE WEBHOOK] Anti-tempesta guard warning:', guardErr);
+            }
+
             const freshlyFetchedItems: any[] = [];
-            for (const [sId, idSet] of targetIdsByStruct.entries()) {
-              const prodQuery = Array.from(idSet).map(id => `product[]=${id}`).join('&');
-              const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?${prodQuery}&dateFrom=${patchFrom}&dateTo=${patchTo}&size=50&page=0`;
-              const calRes = await octorateFetch(
-                calUrl,
-                {
-                  headers: {
-                    'Authorization': `Bearer ${accessToken}`,
-                    ...(clientId ? { 'Octorate-Api-Key': clientId } : {}),
-                    'Accept': 'application/json'
+            if (!guardBlocked) {
+              for (const [sId, idSet] of targetIdsByStruct.entries()) {
+                const prodQuery = Array.from(idSet).map(id => `product[]=${id}`).join('&');
+                const calUrl = `https://api.octorate.com/connect/rest/v1/calendar/${sId}?${prodQuery}&dateFrom=${patchFrom}&dateTo=${patchTo}&size=50&page=0`;
+                const calRes = await octorateFetch(
+                  calUrl,
+                  {
+                    headers: {
+                      'Authorization': `Bearer ${accessToken}`,
+                      ...(clientId ? { 'Octorate-Api-Key': clientId } : {}),
+                      'Accept': 'application/json'
+                    }
+                  },
+                  { supabaseAdmin, caller: 'octorate-webhook:targeted-cal', priority: 'critical' }
+                );
+                if (calRes.ok) {
+                  const calJson = await calRes.json();
+                  const pageItems = calJson && Array.isArray(calJson.data) ? calJson.data : (Array.isArray(calJson) ? calJson : []);
+                  for (const item of pageItems) {
+                    item._structureId = sId;
+                    freshlyFetchedItems.push(item);
                   }
-                },
-                { supabaseAdmin, caller: 'octorate-webhook:targeted-cal', priority: 'critical' }
-              );
-              if (calRes.ok) {
-                const calJson = await calRes.json();
-                const pageItems = calJson && Array.isArray(calJson.data) ? calJson.data : (Array.isArray(calJson) ? calJson : []);
-                for (const item of pageItems) {
-                  item._structureId = sId;
-                  freshlyFetchedItems.push(item);
                 }
               }
             }
@@ -747,24 +834,34 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
         const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
         const activeLocks = closedLocks.filter(l => l.enabled !== false);
 
-        // 🔓 Dopo cancellazione su villa gemella: riapre le date liberate sulla struttura attiva e patcha calendarItems in memoria a latenza zero
+        // 🔓 Dopo cancellazione su villa gemella: riapre le date liberate sulla struttura attiva (una tantum 24h) e aggiorna cache Supabase
         if (earlyCancelledTwin && calendarItems.length > 0) {
           try {
-            const reopenRes = await reopenFreedTwinDatesOnActiveStructure({
-              accessToken,
-              clientId,
-              activeJungleSource,
-              twinKey: earlyCancelledTwin.twinKey,
-              checkInDate: earlyCancelledTwin.checkIn,
-              checkOutDate: earlyCancelledTwin.checkOut,
-              nonMirrorBookings,
-              calendarItems,
-              closedLocks,
-              standardOtaContext: { todayStr: todayISO, config: standardOtaConfig }
-            });
-            if (reopenRes.blocksSent > 0) {
-              clearOctorateGridCache();
-              console.log(`[OCTORATE WEBHOOK 24/7] 🔓 Riaperti ${reopenRes.blocksSent} blocchi su ${activeJungleSource} per ${earlyCancelledTwin.twinKey} (${earlyCancelledTwin.checkIn} -> ${earlyCancelledTwin.checkOut})`);
+            const reopenDedupId = String(preResolvedTargetBooking?.id || earlyTargetResId || `${earlyCancelledTwin.twinKey}_${earlyCancelledTwin.checkIn}`);
+            const alreadyReopened = await isDuplicateWebhookEvent(supabaseAdmin, `jungle_reopen_${reopenDedupId}`, 24 * 3600);
+            if (alreadyReopened) {
+              console.log(`[OCTORATE WEBHOOK 24/7] 🔓 JUNGLE REOPEN già eseguito nelle ultime 24h per #${reopenDedupId} -> 0 chiamate Octorate.`);
+            } else {
+              const reopenRes = await reopenFreedTwinDatesOnActiveStructure({
+                accessToken,
+                clientId,
+                activeJungleSource,
+                twinKey: earlyCancelledTwin.twinKey,
+                checkInDate: earlyCancelledTwin.checkIn,
+                checkOutDate: earlyCancelledTwin.checkOut,
+                nonMirrorBookings,
+                calendarItems,
+                closedLocks,
+                standardOtaContext: { todayStr: todayISO, config: standardOtaConfig },
+                supabaseAdmin
+              });
+              if (reopenRes.blocksSent > 0) {
+                if (reopenRes.blocks.length > 0) {
+                  await applyBulkPatchToGridCache(supabaseAdmin, reopenRes.blocks, 'webhook-jungle-reopen');
+                }
+                clearOctorateGridCache();
+                console.log(`[OCTORATE WEBHOOK 24/7] 🔓 Riaperti ${reopenRes.blocksSent} blocchi su ${activeJungleSource} per ${earlyCancelledTwin.twinKey} (${earlyCancelledTwin.checkIn} -> ${earlyCancelledTwin.checkOut})`);
+              }
             }
           } catch (reopenErr) {
             console.warn('[OCTORATE WEBHOOK 24/7] Reopen twin dates warning (non-blocking):', reopenErr);

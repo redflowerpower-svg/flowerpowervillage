@@ -601,7 +601,9 @@ export async function handleOctorateGrid(req: VercelRequest, res: VercelResponse
   const requestedStructure = (req.query.structureId as string) || (req.query.resortId as string) || '';
   // NOTA COSTI: `nocache=1` legacy viene intenzionalmente ignorato per non bruciare €0,17 a ricerca pubblica.
   // Solo `?forceRefresh=1` (pulsante esplicito Admin) forza una chiamata live mirata verso Octorate.
+  // `?cacheOnly=1` (es. Social Studio LM1) forza la lettura 100% da Cache Supabase senza mai chiamare Octorate.
   const forceRefresh = req.query.forceRefresh === '1' || req.query.forceRefresh === 'true';
+  const cacheOnly = !forceRefresh && (req.query.cacheOnly === '1' || req.query.cacheOnly === 'true');
 
   if (!dateTo) {
     return res.status(400).json({ error: 'Missing dateTo query parameter' });
@@ -625,16 +627,31 @@ export async function handleOctorateGrid(req: VercelRequest, res: VercelResponse
       const sbCached = await readCacheRow<MasterGridCachePayload>(supabaseAdmin, CACHE_KEY_GRID_MASTER);
       const seasonBounds = getDefaultSeasonRange();
       // Protezione anti-bot: se la cache esiste e copre la finestra richiesta, OPPURE la richiesta è oltre la fine stagione
-      // (date chiuse perpetuamente post-stagione), servi direttamente dalla cache senza mai chiamare Octorate!
+      // (date chiuse perpetuamente post-stagione), OPPURE il chiamante ha chiesto `cacheOnly=1`, servi dalla cache a €0,00!
       const isOutOfSeasonQuery = dateFrom > seasonBounds.dateTo || (dateTo > seasonBounds.dateTo && sbCached?.payload?.dateTo === seasonBounds.dateTo);
-      if (sbCached?.payload && (doesSnapshotCoverRange(sbCached.payload, dateFrom, dateTo) || isOutOfSeasonQuery)) {
+      if (sbCached?.payload && (cacheOnly || doesSnapshotCoverRange(sbCached.payload, dateFrom, dateTo) || isOutOfSeasonQuery)) {
         const sliced = {
           ...sliceGridPayloadForRange(sbCached.payload, dateFrom, dateTo),
           cached: true,
+          cacheOnly: cacheOnly || undefined,
           cacheUpdatedAt: sbCached.updatedAt
         };
         gridCache.set(cacheKey, { timestamp: Date.now(), payload: sliced });
         return res.status(200).json(sliced);
+      }
+      if (cacheOnly) {
+        return res.status(200).json({
+          success: true,
+          dateFrom,
+          dateTo,
+          data: [],
+          grid: [],
+          beGrid: [],
+          standbyTwins: [],
+          totalFetched: 0,
+          cached: true,
+          cacheOnly: true
+        });
       }
     }
   }
@@ -651,7 +668,7 @@ export async function handleOctorateGrid(req: VercelRequest, res: VercelResponse
       dateTo: fetchTo,
       caller: forceRefresh ? 'octorate-grid:force-refresh' : 'octorate-grid:warmup',
       priority: forceRefresh ? 'critical' : 'low',
-      includeStandbyMothers: true,
+      includeStandbyMothers: forceRefresh,
       includeFakeBungalows: false,
       requestedStructure: requestedStructure || undefined
     });
