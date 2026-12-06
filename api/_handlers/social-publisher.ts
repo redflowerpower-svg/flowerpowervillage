@@ -1439,7 +1439,8 @@ export async function handleSocialPublisher(req: VercelRequest, res: VercelRespo
         dishes = [],
         dishDetails = [],
         season = '',
-        weather = null
+        weather = null,
+        forceRefresh = false
       } = body;
 
       const isPizza = brand === 'pizza';
@@ -1452,6 +1453,27 @@ export async function handleSocialPublisher(req: VercelRequest, res: VercelRespo
       const thaiDate = new Date(utc + (3600000 * 7));
       const thaiDayOfWeek = thaiDate.getDay(); // 0: Dom, 1: Lun, ... 5: Ven, 6: Sab
       const thaiHours = thaiDate.getHours();
+      const todayThaiISO = thaiDate.toISOString().slice(0, 10);
+
+      // 💾 Daily AI Cache (1 sola chiamata DeepSeek al giorno per brand/formato, salvo forceRefresh manuale)
+      const dailyCopyCacheKey = `social_daily_copy_${todayThaiISO}_${String(brand).toLowerCase()}_${String(mode).toUpperCase()}`;
+      if (!forceRefresh) {
+        try {
+          const cachedCopyRow = await getSocialConfig(dailyCopyCacheKey);
+          if (cachedCopyRow?.bot_token) {
+            const cachedData = JSON.parse(cachedCopyRow.bot_token);
+            if (cachedData && cachedData.thaiContent && cachedData.englishContent) {
+              return res.status(200).json({
+                success: true,
+                cached: true,
+                data: cachedData
+              });
+            }
+          }
+        } catch (cacheReadErr) {
+          console.warn('[social-publisher] Daily AI copy cache read warning:', cacheReadErr);
+        }
+      }
 
       const daysContext = [
         { it: 'Domenica', th: 'วันอาทิตย์', angle: 'Domenica di puro relax e ricarica: zero stress, comfort food sul divano prima di ricominciare la settimana.' },
@@ -1814,15 +1836,21 @@ Rispondi ESCLUSIVAMENTE con un JSON valido con questa struttura esatta:
         englishContent = `${englishContent}\n\n${pLabel}`;
       }
 
+      const responsePayload = {
+        ...parsed,
+        thaiContent,
+        englishContent,
+        promptSent: prompt,
+        usage: aiData?.usage || null
+      };
+
+      // Salva in Daily AI Cache (Neon / Social DB) per riuso 0-call per il resto della giornata
+      await upsertSocialConfig(dailyCopyCacheKey, todayThaiISO, JSON.stringify(responsePayload)).catch(() => {});
+
       return res.status(200).json({ 
         success: true, 
-        data: {
-          ...parsed,
-          thaiContent,
-          englishContent,
-          promptSent: prompt,
-          usage: aiData?.usage || null
-        } 
+        cached: false,
+        data: responsePayload
       });
     } catch (err: any) {
       console.error('[social-publisher] DeepSeek AI copy generation error:', err);

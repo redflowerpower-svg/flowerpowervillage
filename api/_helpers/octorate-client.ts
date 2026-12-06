@@ -5,7 +5,11 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { recordOctorateApiCall } from './octorate-fetch.js';
+import {
+  assertWithinOctorateBudget,
+  OctorateBudgetExceededError,
+  recordOctorateApiCall
+} from './octorate-fetch.js';
 
 function getFallbackSupabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://gjqevgkbjkharczhikcl.supabase.co';
@@ -38,10 +42,23 @@ export async function postOctorateCalendarBulkWithRetry(
   let lastStatus = 200;
   let succeededItems = 0;
 
+  const callerLabel = logPrefix.replace(/[\[\]]/g, '').trim() || 'calendar-bulk';
+
   for (let idx = 0; idx < chunks.length; idx++) {
     const chunk = chunks[idx];
     if (idx > 0 && interBatchDelayMs > 0) {
       await sleep(interBatchDelayMs);
+    }
+
+    // 🧱 Muro Invalicabile Automazioni (20 call/giorno, 500 call/mese = €5,00) prima di ogni POST /calendar/bulk
+    try {
+      await assertWithinOctorateBudget(sbAdmin, callerLabel, 'critical');
+    } catch (budgetErr) {
+      if (budgetErr instanceof OctorateBudgetExceededError) {
+        console.warn(`${logPrefix} 🧱 Muro Invalicabile attivo: blocco batch ${idx + 1}/${chunks.length} (${budgetErr.message})`);
+        return { lastStatus: 429, succeededItems };
+      }
+      throw budgetErr;
     }
 
     for (let attempt = 0; attempt <= maxQuotaRetries; attempt++) {
@@ -51,7 +68,7 @@ export async function postOctorateCalendarBulkWithRetry(
         headers,
         body: JSON.stringify(chunk)
       });
-      await recordOctorateApiCall(sbAdmin, logPrefix.replace(/[\[\]]/g, '').trim() || 'calendar-bulk', bulkUrl, !bulkRes.ok);
+      await recordOctorateApiCall(sbAdmin, callerLabel, bulkUrl, !bulkRes.ok);
       lastStatus = bulkRes.status;
       const bulkText = await bulkRes.text().catch(() => '');
       let bulkJson: any = null;

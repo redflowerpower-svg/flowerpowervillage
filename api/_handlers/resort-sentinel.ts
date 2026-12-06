@@ -140,13 +140,17 @@ export async function applyStandardOtaConfigLive(
       const activeJungleSourcePeak = await getActiveJungleSource(supabaseAdmin);
       const peakTargetedIdsByStruct = getTargetedProductIdsByStructure({
         activeJungleSource: activeJungleSourcePeak,
-        includeStandbyMothers: true,
+        includeStandbyMothers: false,
         includeAgodaAc: false,
         includeFakeBungalows: false
       });
 
+      const activeStructsPeak = ALL_OCTORATE_STRUCTURE_IDS.filter(
+        (sId) => sId !== '807324' || activeJungleSourcePeak === '807324'
+      );
+
       await Promise.all(
-        ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
+        activeStructsPeak.map(async (sId) => {
           let resPage = 0;
           while (resPage <= 6) {
             const resUrl = `https://api.octorate.com/connect/rest/v1/reservation/${sId}?type=STAY&status=CONFIRMED&startDate=${todayStr}&endDate=${PEAK_MIN_STAY_END_DATE}&size=100&page=${resPage}`;
@@ -320,12 +324,16 @@ export interface SentinelAuditResult {
  * 4° Pilastro (Sola Lettura): verifica la salute delle connessioni OTA su Octorate
  * senza mai alterare prenotazioni o disponibilità.
  */
-async function auditOtaConnections(token: string): Promise<NonNullable<SentinelAuditResult['otaConnections']>> {
+async function auditOtaConnections(token: string, activeJungleSource?: string): Promise<NonNullable<SentinelAuditResult['otaConnections']>> {
   const warnings: string[] = [];
   let checkedCount = 0;
 
+  const structsToAudit = ALL_OCTORATE_STRUCTURE_IDS.filter(
+    (sId) => sId !== '807324' || activeJungleSource === '807324'
+  );
+
   await Promise.all(
-    ALL_OCTORATE_STRUCTURE_IDS.map(async (structId) => {
+    structsToAudit.map(async (structId) => {
       const structLabel = OCTORATE_STRUCTURES.find(s => s.id === structId)?.shortLabel || structId;
       try {
         const connUrl = `https://api.octorate.com/connect/rest/v1/connection?accommodation=${structId}`;
@@ -438,13 +446,18 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
   const targetedIdsByStruct = getTargetedProductIdsByStructure({
     activeJungleSource,
-    includeStandbyMothers: isWeeklyFullAudit,
+    includeStandbyMothers: false,
     includeAgodaAc: true,
     includeFakeBungalows: true
   });
 
+  // Non chiamare mai la struttura Jungle Villas (807324) quando non è collegata / è in standby
+  const activeStructureIds = ALL_OCTORATE_STRUCTURE_IDS.filter(
+    (sId) => sId !== '807324' || activeJungleSource === '807324'
+  );
+
   await Promise.all(
-    ALL_OCTORATE_STRUCTURE_IDS.map(async (sId) => {
+    activeStructureIds.map(async (sId) => {
       try {
         // 1A. Prenotazioni confermate (solo Domenica o se cache vuota/scaduta; filtro `status=CONFIRMED` = ~1 pagina/struttura)
         if (!usedCachedBookings) {
@@ -1668,7 +1681,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   };
 
   const otaConnectionsResult = isWeeklyFullAudit
-    ? await auditOtaConnections(token)
+    ? await auditOtaConnections(token, activeJungleSource)
     : {
         status: 'OK' as const,
         checkedCount: 0,

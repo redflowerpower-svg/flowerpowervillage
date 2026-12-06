@@ -3,6 +3,31 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🧱 [06/12/2026 - ORE 12:40] · MURO INVALICABILE AUTOMAZIONI OCTORATE (€5,00/MESE — 20 CALL/GIORNO & 500 CALL/MESE)
+- **Cosa abbiamo fatto:**
+  1. 🛑 **Tetto Invalicabile Giornaliero & Mensile ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts))**: Introdotti `DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP = 20` (€0,20/giorno) e `DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP = 500` (€5,00/mese, con decorrenza pulita da `2026-12-07` per non paralizzare dicembre dopo il picco 1–6 dic) dentro `assertWithinOctorateBudget`, con avviso Telegram dedicato `octorate_hardwall_*` (max 1/giorno). Restano **sempre esenti** i clienti paganti (`checkout-availability-guard`, creazione prenotazione) e le azioni manuali Admin (`force-refresh`, `ADMIN HARD-LOCK`, `octorate-move`).
+  2. 🔒 **Copertura Totale anche su `/calendar/bulk` ([octorate-client.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-client.ts))**: Chiuso il punto cieco di `postOctorateCalendarBulkWithRetry`: ora ogni batch bulk (`JUNGLE REOPEN`, `OCTORATE WEBHOOK 24/7`, `MinStay`, `Hard-Lock` automatico, `Sentinel`) verifica `assertWithinOctorateBudget` prima dell'invio e si ferma in modo pulito (`HTTP 429` interno, 0 chiamate Octorate) al raggiungimento del tetto.
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (verificato `tsc --noEmit`, pronto per `MARKDOWN-WEBSITE`).
+
+---
+
+### 🎯 [06/12/2026 - ORE 12:35] · STOP CHIAMATE SU JUNGLE VILLAS SCOLLEGATA (`807324`) & SOCIAL STUDIO CACHE-ONLY / 1-CALL AI
+- **Cosa abbiamo fatto:**
+  1. 🚫 **Esclusione Struttura Non Collegata `807324` ([octorate.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate.ts), [resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Finché `activeJungleSource !== '807324'`, la struttura Jungle Villas (`807324`) viene esclusa dalle letture di Sentinel (`bookings`, `cal-targeted`, `cal-full` domenicale, `/connection`, `standard-ota-config`), dal warmup di `/api/octorate-grid` e dai fallback webhook senza ID struttura, lasciando 100% intatti lo specchio prenotazioni (`mirrorReservationToStandby`) e la clonazione prezzi (`syncActiveToStandbyCalendar`).
+  2. 💾 **Social Studio `cacheOnly=1` & Daily AI Cache ([autoCutLabEngine.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/social/services/autoCutLabEngine.ts), [octorate.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate.ts), [social-publisher.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/social-publisher.ts))**: Il Social Studio chiama `/api/octorate-grid?cacheOnly=1` (0 chiamate Octorate garantite, legge sempre lo snapshot giornaliero Supabase) e salva il copy generato da DeepSeek in Neon (`social_daily_copy_<data>_<brand>_<mode>`) per riutilizzarlo tutto il giorno salvo rigenerazione manuale.
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (verificato `tsc --noEmit`, pronto per deploy).
+
+---
+
+### 🛡️ [06/12/2026 - ORE 12:20] · STOP TEMPESTA WEBHOOK OCTORATE (TAGLIO -95% CHIAMATE `targeted-cal` & `JUNGLE REOPEN`)
+- **Cosa abbiamo fatto:**
+  1. 🔒 **Dedup 24h Cancellazioni & Impronta di Stato ([octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Estesa a 24 ore la deduplicazione anche per `RESERVATION_CANCELLED` (`cancelled_<id>`) e introdotto il controllo `State Fingerprint` per i `RESERVATION_CHANGE`/`UPDATE` (se stato, check-in, check-out e camera corrispondono alla cache `bookings_master_v1`, esce subito a `0` chiamate Octorate).
+  2. 🔓 **Fix Riapertura Infinita `JUNGLE REOPEN` ([octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Le tariffe figlie assenti dallo snapshot ridotto non vengono più assunte chiuse di default (si basano sullo stato reale della Madre), resa idempotente su 24h la riapertura per singola cancellazione (`jungle_reopen_<id>`) e salvati subito i blocchi riaperti nella cache Supabase (`applyBulkPatchToGridCache`).
+  3. 🪂 **Paracadute Giornaliero Anti-Tempesta ([octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Introdotto il tetto giornaliero `wh_cal_guard_<data>` (`30` letture `targeted-cal`/giorno di default) con passaggio automatico alla Cache Supabase e singolo avviso Telegram al superamento.
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (in attesa di verifica `tsc` e deploy su richiesta).
+
+---
+
 ### 🛡️ [05/12/2026 - ORE 22:30] · ABBATTIMENTO LOG INGESTION SUPABASE (SCUDO CDN VERCEL, FIX REALTIME /DINING & STOP POLLING AGGRESSIVO)
 - **Cosa abbiamo fatto:**
   1. ⚡ **Scudo Vercel Edge CDN & Cache RAM sui JSON di Configurazione ([pizza-service-status.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/pizza-service-status.ts), [pizza-menu-sync.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/pizza-menu-sync.ts), [wine-collection.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/wine-collection.ts), [promo-codes.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/promo-codes.ts))**: Aggiunta cache RAM in-memory (5–10 min, invalidata istantaneamente sul `POST`) + header `Cache-Control: public, s-maxage=60..300, stale-while-revalidate=300..600` sui `GET`, azzerando le chiamate ridondanti verso Supabase Storage e `pizza_menu_items`.
