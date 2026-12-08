@@ -243,6 +243,7 @@ export interface HubitatMirrorParams {
   channelRefer?: string;
   status: string;
   rawBooking?: any;
+  color?: string | null;
   totalGross?: number | null;
   origPrivateNotes?: string | null;
   totalGuest?: number | null;
@@ -277,6 +278,7 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
     channelRefer,
     status,
     rawBooking,
+    color,
     totalGross,
     origPrivateNotes,
     totalGuest,
@@ -367,11 +369,14 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
   const nowIso = new Date().toISOString();
   const numChannelId = Number(channelId) || 233;
   const numericGross = Number(totalGross || 0);
+  const rawColor = String(color || rawBooking?.color || '').trim();
+  const directColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : undefined;
 
   const payload = {
     status: 'CONFIRMED',
     channelId: numChannelId,
     refer: `MIRROR-${sourceReservationId}`,
+    ...(directColor ? { color: directColor } : {}),
     ...(numericGross > 0
       ? {
           roomGross: numericGross,
@@ -448,8 +453,7 @@ export async function lockHubitatStandbyStructure(params: {
     stopSells: true,
     closed: true,
     closedArrival: true,
-    closedDeparture: true,
-    availability: 0
+    closedDeparture: true
   };
 
   const bulkItems: any[] = [];
@@ -621,7 +625,7 @@ export async function syncActiveToStandbyHubitatCalendar(params: {
               values: {
                 price: effectivePrice,
                 ...(d.minstay > 0 ? { minstay: isKeepAliveJuly ? Math.max(STANDBY_KEEPALIVE_MIN_STAY, d.minstay) : d.minstay } : {}),
-                ...(isKeepAliveJuly ? {} : { stopSells: true, closed: true, closedArrival: true, closedDeparture: true, availability: 0 })
+                ...(isKeepAliveJuly ? {} : { stopSells: true, closed: true, closedArrival: true, closedDeparture: true })
               }
             });
           }
