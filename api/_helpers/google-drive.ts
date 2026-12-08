@@ -231,7 +231,8 @@ export async function getCapCutVideos(): Promise<{
 }
 
 /**
- * Finds a Google Drive folder by exact name (optionally inside parentFolderId) or creates it if missing.
+ * Finds a Google Drive folder by exact name inside parentFolderId (defaults to My Drive 'root')
+ * or creates it only if it genuinely does not exist.
  */
 export async function ensureGoogleDriveFolder(
   folderName: string,
@@ -239,28 +240,29 @@ export async function ensureGoogleDriveFolder(
 ): Promise<string> {
   const accessToken = await getGoogleDriveAccessToken();
   const safeName = folderName.replace(/'/g, "\\'");
+  const effectiveParentId = parentFolderId || "root";
 
-  let q = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${safeName}'`;
-  if (parentFolderId) {
-    q += ` and '${parentFolderId}' in parents`;
-  }
+  const q = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${safeName}' and '${effectiveParentId}' in parents`;
 
-  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=5&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,createdTime)&orderBy=createdTime&pageSize=10&supportsAllDrives=true&includeItemsFromAllDrives=true`;
   const searchRes = await fetch(searchUrl, {
     headers: { Authorization: `Bearer ${accessToken}` }
   });
   const searchData = await searchRes.json();
-  if (searchRes.ok && Array.isArray(searchData.files) && searchData.files.length > 0) {
-    return searchData.files[0].id as string;
+  if (!searchRes.ok) {
+    throw new Error(`Google Drive folder search failed (${searchRes.status}): ${JSON.stringify(searchData)}`);
+  }
+
+  if (Array.isArray(searchData.files) && searchData.files.length > 0) {
+    const exactMatch = searchData.files.find((f: any) => f.name === folderName) || searchData.files[0];
+    return exactMatch.id as string;
   }
 
   const metadata: Record<string, any> = {
     name: folderName,
-    mimeType: "application/vnd.google-apps.folder"
+    mimeType: "application/vnd.google-apps.folder",
+    parents: [effectiveParentId]
   };
-  if (parentFolderId) {
-    metadata.parents = [parentFolderId];
-  }
 
   const createRes = await fetch("https://www.googleapis.com/drive/v3/files?fields=id,name&supportsAllDrives=true", {
     method: "POST",
@@ -279,7 +281,7 @@ export async function ensureGoogleDriveFolder(
 }
 
 /**
- * Ensures a nested folder path exists on Google Drive (e.g. ["Flower Power Accounting", "2026-11"]).
+ * Ensures a nested folder path exists on Google Drive (e.g. ["Red-Utilities-Apps", "Tickets Flower Power Village", "2026-11"]).
  * Returns the leaf folder ID.
  */
 export async function ensureGoogleDriveFolderPath(

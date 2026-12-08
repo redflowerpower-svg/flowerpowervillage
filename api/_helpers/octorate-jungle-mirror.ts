@@ -11,10 +11,13 @@
  *        con mirroring bidirezionale se arrivasse una prenotazione a prezzo raddoppiato.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createClient } from '@supabase/supabase-js';
 import { toThailandDateStr } from './date-formatter.js';
 import { postOctorateCalendarBulkWithRetry, parseOctorateTimestampMs } from './octorate-client.js';
 import { octorateFetch } from './octorate-fetch.js';
+
+const mirrorCallerStorage = new AsyncLocalStorage<string>();
 
 function getMirrorFallbackSupabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://gjqevgkbjkharczhikcl.supabase.co';
@@ -28,9 +31,15 @@ function mirrorFetch(
   caller = 'jungle-mirror',
   supabaseAdmin?: any
 ): Promise<Response> {
+  const scopedPrefix = mirrorCallerStorage.getStore();
+  const effectiveCaller = scopedPrefix
+    ? caller.startsWith('jungle-mirror')
+      ? caller.replace('jungle-mirror', scopedPrefix)
+      : `${scopedPrefix}:${caller}`
+    : caller;
   return octorateFetch(url, init, {
     supabaseAdmin: supabaseAdmin || getMirrorFallbackSupabaseAdmin(),
-    caller,
+    caller: effectiveCaller,
     priority: 'critical'
   });
 }
@@ -924,6 +933,9 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
     totalInfants: resolvedTotalInfants
   };
 
+  const cleanBaseChRef = channelRefer ? String(channelRefer).replace(/-M[a-z0-9]*$/i, '').slice(0, 18) : '';
+  const initSuffix = Date.now().toString(36).slice(-3);
+
   let res = await mirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
     {
@@ -936,7 +948,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       body: JSON.stringify({
         ...basePayload,
         refer: `MIRROR-${sourceReservationId}`.slice(0, 25),
-        ...(channelRefer ? { channelRefer: String(channelRefer) } : {})
+        ...(cleanBaseChRef ? { channelRefer: `${cleanBaseChRef}-M${initSuffix}` } : {})
       })
     }
   );
@@ -970,7 +982,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       };
     }
 
-    const suffix = Date.now().toString(36).slice(-3);
+    const suffix = `${Date.now().toString(36).slice(-3)}${Math.floor(Math.random() * 36).toString(36)}`;
     res = await mirrorFetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
       {
@@ -983,7 +995,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         body: JSON.stringify({
           ...basePayload,
           refer: `MIRROR-${sourceReservationId}-${suffix}`.slice(0, 25),
-          ...(channelRefer ? { channelRefer: `${channelRefer}-M` } : {})
+          ...(cleanBaseChRef ? { channelRefer: `${cleanBaseChRef}-M${suffix}` } : {})
         })
       }
     );
@@ -992,7 +1004,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       console.warn(
         `[JUNGLE MIRROR] POST su tariffa derivata ${targetProductId} rifiutato (400) per #${sourceReservationId}: fallback difensivo a Madre ${targetMotherId} per bloccare disponibilità.`
       );
-      const fallbackSuffix = Date.now().toString(36).slice(-3);
+      const fallbackSuffix = `${Date.now().toString(36).slice(-3)}${Math.floor(Math.random() * 36).toString(36)}`;
       res = await mirrorFetch(
         `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
         {
@@ -1006,7 +1018,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
             ...basePayload,
             product: targetMotherId,
             refer: `MIRROR-${sourceReservationId}-${fallbackSuffix}`.slice(0, 25),
-            ...(channelRefer ? { channelRefer: `${channelRefer}-M` } : {})
+            ...(cleanBaseChRef ? { channelRefer: `${cleanBaseChRef}-M${fallbackSuffix}` } : {})
           })
         }
       );
@@ -2450,25 +2462,27 @@ export async function syncManualMirrorEditToCounterpart(params: {
     };
   }
 
-  const updatedGuests = Array.isArray(origData.guests) && origData.guests.length > 0
-    ? origData.guests.map((g: any) => ({ ...g, checkin: newIn, checkout: newOut }))
-    : undefined;
-
-  const patchPayload = {
+  // 1. Prima tentiamo un PATCH pulito con le sole date (Octorate API v1 accetta 200 anche su prenotazioni native Booking/OTA con pagamenti;
+  //    inviare l'intero array guests grezzo con campi read-only fa fallire il PATCH su molte prenotazioni native).
+  const datesOnlyPayload = {
     checkin: `${newIn}T08:00:00Z`,
-    checkout: `${newOut}T04:00:00Z`,
-    ...(updatedGuests ? { guests: updatedGuests } : {})
+    checkout: `${newOut}T04:00:00Z`
   };
 
-  await mirrorFetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`, {
+  const patchRes = await mirrorFetch(`https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
       Accept: 'application/json'
     },
-    body: JSON.stringify(patchPayload)
+    body: JSON.stringify(datesOnlyPayload)
   }, 'jungle-mirror:sync-patch', supabaseAdmin).catch(() => null);
+
+  if (patchRes && !patchRes.ok) {
+    const errTxt = await patchRes.text().catch(() => '');
+    console.warn(`[JUNGLE MIRROR] PATCH dates-only su ${origStruct} #${origResId} HTTP ${patchRes.status}: ${errTxt.slice(0, 200)}`);
+  }
 
   const verifyOrigRes = await mirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${origStruct}/${origResId}`,
@@ -2479,6 +2493,10 @@ export async function syncManualMirrorEditToCounterpart(params: {
   const verifyOrigData: any = verifyOrigRes && verifyOrigRes.ok ? await verifyOrigRes.json().catch(() => null) : null;
   const verifiedIn = toThailandDateStr(verifyOrigData?.checkin);
   const verifiedOut = toThailandDateStr(verifyOrigData?.checkout);
+
+  const updatedGuests = Array.isArray(origData.guests) && origData.guests.length > 0
+    ? origData.guests.map((g: any) => ({ ...g, checkin: newIn, checkout: newOut }))
+    : undefined;
 
   if (verifiedIn === newIn && verifiedOut === newOut) {
     if (supabaseAdmin) {
@@ -2707,13 +2725,15 @@ export async function verifyAndRepairTwinReservationsBeforeSwitch(
         existing &&
         existing.isMirror &&
         expectedTargetRatePlan !== null &&
-        Number(existing.ratePlan || 0) !== expectedTargetRatePlan;
+        existing.ratePlan !== undefined &&
+        Number(existing.ratePlan) !== expectedTargetRatePlan;
       const needsGuestUpgrade =
         existing &&
         existing.isMirror &&
+        existing.totalGuest !== undefined &&
         r.totalGuest !== undefined &&
         r.totalGuest > 0 &&
-        (Number(existing.totalGuest ?? 0) !== Number(r.totalGuest) ||
+        (Number(existing.totalGuest) !== Number(r.totalGuest) ||
           Number(existing.totalChildren ?? 0) !== Number(r.totalChildren ?? 0) ||
           Number(existing.totalInfants ?? 0) !== Number(r.totalInfants ?? 0));
 
@@ -2891,6 +2911,7 @@ export async function switchActiveJungleStructure(
   syncedEntries: number;
   reservationSync?: { checked: number; repairedCreated: number; repairedCancelled: number; propagatedEdits: number };
 }> {
+  return mirrorCallerStorage.run('jungle-switch', async () => {
   const currentActive = await getActiveJungleSource(supabaseAdmin);
   const outgoing: JungleSourceStructureId = targetStructureId === '366879' ? '807324' : '366879';
 
@@ -3063,4 +3084,5 @@ export async function switchActiveJungleStructure(
     syncedEntries: phase2Entries.length,
     reservationSync
   };
+  });
 }

@@ -224,8 +224,14 @@ export async function handleUpdateRateplanRestrictionsBulk(req: VercelRequest, r
       const resetValues: any = {};
       if (resetPreferences.stopSells) resetValues.stopSells = false;
       if (resetPreferences.closed) resetValues.closed = false;
-      if (resetPreferences.closedArrival) resetValues.closedArrival = false;
-      if (resetPreferences.closedDeparture) resetValues.closedDeparture = false;
+      if (resetPreferences.closedArrival) {
+        resetValues.closedArrival = false;
+        resetValues.closeToArrival = false;
+      }
+      if (resetPreferences.closedDeparture) {
+        resetValues.closedDeparture = false;
+        resetValues.closeToDeparture = false;
+      }
 
       const hasResetKeys = Object.keys(resetValues).length > 0;
 
@@ -261,7 +267,9 @@ export async function handleUpdateRateplanRestrictionsBulk(req: VercelRequest, r
               stopSells: false,
               closed: false,
               closedArrival: false,
-              closedDeparture: false
+              closedDeparture: false,
+              closeToArrival: false,
+              closeToDeparture: false
             }
           });
 
@@ -277,7 +285,9 @@ export async function handleUpdateRateplanRestrictionsBulk(req: VercelRequest, r
                 stopSells: false,
                 closed: false,
                 closedArrival: true,
-                closedDeparture: false
+                closedDeparture: false,
+                closeToArrival: true,
+                closeToDeparture: false
               }
             });
           }
@@ -304,7 +314,9 @@ export async function handleUpdateRateplanRestrictionsBulk(req: VercelRequest, r
                 stopSells: true,
                 closed: true,
                 closedArrival: true,
-                closedDeparture: true
+                closedDeparture: true,
+                closeToArrival: true,
+                closeToDeparture: true
               }
             });
           }

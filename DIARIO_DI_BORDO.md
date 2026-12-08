@@ -3,6 +3,45 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔓 [08/12/2026 - ORE 10:30] · SBLOCCO LIVE `closeToDeparture` SU OCTORATE & FIX RESTRIZIONI (`8-10 DIC` PRENOTABILE)
+- **Cosa abbiamo fatto:**
+  1. 🔓 **Sblocco Chirurgico Live su Octorate (`366879`, `2026-12-08` → `2027-05-01`)**: Inviato `{ closedDeparture: false, closeToDeparture: false }` sui `72` prodotti attivi non-AC (Madre, BE, `7d`, `Main bnb-7d`, `Main bnb-14d`, `AirBnB`) dei `12` alloggi aperti (`Peace & Love Villa`, `Jungle Villa`, `Jungle Villa Left`, `Jungle Villa Right`, `Internal Room`, `Room 1–5`, `Lodge 1–2`), lasciando intatti al 100% i `6` alloggi in Hard-Lock legale (`Red`, `Green`, `Yellow`, `Lagoon`, `Camel`, `Penthouse`) e tutte le tariffe AC chiuse.
+  2. 🛠️ **Fix Causa Radice nei Handler Restrizioni ([update-restriction.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/update-restriction.ts), [update-rateplan-restrictions-bulk.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/update-rateplan-restrictions-bulk.ts))**: Allineati `resetPreferences`, Aperture Standard e Cuscinetti Only Check-out (`closedArrival`/`closeToArrival` e `closedDeparture`/`closeToDeparture`), oltre al blocco Stop Sell bulk, così da non lasciare più `closeToDeparture: true` residuo su Octorate dopo le riaperture.
+- **Verifica:** `forceRefresh=1` su `/api/octorate-grid` (`CTD=true: 0` su tutti i `12` alloggi aperti + BE; `Peace & Love Villa` e `Jungle Villa Left` disponibili `08–10 dic` con `minStay: 2` e nessun blocco partenza; `6/6` Hard-Lock intatti), `npx tsc --noEmit` (`0` errori).
+- **Stato:** 🟢 SBLOCCO LIVE APPLICATO SU OCTORATE & CODICE AGGIORNATO IN LOCALE SU `staging`.
+
+---
+
+### 📁 [07/12/2026 - ORE 21:25] · AGGIORNAMENTO PERCORSO & FILE UPLOAD CONTABILITÀ SU GOOGLE DRIVE (ZERO DUPLICATI & NO HTML)
+- **Cosa abbiamo fatto:**
+  1. 🛡️ **Ricerca Esatta Cartella Root Senza Duplicati ([google-drive.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/google-drive.ts))**: Aggiornata `ensureGoogleDriveFolder` per cercare sempre nella root di `"Il mio Drive"` (`'root' in parents`) quando non viene passato un padre, ordinando per `createdTime` (cartella originale più vecchia) e bloccando con errore eventuali ricerche fallite invece di creare cartelle duplicate `(1)`.
+  2. 📂 **Nuovo Percorso & Esclusione File `.html` ([accounting-export.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/accounting-export.ts), [payments-admin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/payments-admin.ts))**: Spostato il salvataggio in `Red-Utilities-Apps/Tickets Flower Power Village/<YYYY-MM>/` (riutilizzando cartelle e sovrascrivendo i file in-place) e limitato l'upload ai soli 5 file utili (`Ksher_Statement_<YYYY-MM>_ONLY_PON.pdf/.csv`, `Omise_Statement_<YYYY-MM>_ONLY_PON.pdf/.csv`, `accounting_<YYYY-MM>.json`), rimuovendo `Ksher_Statement_<YYYY-MM>_ONLY_PON.html` da Google Drive.
+- **Verifica:** `npx tsc --noEmit` (`0` errori), `git grep` (`0` riferimenti residui a `Flower Power Accounting` in `api/` e `src/`).
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging`.
+
+---
+
+### 🛡️ [07/12/2026 - ORE 21:20] · TARATURA MURO AUTOMAZIONI OCTORATE (25 CALL/GIORNO & €6,00/MESE — CLIENTI ESCLUSI DAL CONTEGGIO)
+- **Cosa abbiamo fatto:**
+  1. 🎯 **Esclusione Clienti Paganti & Manuali Admin dal Contatore Automazioni ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts))**: Separato `automationCalls` da `totalCalls` in `getTodayOctorateUsageSplit`, `getMonthlyOctorateUsageSplit` e `assertWithinOctorateBudget`, così le chiamate dei clienti reali (`checkout-availability-guard`) e le azioni manuali Admin non consumano più il budget giornaliero/mensile delle automazioni né il tetto discrezionale.
+  2. ⚖️ **Tetto Equilibrato Nella Fascia €5–€8/mese**: Impostati `DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP = 25` (`€0,25/giorno`), `DEFAULT_OCTORATE_DAILY_CALL_CAP = 25` e `DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP = 600` (`€6,00/mese`), e aggiunto `'resort sentinel'` (con spazio) in `CRITICAL_CALLER_PREFIXES` per coprire `Resort SentinelWave 1` e `Resort SentinelStandard 7d Rolling`.
+- **Verifica:** `npx tsc --noEmit` (`0` errori).
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (pronto per `MARKDOWN-WEBSITE`).
+
+---
+
+### 🔍 [07/12/2026 - ORE 20:20] · AUDIT JUNGLE VILLAS ↔ FLOWER POWER VILLAGE, PULIZIA 4 SPECCHI ORFANI & PROTEZIONE SWITCH MANUALE
+- **Cosa abbiamo fatto:**
+  1. 🔎 **Audit Live Completo (`366879` vs `807324`)**: Verificato che nessuna migrazione Telegram era rimasta interrotta (`active_jungle_source_v1 = 366879` attiva dal `14/11/2026`; tutte e `52/52` tariffe di `807324` in Standby Protetto con Stop Sell Ago–Giu e Keep-Alive 2x/14n a Luglio; `52/52` tariffe su `366879` coerenti).
+  2. 🧹 **Rimozione Chirurgica 4 Specchi Orfani su `366879`**: Individuate 4 prenotazioni `CANCELLED` su `807324` (`#126554300`, `#130149274`, `#130009300`, `#130146370`) i cui specchi su `366879` (`#130787334` 17–24 Dic P&L, `#130787298` 14–24 Gen JVR, `#130787310` 18–25 Mar P&L, `#130787302` 2–8 Dic P&L) erano ancora attivi; eliminati tutti e 4 su Octorate e ripuliti i mapping Supabase. Riapertura immediata verificata via `GET /calendar/366879` (`availability: 1, stopSells: false`) e allineamento finale **20/20** su entrambe le strutture.
+  3. 🛡️ **Protezione Switch Manuale & Fix Guard `verifyAndRepairTwinReservationsBeforeSwitch` ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts), [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts))**: Aggiunto `'jungle-switch'` a `NEVER_BLOCK_CUSTOMER_CALLERS` con propagazione via `AsyncLocalStorage` dentro `switchActiveJungleStructure` (così `/switchvillas` non può essere bloccato a metà dal tetto giornaliero automazioni di 20 call/giorno) e protetto `needsRatePlanUpgrade`/`needsGuestUpgrade` quando `GET /reservation?type=STAY` omette `ratePlan`/`totalGuest`.
+  4. 🩺 **Risoluzione Definitiva Errore Octorate `5074788057-M` & Tutti i 18 Specchi Incatenati (`linkedReservations`)**: Scoperto che tutti i 18 specchi attivi su `366879` avevano accumulato tra **`39` e `81` `linkedReservations`** (vecchie copie cancellate raggruppate da Octorate sullo stesso `channelRefer` `<ref>-M`, facendo esplodere `GET /v2/guest/image/282867` in apertura Dettagli). Corretto [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts) per generare sempre un `channelRefer` univoco (`<ref>-M<suffix>`) e ricreati live a zero buchi di disponibilità tutti i **`18/18`** specchi su `366879` con **`linkedReservations = 0`** (inclusa Dana Korandova `#130787312` ➔ `#130833170`, `5074788057-Mvv3z`), aggiornando i mapping Supabase (`failed: 0`).
+  5. 🔄 **Fix Sync Inverso Modifiche Manuali su Specchi (`PATCH` Solo Date + Avviso Telegram)**: Verificato live su `807324/#125367120` (Dana Korandova) che Octorate accetta `HTTP 200` sul `PATCH` pulito solo date (`2027-02-05 -> 2027-02-17`, già allineata live!) anche su prenotazioni native Booking.com con pagamenti, mentre il vecchio payload con array `guests` grezzo falliva. Aggiornati [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts) (alert Telegram di sicurezza se un `PATCH` OTA nativo venisse mai rifiutato) e [octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts) (`'jungle-mirror:sync'` esente dal tetto automazioni).
+- **Verifica:** `npx tsc --noEmit` (`0` errori), riapertura date verificata live su `GET /calendar/366879`, audit finale `20/20` su entrambe le strutture (`0` orfani).
+- **Stato:** 🟢 COMPLETATO IN LOCALE SU `staging` (pronto per eventuale `MARKDOWN-WEBSITE`).
+
+---
+
 ### 🔍 [06/12/2026 - ORE 12:55] · TELEMETRIA & MURO AL 100% SU `octorate-jungle-mirror.ts` (ZERO CHIAMATE FUORI CONTROLLO)
 - **Cosa abbiamo fatto:**
   1. 📡 **Chiusura Totale Chiamate Dirette ([octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Instradate tutte le chiamate HTTP verso `api.octorate.com` tramite `mirrorFetch` / `octorateFetch` (rimosso il doppio conteggio manuale su `twin52-snapshot`), così anche tutte le operazioni di mirroring e clonazione prezzi sono al 100% conteggiate nel report Telegram e protette dal Muro Invalicabile da €5/mese.

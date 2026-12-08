@@ -1052,8 +1052,8 @@ export function buildOmisePdfBuffer(
 }
 
 /**
- * Runs the full monthly accounting aggregation and uploads JSON + CSV + PDF + HTML
- * to Google Drive inside `Red Utilities Apps / Flower Power Accounting / YYYY-MM /`.
+ * Runs the full monthly accounting aggregation and uploads PDF + CSV (Ksher & Omise) + JSON
+ * to Google Drive inside `Red-Utilities-Apps / Tickets Flower Power Village / YYYY-MM /`.
  */
 export async function exportMonthlyAccountingToDrive(
   periodOrOptions: string | { period?: string; dateFrom?: string; dateTo?: string; mode?: "drive" | "download" },
@@ -1095,13 +1095,13 @@ export async function exportMonthlyAccountingToDrive(
   const jsonBuffer = Buffer.from(jsonStr, "utf8");
   const csvBuffer = buildAccountingCsvBuffer(payload);
   const omiseCsvBuffer = buildOmiseCsvBuffer(payload);
-  const htmlBuffer = buildAccountingHtmlBuffer(payload, dateFrom, dateTo);
   const [pdfBuffer, omisePdfBuffer] = await Promise.all([
     buildAccountingPdfBuffer(payload, dateFrom, dateTo),
     buildOmisePdfBuffer(payload, dateFrom, dateTo)
   ]);
 
   if (mode === "download") {
+    const htmlBuffer = buildAccountingHtmlBuffer(payload, dateFrom, dateTo);
     return {
       success: true,
       period: periodLabel,
@@ -1121,18 +1121,17 @@ export async function exportMonthlyAccountingToDrive(
     };
   }
 
-  const folderId = await ensureGoogleDriveFolderPath([
-    "Red-Utilities-Apps",
-    "Flower Power Accounting",
-    periodLabel
-  ]);
+  const folderId = await ensureGoogleDriveFolderPath(
+    ["Red-Utilities-Apps", "Tickets Flower Power Village", periodLabel],
+    "root"
+  );
 
   const files = await Promise.all([
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `accounting_${periodLabel}.json`,
-      mimeType: "application/json",
-      buffer: jsonBuffer
+      fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.pdf`,
+      mimeType: "application/pdf",
+      buffer: pdfBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
@@ -1142,27 +1141,21 @@ export async function exportMonthlyAccountingToDrive(
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `Omise_Statement_${periodLabel}_ONLY_PON.csv`,
-      mimeType: "text/csv",
-      buffer: omiseCsvBuffer
-    }),
-    upsertFileToGoogleDrive({
-      folderId,
-      fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.pdf`,
-      mimeType: "application/pdf",
-      buffer: pdfBuffer
-    }),
-    upsertFileToGoogleDrive({
-      folderId,
       fileName: `Omise_Statement_${periodLabel}_ONLY_PON.pdf`,
       mimeType: "application/pdf",
       buffer: omisePdfBuffer
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.html`,
-      mimeType: "text/html",
-      buffer: htmlBuffer
+      fileName: `Omise_Statement_${periodLabel}_ONLY_PON.csv`,
+      mimeType: "text/csv",
+      buffer: omiseCsvBuffer
+    }),
+    upsertFileToGoogleDrive({
+      folderId,
+      fileName: `accounting_${periodLabel}.json`,
+      mimeType: "application/json",
+      buffer: jsonBuffer
     })
   ]);
 
@@ -1172,7 +1165,7 @@ export async function exportMonthlyAccountingToDrive(
     dateFrom,
     dateTo,
     folderId,
-    folderPath: `Red-Utilities-Apps / Flower Power Accounting / ${periodLabel}`,
+    folderPath: `Red-Utilities-Apps / Tickets Flower Power Village / ${periodLabel}`,
     folderUrl: `https://drive.google.com/drive/folders/${folderId}`,
     payload,
     files,
