@@ -207,6 +207,204 @@ export function resolveTwinByProductOrName(
   return null;
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// 🏠 GEMELLAGGIO HUBITAT (619403) <-> FLOWER POWER VILLAGE (366879) — 91 TARIFFE
+// ──────────────────────────────────────────────────────────────────────────────
+
+export type HubitatSourceStructureId = '619403' | '366879';
+
+export interface HubitatTwinRoom {
+  key: 'r1' | 'r2' | 'r3' | 'r4' | 'r5' | 'l1' | 'l2';
+  name: string;
+  hubitatName: string;
+  hubitatStructureId: '619403';
+  hubitatMotherId: number;
+  fpvName: string;
+  fpvStructureId: '366879';
+  fpvMotherId: number;
+}
+
+export const HUBITAT_TWIN_ROOMS: HubitatTwinRoom[] = [
+  { key: 'r1', name: 'Room 1', hubitatName: 'Room 1 2', hubitatStructureId: '619403', hubitatMotherId: 293963, fpvName: 'Room 1', fpvStructureId: '366879', fpvMotherId: 971315 },
+  { key: 'r2', name: 'Room 2', hubitatName: 'Room 2 2', hubitatStructureId: '619403', hubitatMotherId: 293959, fpvName: 'Room 2', fpvStructureId: '366879', fpvMotherId: 971317 },
+  { key: 'r3', name: 'Room 3', hubitatName: 'Room 3 2', hubitatStructureId: '619403', hubitatMotherId: 293948, fpvName: 'Room 3', fpvStructureId: '366879', fpvMotherId: 971319 },
+  { key: 'r4', name: 'Room 4', hubitatName: 'Room 4 2', hubitatStructureId: '619403', hubitatMotherId: 293945, fpvName: 'Room 4', fpvStructureId: '366879', fpvMotherId: 971321 },
+  { key: 'r5', name: 'Room 5', hubitatName: 'Room 5 2', hubitatStructureId: '619403', hubitatMotherId: 293943, fpvName: 'Room 5', fpvStructureId: '366879', fpvMotherId: 971323 },
+  { key: 'l1', name: 'Lodge 1', hubitatName: 'Lodge 1 2', hubitatStructureId: '619403', hubitatMotherId: 293951, fpvName: 'Lodge 1', fpvStructureId: '366879', fpvMotherId: 971325 },
+  { key: 'l2', name: 'Lodge 2', hubitatName: 'Lodge 2 2', hubitatStructureId: '619403', hubitatMotherId: 883795, fpvName: 'Lodge 2', fpvStructureId: '366879', fpvMotherId: 971327 }
+];
+
+export interface HubitatRatePair {
+  key: HubitatTwinRoom['key'];
+  label: string;
+  hubitatId: number;
+  fpvId: number;
+  isMother: boolean;
+  isClosedAc: boolean;
+  isBe?: boolean;
+  isStandard7d?: boolean;
+}
+
+/**
+ * Mappa esatta verificata Live su Octorate (08 Dic 2026): tutte le 91 coppie Hubitat <-> FPV (7 Madri + 84 Derivate).
+ */
+export const HUBITAT_RATE_PAIRS: HubitatRatePair[] = [
+  // ── 1. Room 1 (r1) ──────────────────────────────────────────────────────────
+  { key: 'r1', label: 'Room 1', hubitatId: 293963, fpvId: 971315, isMother: true, isClosedAc: false },
+  { key: 'r1', label: 'Room 1 BE', hubitatId: 449678, fpvId: 971329, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'r1', label: 'R1 7d', hubitatId: 422300, fpvId: 971330, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'r1', label: 'R1 Main bnb-7d', hubitatId: 332735, fpvId: 971331, isMother: false, isClosedAc: false },
+  { key: 'r1', label: 'R1 Main bnb-14d', hubitatId: 332737, fpvId: 971332, isMother: false, isClosedAc: false },
+  { key: 'r1', label: 'R1 AGD AC-7d', hubitatId: 921889, fpvId: 971333, isMother: false, isClosedAc: true },
+  { key: 'r1', label: 'R1 AGD AC-14d', hubitatId: 921890, fpvId: 971334, isMother: false, isClosedAc: true },
+  { key: 'r1', label: 'R1 AirBnB', hubitatId: 297033, fpvId: 971335, isMother: false, isClosedAc: false },
+  { key: 'r1', label: 'R1 AC7d', hubitatId: 331976, fpvId: 971336, isMother: false, isClosedAc: true },
+  { key: 'r1', label: 'R1 AC14d', hubitatId: 331977, fpvId: 971337, isMother: false, isClosedAc: true },
+  { key: 'r1', label: 'R1 AirBnB AC', hubitatId: 421505, fpvId: 971392, isMother: false, isClosedAc: true },
+  { key: 'r1', label: 'R1 AC bnb-7d', hubitatId: 916818, fpvId: 971393, isMother: false, isClosedAc: true },
+  { key: 'r1', label: 'R1 AC bnb-14d', hubitatId: 916402, fpvId: 971394, isMother: false, isClosedAc: true },
+
+  // ── 2. Room 2 (r2) ──────────────────────────────────────────────────────────
+  { key: 'r2', label: 'Room 2', hubitatId: 293959, fpvId: 971317, isMother: true, isClosedAc: false },
+  { key: 'r2', label: 'Room 2 BE', hubitatId: 449684, fpvId: 971338, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'r2', label: 'R2 7d', hubitatId: 422296, fpvId: 971339, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'r2', label: 'R2 Main bnb-7d', hubitatId: 332739, fpvId: 971340, isMother: false, isClosedAc: false },
+  { key: 'r2', label: 'R2 Main bnb-14d', hubitatId: 332741, fpvId: 971341, isMother: false, isClosedAc: false },
+  { key: 'r2', label: 'R2 AGD AC-7d', hubitatId: 921891, fpvId: 971342, isMother: false, isClosedAc: true },
+  { key: 'r2', label: 'R2 AGD AC-14d', hubitatId: 921900, fpvId: 971343, isMother: false, isClosedAc: true },
+  { key: 'r2', label: 'R2 AirBnB', hubitatId: 297032, fpvId: 971344, isMother: false, isClosedAc: false },
+  { key: 'r2', label: 'R2 AC7d', hubitatId: 331966, fpvId: 971345, isMother: false, isClosedAc: true },
+  { key: 'r2', label: 'R2 AC14d', hubitatId: 331967, fpvId: 971346, isMother: false, isClosedAc: true },
+  { key: 'r2', label: 'R2 AirBnB AC', hubitatId: 421506, fpvId: 971395, isMother: false, isClosedAc: true },
+  { key: 'r2', label: 'R2 AC bnb-7d', hubitatId: 332119, fpvId: 971396, isMother: false, isClosedAc: true },
+  { key: 'r2', label: 'R2 AC bnb-14d', hubitatId: 332134, fpvId: 971397, isMother: false, isClosedAc: true },
+
+  // ── 3. Room 3 (r3) ──────────────────────────────────────────────────────────
+  { key: 'r3', label: 'Room 3', hubitatId: 293948, fpvId: 971319, isMother: true, isClosedAc: false },
+  { key: 'r3', label: 'Room 3 BE', hubitatId: 449699, fpvId: 971347, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'r3', label: 'R3 7d', hubitatId: 422293, fpvId: 971348, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'r3', label: 'R3 Main bnb-7d', hubitatId: 332757, fpvId: 971349, isMother: false, isClosedAc: false },
+  { key: 'r3', label: 'R3 Main bnb-14d', hubitatId: 332743, fpvId: 971350, isMother: false, isClosedAc: false },
+  { key: 'r3', label: 'R3 AGD AC-7d', hubitatId: 921892, fpvId: 971351, isMother: false, isClosedAc: true },
+  { key: 'r3', label: 'R3 AGD AC-14d', hubitatId: 921893, fpvId: 971352, isMother: false, isClosedAc: true },
+  { key: 'r3', label: 'R3 AirBnB', hubitatId: 297028, fpvId: 971353, isMother: false, isClosedAc: false },
+  { key: 'r3', label: 'R3 AC7d', hubitatId: 331968, fpvId: 971354, isMother: false, isClosedAc: true },
+  { key: 'r3', label: 'R3 AC14d', hubitatId: 331969, fpvId: 971355, isMother: false, isClosedAc: true },
+  { key: 'r3', label: 'R3 AirBnB AC', hubitatId: 421507, fpvId: 971398, isMother: false, isClosedAc: true },
+  { key: 'r3', label: 'R3 AC bnb-7d', hubitatId: 332121, fpvId: 971399, isMother: false, isClosedAc: true },
+  { key: 'r3', label: 'R3 AC bnb-14d', hubitatId: 332136, fpvId: 971400, isMother: false, isClosedAc: true },
+
+  // ── 4. Room 4 (r4) ──────────────────────────────────────────────────────────
+  { key: 'r4', label: 'Room 4', hubitatId: 293945, fpvId: 971321, isMother: true, isClosedAc: false },
+  { key: 'r4', label: 'Room 4 BE', hubitatId: 449724, fpvId: 971356, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'r4', label: 'R4 7d', hubitatId: 422265, fpvId: 971357, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'r4', label: 'R4 Main bnb-7d', hubitatId: 332746, fpvId: 971358, isMother: false, isClosedAc: false },
+  { key: 'r4', label: 'R4 Main bnb-14d', hubitatId: 332759, fpvId: 971359, isMother: false, isClosedAc: false },
+  { key: 'r4', label: 'R4 AGD AC-7d', hubitatId: 921894, fpvId: 971360, isMother: false, isClosedAc: true },
+  { key: 'r4', label: 'R4 AGD AC-14d', hubitatId: 921895, fpvId: 971361, isMother: false, isClosedAc: true },
+  { key: 'r4', label: 'R4 AirBnB', hubitatId: 297029, fpvId: 971362, isMother: false, isClosedAc: false },
+  { key: 'r4', label: 'R4 AC7d', hubitatId: 331970, fpvId: 971363, isMother: false, isClosedAc: true },
+  { key: 'r4', label: 'R4 AC14d', hubitatId: 331971, fpvId: 971364, isMother: false, isClosedAc: true },
+  { key: 'r4', label: 'R4 AirBnB AC', hubitatId: 421508, fpvId: 971401, isMother: false, isClosedAc: true },
+  { key: 'r4', label: 'R4 AC bnb-7d', hubitatId: 332123, fpvId: 971402, isMother: false, isClosedAc: true },
+  { key: 'r4', label: 'R4 AC bnb-14d', hubitatId: 332138, fpvId: 971403, isMother: false, isClosedAc: true },
+
+  // ── 5. Room 5 (r5) ──────────────────────────────────────────────────────────
+  { key: 'r5', label: 'Room 5', hubitatId: 293943, fpvId: 971323, isMother: true, isClosedAc: false },
+  { key: 'r5', label: 'Room 5 BE', hubitatId: 449730, fpvId: 971365, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'r5', label: 'R5 7d', hubitatId: 422213, fpvId: 971366, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'r5', label: 'R5 Main bnb-7d', hubitatId: 332763, fpvId: 971367, isMother: false, isClosedAc: false },
+  { key: 'r5', label: 'R5 Main bnb-14d', hubitatId: 332765, fpvId: 971368, isMother: false, isClosedAc: false },
+  { key: 'r5', label: 'R5 AGD AC-7d', hubitatId: 921896, fpvId: 971369, isMother: false, isClosedAc: true },
+  { key: 'r5', label: 'R5 AGD AC-14d', hubitatId: 921897, fpvId: 971370, isMother: false, isClosedAc: true },
+  { key: 'r5', label: 'R5 AirBnB', hubitatId: 297031, fpvId: 971371, isMother: false, isClosedAc: false },
+  { key: 'r5', label: 'R5 AC7d', hubitatId: 331972, fpvId: 971372, isMother: false, isClosedAc: true },
+  { key: 'r5', label: 'R5 AC14d', hubitatId: 331973, fpvId: 971373, isMother: false, isClosedAc: true },
+  { key: 'r5', label: 'R5 AirBnB AC', hubitatId: 421509, fpvId: 971404, isMother: false, isClosedAc: true },
+  { key: 'r5', label: 'R5 AC bnb-7d', hubitatId: 332125, fpvId: 971405, isMother: false, isClosedAc: true },
+  { key: 'r5', label: 'R5 AC bnb-14d', hubitatId: 332140, fpvId: 971406, isMother: false, isClosedAc: true },
+
+  // ── 6. Lodge 1 (l1) ─────────────────────────────────────────────────────────
+  { key: 'l1', label: 'Lodge 1', hubitatId: 293951, fpvId: 971325, isMother: true, isClosedAc: false },
+  { key: 'l1', label: 'Lodge 1 BE', hubitatId: 449736, fpvId: 971374, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'l1', label: 'Lodge 1 7d', hubitatId: 422149, fpvId: 971375, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'l1', label: 'Lodge 1 Main bnb-7d', hubitatId: 332767, fpvId: 971376, isMother: false, isClosedAc: false },
+  { key: 'l1', label: 'Lodge 1 Main bnb-14d', hubitatId: 332769, fpvId: 971377, isMother: false, isClosedAc: false },
+  { key: 'l1', label: 'Lodge 1 AGD AC-7d', hubitatId: 921884, fpvId: 971378, isMother: false, isClosedAc: true },
+  { key: 'l1', label: 'Lodge 1 AGD AC-14d', hubitatId: 921885, fpvId: 971379, isMother: false, isClosedAc: true },
+  { key: 'l1', label: 'Lodge 1 AirBnB', hubitatId: 297030, fpvId: 971380, isMother: false, isClosedAc: false },
+  { key: 'l1', label: 'Lodge 1 AC7d', hubitatId: 331974, fpvId: 971381, isMother: false, isClosedAc: true },
+  { key: 'l1', label: 'Lodge 1 AC14d', hubitatId: 422157, fpvId: 971382, isMother: false, isClosedAc: true },
+  { key: 'l1', label: 'Lodge 1 AC AirBnB', hubitatId: 421510, fpvId: 971407, isMother: false, isClosedAc: true },
+  { key: 'l1', label: 'Lodge 1 AC bnb-7d', hubitatId: 332129, fpvId: 971408, isMother: false, isClosedAc: true },
+  { key: 'l1', label: 'Lodge 1 AC bnb-14d', hubitatId: 332142, fpvId: 971409, isMother: false, isClosedAc: true },
+
+  // ── 7. Lodge 2 (l2) ─────────────────────────────────────────────────────────
+  { key: 'l2', label: 'Lodge 2', hubitatId: 883795, fpvId: 971327, isMother: true, isClosedAc: false },
+  { key: 'l2', label: 'Lodge 2 BE', hubitatId: 923905, fpvId: 971383, isMother: false, isClosedAc: false, isBe: true },
+  { key: 'l2', label: 'Lodge 2 7d', hubitatId: 916110, fpvId: 971384, isMother: false, isClosedAc: false, isStandard7d: true },
+  { key: 'l2', label: 'Lodge 2 Main bnb-7d', hubitatId: 916109, fpvId: 971385, isMother: false, isClosedAc: false },
+  { key: 'l2', label: 'Lodge 2 Main bnb-14d', hubitatId: 916107, fpvId: 971386, isMother: false, isClosedAc: false },
+  { key: 'l2', label: 'Lodge 2 AGD AC-7d', hubitatId: 921886, fpvId: 971387, isMother: false, isClosedAc: true },
+  { key: 'l2', label: 'Lodge 2 AGD AC-14d', hubitatId: 921887, fpvId: 971388, isMother: false, isClosedAc: true },
+  { key: 'l2', label: 'Lodge 2 AirBnB', hubitatId: 916103, fpvId: 971389, isMother: false, isClosedAc: false },
+  { key: 'l2', label: 'Lodge 2 AC7d', hubitatId: 916114, fpvId: 971390, isMother: false, isClosedAc: true },
+  { key: 'l2', label: 'Lodge 2 AC14d', hubitatId: 916105, fpvId: 971391, isMother: false, isClosedAc: true },
+  { key: 'l2', label: 'Lodge 2 AC AirBnB', hubitatId: 916104, fpvId: 971410, isMother: false, isClosedAc: true },
+  { key: 'l2', label: 'Lodge 2 AC bnb-7d', hubitatId: 916829, fpvId: 971411, isMother: false, isClosedAc: true },
+  { key: 'l2', label: 'Lodge 2 AC bnb-14d', hubitatId: 916830, fpvId: 971412, isMother: false, isClosedAc: true }
+];
+
+const HUBITAT_RATE_PAIR_BY_ID = new Map<number, HubitatRatePair>();
+for (const p of HUBITAT_RATE_PAIRS) {
+  HUBITAT_RATE_PAIR_BY_ID.set(p.hubitatId, p);
+  HUBITAT_RATE_PAIR_BY_ID.set(p.fpvId, p);
+}
+
+export function getHubitatTwinPairByRateId(id: number | string | null | undefined): HubitatRatePair | null {
+  const num = Number(id);
+  if (!num) return null;
+  return HUBITAT_RATE_PAIR_BY_ID.get(num) || null;
+}
+
+export function getHubitatCompanionRateId(id: number | string | null | undefined): number | null {
+  const num = Number(id);
+  if (!num) return null;
+  const pair = HUBITAT_RATE_PAIR_BY_ID.get(num);
+  if (!pair) return null;
+  return pair.hubitatId === num ? pair.fpvId : pair.hubitatId;
+}
+
+export function getHubitatTwinRateIds(structureId: HubitatSourceStructureId): number[] {
+  return HUBITAT_RATE_PAIRS.map(p => (structureId === '366879' ? p.fpvId : p.hubitatId));
+}
+
+export function getHubitatTwinDerivedIds(structureId: HubitatSourceStructureId): number[] {
+  return HUBITAT_RATE_PAIRS.filter(p => !p.isMother).map(p => (structureId === '366879' ? p.fpvId : p.hubitatId));
+}
+
+export function resolveHubitatTwinByProductOrName(
+  productId?: number | string | null,
+  roomName?: string | null
+): HubitatTwinRoom | null {
+  const pair = getHubitatTwinPairByRateId(productId);
+  if (pair) {
+    return HUBITAT_TWIN_ROOMS.find(r => r.key === pair.key) || null;
+  }
+  const s = String(roomName || '').toLowerCase();
+  if (!s) return null;
+  if (s.includes('lodge 2') || s.includes('lodge2')) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'l2') || null;
+  if (s.includes('lodge 1') || s.includes('lodge1')) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'l1') || null;
+  if (!s.includes('internal')) {
+    if (s.includes('room 1') || /\br1\b/.test(s)) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'r1') || null;
+    if (s.includes('room 2') || /\br2\b/.test(s)) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'r2') || null;
+    if (s.includes('room 3') || /\br3\b/.test(s)) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'r3') || null;
+    if (s.includes('room 4') || /\br4\b/.test(s)) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'r4') || null;
+    if (s.includes('room 5') || /\br5\b/.test(s)) return HUBITAT_TWIN_ROOMS.find(r => r.key === 'r5') || null;
+  }
+  return null;
+}
+
 // Mappatura Canonica 1:1 ID Madre, Prodotti Derivati e Keyword OTA per Octorate (212 Prodotti)
 export const ALL_ACCOMMODATIONS_MAP: Record<string, { motherId: number; name: string; ids: string[]; keywords: string[][]; linkedKeys?: string[] }> = {
   'jungle villa': {
@@ -282,43 +480,43 @@ export const ALL_ACCOMMODATIONS_MAP: Record<string, { motherId: number; name: st
   'room 1': {
     motherId: 293963,
     name: 'Room 1',
-    ids: ['293963', '449678', '422300', '332737', '332735', '331976', '916818', '331977', '916402', '921889', '921890', '297033', '421505'],
+    ids: ['293963', '449678', '422300', '332737', '332735', '331976', '916818', '331977', '916402', '921889', '921890', '297033', '421505', '971315', '971329', '971330', '971331', '971332', '971333', '971334', '971335', '971336', '971337', '971392', '971393', '971394'],
     keywords: [["room", "hub", "r1"], ["1", "one"]]
   },
   'room 2': {
     motherId: 293959,
     name: 'Room 2',
-    ids: ['293959', '449684', '422296', '332741', '332739', '331966', '332119', '331967', '332134', '921891', '921900', '297032', '421506'],
+    ids: ['293959', '449684', '422296', '332741', '332739', '331966', '332119', '331967', '332134', '921891', '921900', '297032', '421506', '971317', '971338', '971339', '971340', '971341', '971342', '971343', '971344', '971345', '971346', '971395', '971396', '971397'],
     keywords: [["room", "hub", "r2"], ["2", "two"]]
   },
   'room 3': {
     motherId: 293948,
     name: 'Room 3',
-    ids: ['293948', '449699', '422293', '332743', '332757', '331968', '332121', '331969', '332136', '921892', '921893', '297028', '421507'],
+    ids: ['293948', '449699', '422293', '332743', '332757', '331968', '332121', '331969', '332136', '921892', '921893', '297028', '421507', '971319', '971347', '971348', '971349', '971350', '971351', '971352', '971353', '971354', '971355', '971398', '971399', '971400'],
     keywords: [["room", "hub", "r3"], ["3", "three"]]
   },
   'room 4': {
     motherId: 293945,
     name: 'Room 4',
-    ids: ['293945', '449724', '422265', '332759', '332746', '331970', '332123', '331971', '332138', '921894', '921895', '297029', '421508'],
+    ids: ['293945', '449724', '422265', '332759', '332746', '331970', '332123', '331971', '332138', '921894', '921895', '297029', '421508', '971321', '971356', '971357', '971358', '971359', '971360', '971361', '971362', '971363', '971364', '971401', '971402', '971403'],
     keywords: [["room", "hub", "r4"], ["4", "four"]]
   },
   'room 5': {
     motherId: 293943,
     name: 'Room 5',
-    ids: ['293943', '449730', '422213', '332765', '332763', '331972', '332125', '331973', '332140', '921896', '921897', '297031', '421509'],
+    ids: ['293943', '449730', '422213', '332765', '332763', '331972', '332125', '331973', '332140', '921896', '921897', '297031', '421509', '971323', '971365', '971366', '971367', '971368', '971369', '971370', '971371', '971372', '971373', '971404', '971405', '971406'],
     keywords: [["room", "hub", "r5"], ["5", "five"]]
   },
   'lodge 1': {
     motherId: 293951,
     name: 'Lodge 1',
-    ids: ['293951', '449736', '422149', '332769', '332767', '331974', '332129', '422157', '332142', '921884', '921885', '297030', '421510'],
+    ids: ['293951', '449736', '422149', '332769', '332767', '331974', '332129', '422157', '332142', '921884', '921885', '297030', '421510', '971325', '971374', '971375', '971376', '971377', '971378', '971379', '971380', '971381', '971382', '971407', '971408', '971409'],
     keywords: [["lodge"], ["1", "one"]]
   },
   'lodge 2': {
     motherId: 883795,
     name: 'Lodge 2',
-    ids: ['883795', '923905', '916110', '916107', '916109', '916114', '916829', '916105', '916830', '921886', '921887', '916103', '916104'],
+    ids: ['883795', '923905', '916110', '916107', '916109', '916114', '916829', '916105', '916830', '921886', '921887', '916103', '916104', '971327', '971383', '971384', '971385', '971386', '971387', '971388', '971389', '971390', '971391', '971410', '971411', '971412'],
     keywords: [["lodge"], ["2", "two"]]
   },
   'fake bungalow 1': {
@@ -551,13 +749,20 @@ export const MOTHER_ROOM_INFOS: Record<number, { name: string; basePrice: number
   293965: { name: 'Camel Tent', basePrice: 430 },
   293955: { name: 'Lagoon Tent', basePrice: 430 },
   293942: { name: 'Internal room', basePrice: 430 },
-  293963: { name: 'Room 1', basePrice: 790 },
-  293959: { name: 'Room 2', basePrice: 790 },
-  293948: { name: 'Room 3', basePrice: 790 },
-  293945: { name: 'Room 4', basePrice: 790 },
-  293943: { name: 'Room 5', basePrice: 790 },
-  293951: { name: 'Lodge 1', basePrice: 890 },
-  883795: { name: 'Lodge 2', basePrice: 890 }
+  293963: { name: 'Room 1 2', basePrice: 590 },
+  293959: { name: 'Room 2 2', basePrice: 890 },
+  293948: { name: 'Room 3 2', basePrice: 890 },
+  293945: { name: 'Room 4 2', basePrice: 890 },
+  293943: { name: 'Room 5 2', basePrice: 490 },
+  293951: { name: 'Lodge 1 2', basePrice: 990 },
+  883795: { name: 'Lodge 2 2', basePrice: 990 },
+  971315: { name: 'Room 1', basePrice: 590 },
+  971317: { name: 'Room 2', basePrice: 890 },
+  971319: { name: 'Room 3', basePrice: 890 },
+  971321: { name: 'Room 4', basePrice: 890 },
+  971323: { name: 'Room 5', basePrice: 490 },
+  971325: { name: 'Lodge 1', basePrice: 990 },
+  971327: { name: 'Lodge 2', basePrice: 990 }
 };
 
 export const FAKE_BUNGALOW_MOTHER_IDS = [649669, 921799] as const;
@@ -582,7 +787,10 @@ export const AGODA_NON_BUNGALOW_AC_IDS: number[] = Array.from(
     ...(REAL_PRODUCTS_BY_PLAN.agd_ac_14d || []),
     ...JUNGLE_RATE_PAIRS
       .filter(p => p.isClosedAc && /agd/i.test(p.label))
-      .flatMap(p => [p.jungleId, p.fpvId])
+      .flatMap(p => [p.jungleId, p.fpvId]),
+    ...HUBITAT_RATE_PAIRS
+      .filter(p => p.isClosedAc && /agd/i.test(p.label))
+      .flatMap(p => [p.hubitatId, p.fpvId])
   ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id)))
 );
 
@@ -597,11 +805,14 @@ export const LEVEL2_AMR_AC_RATE_IDS = new Set<number>([
   ...(REAL_PRODUCTS_BY_PLAN.airbnb_ac || []),
   ...JUNGLE_RATE_PAIRS
     .filter(p => p.isClosedAc && /bnb|airbnb/i.test(p.label))
-    .flatMap(p => [p.jungleId, p.fpvId])
+    .flatMap(p => [p.jungleId, p.fpvId]),
+  ...HUBITAT_RATE_PAIRS
+    .filter(p => p.isClosedAc && /bnb|airbnb/i.test(p.label))
+    .flatMap(p => [p.hubitatId, p.fpvId])
 ]);
 
 /**
- * Tutti gli ID AirBnB AC reali (tutte le 3 strutture, inclusi gemelli 807324 e 366879)
+ * Tutti gli ID AirBnB AC reali (tutte le 3 strutture, inclusi gemelli 807324, 619403 e 366879)
  * da risigillare automaticamente dopo qualsiasi aggiornamento su AirBnB Fan.
  */
 export const REAL_AIRBNB_AC_RATE_IDS: number[] = Array.from(
@@ -609,7 +820,10 @@ export const REAL_AIRBNB_AC_RATE_IDS: number[] = Array.from(
     ...(REAL_PRODUCTS_BY_PLAN.airbnb_ac || []),
     ...JUNGLE_RATE_PAIRS
       .filter(p => p.isClosedAc && /airbnb/i.test(p.label))
-      .flatMap(p => [p.jungleId, p.fpvId])
+      .flatMap(p => [p.jungleId, p.fpvId]),
+    ...HUBITAT_RATE_PAIRS
+      .filter(p => p.isClosedAc && /airbnb/i.test(p.label))
+      .flatMap(p => [p.hubitatId, p.fpvId])
   ])
 );
 
@@ -617,7 +831,10 @@ export const REAL_AIRBNB_FAN_RATE_IDS = new Set<number>([
   ...(REAL_PRODUCTS_BY_PLAN.airbnb || []),
   ...JUNGLE_RATE_PAIRS
     .filter(p => !p.isClosedAc && /airbnb/i.test(p.label))
-    .flatMap(p => [p.jungleId, p.fpvId])
+    .flatMap(p => [p.jungleId, p.fpvId]),
+  ...HUBITAT_RATE_PAIRS
+    .filter(p => !p.isClosedAc && /airbnb/i.test(p.label))
+    .flatMap(p => [p.hubitatId, p.fpvId])
 ]);
 
 /**
@@ -635,6 +852,9 @@ export const PERMANENTLY_CLOSED_AC_RATE_IDS = new Set<number>(
     ...JUNGLE_RATE_PAIRS
       .filter(p => p.isClosedAc)
       .flatMap(p => [p.jungleId, p.fpvId]),
+    ...HUBITAT_RATE_PAIRS
+      .filter(p => p.isClosedAc)
+      .flatMap(p => [p.hubitatId, p.fpvId]),
     ...AGODA_NON_BUNGALOW_AC_IDS
   ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id))
 );

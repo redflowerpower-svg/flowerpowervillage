@@ -17,6 +17,11 @@ import {
   getJungleTwinPairByRateId,
   isLowSeasonKeepAliveDate
 } from "../_helpers/octorate-jungle-mirror.js";
+import {
+  computeHubitatStandbyKeepAlivePrice,
+  getActiveHubitatSource,
+  getHubitatTwinPairByRateId
+} from "../_helpers/octorate-hubitat-mirror.js";
 
 function splitRangeWithKeepAlive(
   room: number,
@@ -177,7 +182,10 @@ export async function handleUpdatePricesStagionale(req: VercelRequest, res: Verc
       headers['Octorate-Api-Key'] = clientId;
     }
 
-    const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+    const [activeJungleSource, activeHubitatSource] = await Promise.all([
+      getActiveJungleSource(supabaseAdmin),
+      getActiveHubitatSource(supabaseAdmin)
+    ]);
 
     // 2. Formattazione e Risoluzione Date per il Bulk Payload (Octorate Golden Rule: Tariffa Madre Livello 0)
     // Specchia automaticamente tra struttura attiva e standby rispettando sempre la Regola Standby Asimmetrica
@@ -213,12 +221,35 @@ export async function handleUpdatePricesStagionale(req: VercelRequest, res: Verc
           });
         }
       } else {
-        bulkPayload.push({
-          room: primaryRoom,
-          dateFrom: dateFromFormatted,
-          dateTo: dateToFormatted,
-          values: { price: priceVal }
-        });
+        const hubPair = getHubitatTwinPairByRateId(primaryRoom);
+        if (hubPair) {
+          const activeRoomId = activeHubitatSource === '366879' ? hubPair.fpvId : hubPair.hubitatId;
+          const standbyRoomId = activeHubitatSource === '366879' ? hubPair.hubitatId : hubPair.fpvId;
+          bulkPayload.push({
+            room: activeRoomId,
+            dateFrom: dateFromFormatted,
+            dateTo: dateToFormatted,
+            values: { price: priceVal }
+          });
+          bulkPayload.push({
+            room: standbyRoomId,
+            dateFrom: dateFromFormatted,
+            dateTo: dateToFormatted,
+            values: {
+              price:
+                standbyRoomId === hubPair.hubitatId && isLowSeasonKeepAliveDate(dateFromFormatted)
+                  ? computeHubitatStandbyKeepAlivePrice(priceVal, hubPair.key)
+                  : priceVal
+            }
+          });
+        } else {
+          bulkPayload.push({
+            room: primaryRoom,
+            dateFrom: dateFromFormatted,
+            dateTo: dateToFormatted,
+            values: { price: priceVal }
+          });
+        }
       }
     }
 

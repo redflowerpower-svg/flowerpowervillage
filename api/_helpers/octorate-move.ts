@@ -3,6 +3,7 @@ import { executeAutoShieldForReservation } from "./octorate-auto-shield.js";
 import { buildBookingNotificationFingerprint } from "./octorate-booking-routing.js";
 import { sendDepartmentTelegramMessage } from "./telegram.js";
 import { recordOctorateApiCall } from "./octorate-fetch.js";
+import { mirrorHubitatReservationToStandby } from "./octorate-hubitat-mirror.js";
 import {
   CACHE_KEY_BOOKINGS_MASTER,
   CACHE_KEY_GRID_MASTER,
@@ -776,6 +777,25 @@ export async function executeOctorateMove(params: ExecuteMoveParams, supabaseAdm
     channelName: orig.channelName || 'Direct',
     supabaseAdmin
   }).catch(() => { });
+
+  if (newReservationId && (targetStructureId === '619403' || targetStructureId === '366879')) {
+    mirrorHubitatReservationToStandby({
+      supabaseAdmin,
+      accessToken: getAccessToken(),
+      sourceStructureId: targetStructureId,
+      sourceReservationId: String(newReservationId),
+      productId: targetProductId,
+      roomName: targetRoomName,
+      checkInDate: checkIn,
+      checkOutDate: checkOut,
+      guestName: guestFullName,
+      status: 'CONFIRMED',
+      channelId: orig.channelId,
+      channelRefer: orig.channelRefer || orig.refer,
+      channelName: orig.channelName || 'Direct',
+      totalGross: roomGross
+    }).catch(() => { });
+  }
 
   if (supabaseAdmin?.from) {
     const nowIsoDb = new Date().toISOString();

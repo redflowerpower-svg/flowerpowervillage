@@ -57,6 +57,9 @@ import {
   syncManualMirrorEditToCounterpart
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
+  mirrorHubitatReservationToStandby
+} from "../_helpers/octorate-hubitat-mirror.js";
+import {
   getOctorateAccessTokenLazy,
   octorateFetch
 } from "../_helpers/octorate-fetch.js";
@@ -666,6 +669,32 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                   console.log(`[OCTORATE WEBHOOK 24/7] 🔄 Early-mirror cancellazione pre-minStay #${preIdStr}:`, earlyMirrorRes);
                 } catch (earlyMirrorErr) {
                   console.warn('[OCTORATE WEBHOOK 24/7] Early-mirror cancellazione warning:', earlyMirrorErr);
+                }
+              }
+              if (preStructId === '619403' || preStructId === '366879') {
+                try {
+                  const earlyHubMirror = await mirrorHubitatReservationToStandby({
+                    supabaseAdmin,
+                    accessToken,
+                    sourceStructureId: preStructId,
+                    sourceReservationId: preIdStr,
+                    productId: preProd,
+                    roomName: preRoomName,
+                    checkInDate: preIn,
+                    checkOutDate: preOut,
+                    guestName: resolveGuestName(preResolvedTargetBooking),
+                    status: 'CANCELLED',
+                    channelId: preResolvedTargetBooking.channelId,
+                    channelRefer: preResolvedTargetBooking.channelRefer,
+                    channelName: preResolvedTargetBooking.channelName,
+                    rawBooking: preResolvedTargetBooking
+                  });
+                  if (earlyHubMirror.mirrored) {
+                    earlyMirrorHandled = true;
+                    console.log(`[OCTORATE WEBHOOK 24/7] 🔄 Early-mirror Hubitat cancellazione #${preIdStr}:`, earlyHubMirror);
+                  }
+                } catch (hubMirrorErr) {
+                  console.warn('[OCTORATE WEBHOOK 24/7] Early-mirror Hubitat warning:', hubMirrorErr);
                 }
               }
             }
@@ -1379,6 +1408,35 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                     }
                   } catch (mirrorErr) {
                     console.warn('[OCTORATE WEBHOOK] Errore mirroring standby (non bloccante):', mirrorErr);
+                  }
+                  try {
+                    const hubMirrorOutcome = await mirrorHubitatReservationToStandby({
+                      supabaseAdmin,
+                      accessToken,
+                      sourceStructureId: String(resortConfig.id),
+                      sourceReservationId: reservationId,
+                      productId: targetBooking.product || targetBooking.pmsProduct || targetBooking.accommodation_id,
+                      roomName: targetBooking.roomName || targetBooking.accommodation_name || roomName,
+                      checkInDate: toThailandDateStr(rawIn),
+                      checkOutDate: toThailandDateStr(rawOut),
+                      guestName,
+                      status: isCancelled ? 'CANCELLED' : 'CONFIRMED',
+                      channelId: targetBooking.channelId,
+                      channelRefer: targetBooking.channelRefer,
+                      channelName: targetBooking.channelName,
+                      rawBooking: targetBooking,
+                      totalGross: Number(targetBooking.totalGross ?? targetBooking.roomGross ?? 0) || undefined,
+                      origPrivateNotes: targetBooking.privateNotes || undefined,
+                      totalGuest: targetBooking.totalGuest !== undefined && targetBooking.totalGuest !== null ? Number(targetBooking.totalGuest) : undefined,
+                      totalChildren: targetBooking.totalChildren !== undefined && targetBooking.totalChildren !== null ? Number(targetBooking.totalChildren) : undefined,
+                      totalInfants: targetBooking.totalInfants !== undefined && targetBooking.totalInfants !== null ? Number(targetBooking.totalInfants) : undefined,
+                      ratePlan: targetBooking.ratePlan !== undefined && targetBooking.ratePlan !== null ? Number(targetBooking.ratePlan) : undefined
+                    });
+                    if (hubMirrorOutcome.mirrored) {
+                      console.log(`[OCTORATE WEBHOOK] 🔄 Hubitat Mirroring ${hubMirrorOutcome.action} su ${hubMirrorOutcome.targetStructureId} (#${hubMirrorOutcome.targetReservationId})`);
+                    }
+                  } catch (hubMirrorErr) {
+                    console.warn('[OCTORATE WEBHOOK] Errore mirroring standby Hubitat (non bloccante):', hubMirrorErr);
                   }
                 }
               } // Fine blocco non-mirror
