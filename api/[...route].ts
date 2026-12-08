@@ -20,6 +20,7 @@ import {
   handleOctorateEnrichEmails,
   handleOctorateMoveReservation,
   handleOctorateJungleMirror,
+  handleOctorateHubitatMirror,
   handleOctorateClosedRoomLocks,
   handleOctorateUsage,
   handleOctorateDailyUsageReport
@@ -210,6 +211,10 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
 
   if (cleanPath.includes('octorate-jungle-mirror') || cleanPath.includes('octorate_jungle_mirror')) {
     return handleOctorateJungleMirror(req, res);
+  }
+
+  if (cleanPath.includes('octorate-hubitat-mirror') || cleanPath.includes('octorate_hubitat_mirror')) {
+    return handleOctorateHubitatMirror(req, res);
   }
 
   if (cleanPath.includes('octorate-closed-room-locks') || cleanPath.includes('octorate_closed_room_locks')) {

@@ -13,11 +13,14 @@ import { ALL_OCTORATE_STRUCTURE_IDS, getOctorateStructureByRoomId } from './octo
 import {
   AGODA_BUNGALOW_AC_IDS,
   getCompanionRateId,
+  getHubitatCompanionRateId,
+  getHubitatTwinPairByRateId,
   getJungleTwinPairByRateId,
   JUNGLE_RATE_PAIRS,
   MOTHER_ROOM_INFOS
 } from './octorate-catalog.js';
 import { getActiveJungleSource, JungleSourceStructureId } from './octorate-jungle-mirror.js';
+import { getActiveHubitatSource, HubitatSourceStructureId } from './octorate-hubitat-mirror.js';
 import {
   getOctorateAccessTokenLazy,
   getThailandTodayISO,
@@ -33,14 +36,16 @@ export const CACHE_KEY_RESTRICTIONS_MASTER = 'restrictions_master_v1';
 export const OFFICIAL_BE_RATE_IDS_ARRAY = [
   529784, 495807, 495980, 495566, 960403, 960415, 960427, 960391,
   449348, 449385, 449422, 449668, 449675, 449674, 449678, 449684,
-  449699, 449724, 449730, 449736, 923905, 449742, 932243, 932256
+  449699, 449724, 449730, 449736, 923905, 449742, 932243, 932256,
+  971329, 971338, 971347, 971356, 971365, 971374, 971383
 ];
 
 export const OFFICIAL_MOTHER_RATE_IDS_ARRAY = [
   529773, 495795, 495796, 494840, 960383, 960385, 960387, 960389,
   421511, 293957, 293954, 293962,
   293965, 293955, 293963, 293959, 293948, 293945, 293943, 293951,
-  883795, 293942, 649669, 921799
+  883795, 293942, 649669, 921799,
+  971315, 971317, 971319, 971321, 971323, 971325, 971327
 ];
 
 export const OFFICIAL_BE_RATE_ID_SET = new Set<number>(OFFICIAL_BE_RATE_IDS_ARRAY);
@@ -49,6 +54,7 @@ export const OFFICIAL_MOTHER_RATE_ID_SET = new Set<number>(OFFICIAL_MOTHER_RATE_
 export interface MasterGridCachePayload {
   success: true;
   activeJungleSource: JungleSourceStructureId;
+  activeHubitatSource?: HubitatSourceStructureId;
   dateFrom: string;
   dateTo: string;
   updatedAt: string;
@@ -123,10 +129,12 @@ export function getDefaultSeasonRange(now: Date = new Date()): { dateFrom: strin
  */
 export function getTargetedProductIdsByStructure(options: {
   activeJungleSource: JungleSourceStructureId;
+  activeHubitatSource?: HubitatSourceStructureId;
   includeStandbyMothers?: boolean;
   includeAgodaAc?: boolean;
   includeFakeBungalows?: boolean;
 }): Record<string, number[]> {
+  const activeHubitatSource: HubitatSourceStructureId = options.activeHubitatSource || '619403';
   const byStruct: Record<string, Set<number>> = {
     '366879': new Set<number>(),
     '807324': new Set<number>(),
@@ -149,6 +157,14 @@ export function getTargetedProductIdsByStructure(options: {
           : pair.jungleId === id;
       if (isStandby && !options.includeStandbyMothers) continue;
     }
+    const hubPair = getHubitatTwinPairByRateId(id);
+    if (hubPair) {
+      const isStandby =
+        activeHubitatSource === '619403'
+          ? hubPair.fpvId === id
+          : hubPair.hubitatId === id;
+      if (isStandby && !options.includeStandbyMothers) continue;
+    }
     addId(id);
   }
 
@@ -160,6 +176,14 @@ export function getTargetedProductIdsByStructure(options: {
         options.activeJungleSource === '807324'
           ? pair.fpvId === id
           : pair.jungleId === id;
+      if (isStandby) continue;
+    }
+    const hubPair = getHubitatTwinPairByRateId(id);
+    if (hubPair) {
+      const isStandby =
+        activeHubitatSource === '619403'
+          ? hubPair.fpvId === id
+          : hubPair.hubitatId === id;
       if (isStandby) continue;
     }
     addId(id);
@@ -186,39 +210,65 @@ export function getTargetedProductIdsByStructure(options: {
 export function buildMasterGridPayload(params: {
   allFetchedItems: any[];
   activeJungleSource: JungleSourceStructureId;
+  activeHubitatSource?: HubitatSourceStructureId;
   dateFrom: string;
   dateTo: string;
   source: string;
   structuresQueried: number;
 }): MasterGridCachePayload {
   const { allFetchedItems, activeJungleSource, dateFrom, dateTo, source, structuresQueried } = params;
+  const activeHubitatSource: HubitatSourceStructureId = params.activeHubitatSource || '619403';
 
   const visibleItems = allFetchedItems.filter((item: any) => {
     const idNum = Number(item?.id);
     if (activeJungleSource === '807324') {
-      return !(item._structureId === '366879' && idNum >= 960378 && idNum <= 960438);
+      if (item._structureId === '366879' && idNum >= 960378 && idNum <= 960438) return false;
+    } else if (item._structureId === '807324') {
+      return false;
     }
-    return item._structureId !== '807324';
+    const hubPair = getHubitatTwinPairByRateId(idNum);
+    if (hubPair) {
+      if (activeHubitatSource === '619403' && hubPair.fpvId === idNum) return false;
+      if (activeHubitatSource === '366879' && hubPair.hubitatId === idNum) return false;
+    } else if (activeHubitatSource === '366879' && item._structureId === '619403') {
+      return false;
+    }
+    return true;
   });
 
   const standbyTwins = allFetchedItems
     .filter((item: any) => {
       const idNum = Number(item?.id);
-      const pair = getJungleTwinPairByRateId(idNum);
-      if (!pair || !pair.isMother) return false;
-      return activeJungleSource === '807324'
-        ? pair.fpvId === idNum
-        : pair.jungleId === idNum;
+      const jPair = getJungleTwinPairByRateId(idNum);
+      if (jPair && jPair.isMother) {
+        return activeJungleSource === '807324' ? jPair.fpvId === idNum : jPair.jungleId === idNum;
+      }
+      const hPair = getHubitatTwinPairByRateId(idNum);
+      if (hPair && hPair.isMother) {
+        return activeHubitatSource === '619403' ? hPair.fpvId === idNum : hPair.hubitatId === idNum;
+      }
+      return false;
     })
     .map((item: any) => {
       const idNum = Number(item.id);
-      const pair = getJungleTwinPairByRateId(idNum)!;
+      const jPair = getJungleTwinPairByRateId(idNum);
+      if (jPair) {
+        return {
+          id: idNum,
+          companionActiveId: getCompanionRateId(idNum),
+          key: jPair.key,
+          name: item.name || jPair.label,
+          structureId: item._structureId || (activeJungleSource === '807324' ? '366879' : '807324'),
+          days: Array.isArray(item.days) ? item.days : []
+        };
+      }
+      const hPair = getHubitatTwinPairByRateId(idNum)!;
       return {
         id: idNum,
-        companionActiveId: getCompanionRateId(idNum),
-        key: pair.key,
-        name: item.name || pair.label,
-        structureId: item._structureId || (activeJungleSource === '807324' ? '366879' : '807324'),
+        companionActiveId: getHubitatCompanionRateId(idNum),
+        key: hPair.key,
+        name: item.name || hPair.label,
+        structureId: item._structureId || (activeHubitatSource === '619403' ? '366879' : '619403'),
         days: Array.isArray(item.days) ? item.days : []
       };
     });
@@ -237,6 +287,7 @@ export function buildMasterGridPayload(params: {
   return {
     success: true,
     activeJungleSource,
+    activeHubitatSource,
     dateFrom,
     dateTo,
     updatedAt: new Date().toISOString(),
@@ -330,6 +381,7 @@ export async function readCacheRow<T = any>(
         hydrated = buildMasterGridPayload({
           allFetchedItems: data.payload._compactItems,
           activeJungleSource: data.payload.activeJungleSource || '366879',
+          activeHubitatSource: data.payload.activeHubitatSource || '619403',
           dateFrom: data.payload.dateFrom,
           dateTo: data.payload.dateTo,
           source: data.payload.source || 'supabase-cache',
@@ -368,6 +420,7 @@ export async function writeCacheRow(
       }
       dbPayload = {
         activeJungleSource: payload.activeJungleSource || '366879',
+        activeHubitatSource: payload.activeHubitatSource || '619403',
         dateFrom: payload.dateFrom,
         dateTo: payload.dateTo,
         updatedAt: payload.updatedAt || nowIso,
@@ -449,9 +502,13 @@ export async function refreshMasterGridFromOctorate(
     const { accessToken, clientId } = await getOctorateAccessTokenLazy(supabaseAdmin, { caller });
     if (!accessToken) return null;
 
-    const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+    const [activeJungleSource, activeHubitatSource] = await Promise.all([
+      getActiveJungleSource(supabaseAdmin),
+      getActiveHubitatSource(supabaseAdmin)
+    ]);
     const idsByStruct = getTargetedProductIdsByStructure({
       activeJungleSource,
+      activeHubitatSource,
       includeStandbyMothers: options?.includeStandbyMothers ?? true,
       includeAgodaAc: false,
       includeFakeBungalows: options?.includeFakeBungalows ?? false
@@ -513,6 +570,7 @@ export async function refreshMasterGridFromOctorate(
     const payload = buildMasterGridPayload({
       allFetchedItems,
       activeJungleSource,
+      activeHubitatSource,
       dateFrom,
       dateTo,
       source: caller,

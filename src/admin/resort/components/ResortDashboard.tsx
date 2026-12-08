@@ -143,6 +143,8 @@ export function ResortDashboard() {
 
   const [activeJungleSource, setActiveJungleSource] = useState<'807324' | '366879'>('807324');
   const [jungleMirrorBusy, setJungleMirrorBusy] = useState(false);
+  const [activeHubitatSource, setActiveHubitatSource] = useState<'619403' | '366879'>('619403');
+  const [hubitatMirrorBusy, setHubitatMirrorBusy] = useState(false);
 
   useEffect(() => {
     fetch('/api/octorate-jungle-mirror')
@@ -153,7 +155,69 @@ export function ResortDashboard() {
         }
       })
       .catch(() => {});
+    fetch('/api/octorate-hubitat-mirror')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data?.activeHubitatSource === '619403' || data?.activeHubitatSource === '366879') {
+          setActiveHubitatSource(data.activeHubitatSource);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleSwitchHubitatSource = async () => {
+    if (hubitatMirrorBusy) return;
+    const target: '619403' | '366879' = activeHubitatSource === '619403' ? '366879' : '619403';
+    const currentLabel = activeHubitatSource === '619403' ? 'Hubitat (619403)' : 'Flower Power Village (366879)';
+    const targetLabel = target === '619403' ? 'Hubitat (619403)' : 'Flower Power Village (366879)';
+
+    const confirmed = window.confirm(
+      `Vuoi spostare i 7 alloggi Hubitat (Room 1–5 + Lodge 1–2, 91 tariffe) da ${currentLabel} a ${targetLabel}?\n\n` +
+      `• TEMPO 1: ${currentLabel} viene sigillata in standby su tutte le 91 tariffe (ZERO overbooking).\n` +
+      `• TEMPO 2: Lo stato attivo passa su ${targetLabel}.`
+    );
+    if (!confirmed) return;
+
+    setHubitatMirrorBusy(true);
+    try {
+      const res = await fetch('/api/octorate-hubitat-mirror', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'switch', targetStructureId: target })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      setActiveHubitatSource(target);
+      window.alert(`Switch Hubitat completato! Ora i 7 alloggi sono associati a ${targetLabel} (${json.syncedEntries || 0} blocchi allineati su 91 tariffe).`);
+    } catch (err: any) {
+      window.alert(`Errore switch Hubitat: ${err?.message || 'Errore sconosciuto'}`);
+    } finally {
+      setHubitatMirrorBusy(false);
+    }
+  };
+
+  const handleSyncHubitatMirror = async () => {
+    if (hubitatMirrorBusy) return;
+    setHubitatMirrorBusy(true);
+    try {
+      const res = await fetch('/api/octorate-hubitat-mirror', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync', daysAhead: 365 })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      window.alert(`Specchio Hubitat allineato! Sigillati ${json.syncedEntries || 0} blocchi sulle 91 tariffe standby.`);
+    } catch (err: any) {
+      window.alert(`Errore sync specchio Hubitat: ${err?.message || 'Errore sconosciuto'}`);
+    } finally {
+      setHubitatMirrorBusy(false);
+    }
+  };
 
   const handleSwitchJungleSource = async () => {
     if (jungleMirrorBusy) return;
@@ -1196,6 +1260,38 @@ export function ResortDashboard() {
                 disabled={jungleMirrorBusy}
                 className="px-2 py-1 bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-stone-200 border border-stone-700 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap"
                 title="Forza riallineamento prezzi e disponibilità verso la gemella in standby"
+              >
+                Sync Specchio
+              </button>
+            </div>
+
+            {/* Switch 7 Alloggi Hubitat (619403) <-> Flower Power Village (366879) */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-stone-900 border border-sky-500/40 rounded-2xl">
+              <span
+                className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-lg ${
+                  activeHubitatSource === '619403'
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+                }`}
+                title="Struttura attualmente attiva per i 7 alloggi Hubitat (Room 1–5 + Lodge 1–2)"
+              >
+                Hubitat (7): {activeHubitatSource === '619403' ? 'Hubitat (619403)' : 'FPV (366879)'}
+              </span>
+              <button
+                type="button"
+                onClick={handleSwitchHubitatSource}
+                disabled={hubitatMirrorBusy}
+                className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-stone-950 rounded-xl text-[10px] font-black uppercase transition-all cursor-pointer whitespace-nowrap"
+                title="Switcha Room 1–5 + Lodge 1–2 tra Hubitat (619403) e Flower Power Village (366879)"
+              >
+                {hubitatMirrorBusy ? 'Attendi...' : '⇄ Switcha'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSyncHubitatMirror}
+                disabled={hubitatMirrorBusy}
+                className="px-2 py-1 bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-stone-200 border border-stone-700 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap"
+                title="Forza riallineamento standby sulle 91 tariffe Hubitat"
               >
                 Sync Specchio
               </button>

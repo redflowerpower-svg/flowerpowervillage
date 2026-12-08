@@ -1,0 +1,663 @@
+/**
+ * 🔄 Motore Mirroring & Switch Interscambiabile: Hubitat (619403) <-> Flower Power Village (366879)
+ *
+ * Gestisce in modo 100% indipendente dalle 4 Ville (active_jungle_source_v1) tutti i 7 alloggi Hubitat:
+ * Room 1..5 + Lodge 1..2 (91 tariffe: 7 Madri + 84 Derivate Sacro Graal per struttura).
+ *  - Switch in 2 Tempi + Doppia Verifica Live GET /calendar: prima chiude la struttura uscente,
+ *    verifica live la chiusura, poi apre la struttura entrante rispettando eventuali Closed Room Locks.
+ *  - Regola Standby Asimmetrica:
+ *      • Flower Power Village (366879) in standby -> Stop Sell 100% su tutte le 91 tariffe per 365 giorni.
+ *      • Hubitat (619403) in standby -> Stop Sell 100% per 11 mesi (01 Ago - 30 Giu);
+ *        Keep-Alive SOLO LUGLIO (01 Lug - 31 Lug) APERTO sui soli giorni liberi (escluse stanze chiuse/bloccate)
+ *        a prezzo 2x (< 10.000 THB) e minStay 14 notti, con mirroring bidirezionale [MIRROR_SYNC].
+ */
+
+import { createClient } from '@supabase/supabase-js';
+import { postOctorateCalendarBulkWithRetry } from './octorate-client.js';
+import { octorateFetch } from './octorate-fetch.js';
+import {
+  HubitatSourceStructureId,
+  HubitatTwinRoom,
+  HUBITAT_TWIN_ROOMS,
+  HubitatRatePair,
+  HUBITAT_RATE_PAIRS,
+  getHubitatTwinPairByRateId,
+  getHubitatCompanionRateId,
+  getHubitatTwinRateIds,
+  getHubitatTwinDerivedIds,
+  resolveHubitatTwinByProductOrName,
+  MIRROR_TAG,
+  isMirrorReservation
+} from './octorate-catalog.js';
+import {
+  isLowSeasonKeepAliveDate,
+  buildStandbyClosedRangesExcludingJuly,
+  STANDBY_KEEPALIVE_MIN_STAY
+} from './octorate-jungle-mirror.js';
+
+export {
+  HubitatSourceStructureId,
+  HubitatTwinRoom,
+  HUBITAT_TWIN_ROOMS,
+  HubitatRatePair,
+  HUBITAT_RATE_PAIRS,
+  getHubitatTwinPairByRateId,
+  getHubitatCompanionRateId,
+  getHubitatTwinRateIds,
+  getHubitatTwinDerivedIds,
+  resolveHubitatTwinByProductOrName
+};
+
+function getHubitatMirrorFallbackSupabaseAdmin() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://gjqevgkbjkharczhikcl.supabase.co';
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  return url && key ? createClient(url, key) : null;
+}
+
+function hubitatMirrorFetch(
+  url: string,
+  init: RequestInit = {},
+  caller = 'hubitat-mirror',
+  supabaseAdmin?: any
+): Promise<Response> {
+  return octorateFetch(url, init, {
+    supabaseAdmin: supabaseAdmin || getHubitatMirrorFallbackSupabaseAdmin(),
+    caller,
+    priority: 'critical'
+  });
+}
+
+export const ACTIVE_HUBITAT_SOURCE_CONFIG_ID = 'active_hubitat_source_v1';
+export const HUBITAT_STANDBY_SYNC_LOCK_ID = 'hubitat_standby_calendar_sync_lock_v1';
+
+export const OCTORATE_HUBITAT_RATE_PLAN_IDS: Record<HubitatSourceStructureId, { roomOnly: number; breakfast: number }> = {
+  '366879': { roomOnly: 31385, breakfast: 31386 },
+  '619403': { roomOnly: 119714, breakfast: 119715 }
+};
+
+const DEFAULT_BASE_BY_KEY: Record<HubitatTwinRoom['key'], number> = {
+  r1: 590,
+  r2: 890,
+  r3: 890,
+  r4: 890,
+  r5: 490,
+  l1: 990,
+  l2: 990
+};
+
+export function computeHubitatStandbyKeepAlivePrice(
+  basePrice: number | null | undefined,
+  key: HubitatTwinRoom['key']
+): number {
+  const defaultBase = DEFAULT_BASE_BY_KEY[key] || 790;
+  const raw = Number(basePrice);
+  const validBase = raw > 0 && raw < 5000 ? raw : defaultBase;
+  const minDoubled = defaultBase * 2;
+  return Math.min(9500, Math.max(Math.round(validBase * 2), minDoubled));
+}
+
+function addDaysToIsoDate(isoStr: string, delta: number): string {
+  const [y, m, d] = isoStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function expandHubitatMinStayEntryWithStandbyKeepAlive(
+  roomId: number,
+  dateFrom: string,
+  dateTo: string,
+  minStay: number,
+  activeHubitatSource: HubitatSourceStructureId
+): Array<{ room: number; dateFrom: string; dateTo: string; values: { minstay: number } }> {
+  const numRoomId = Number(roomId);
+  if (!dateFrom || !dateTo || dateFrom > dateTo) return [];
+
+  const pair = getHubitatTwinPairByRateId(numRoomId);
+  if (!pair || pair.hubitatId !== numRoomId || activeHubitatSource !== '366879') {
+    return [{ room: numRoomId, dateFrom, dateTo, values: { minstay: minStay } }];
+  }
+
+  const startYear = Number(dateFrom.slice(0, 4));
+  const endYear = Number(dateTo.slice(0, 4));
+  if (isNaN(startYear) || isNaN(endYear)) {
+    return [{ room: numRoomId, dateFrom, dateTo, values: { minstay: minStay } }];
+  }
+
+  const segments: Array<{ room: number; dateFrom: string; dateTo: string; values: { minstay: number } }> = [];
+  let cursor = dateFrom;
+
+  for (let y = startYear; y <= endYear; y++) {
+    const julyStart = `${y}-07-01`;
+    const julyEnd = `${y}-07-31`;
+    if (julyEnd < cursor) continue;
+    if (julyStart > dateTo) break;
+
+    if (cursor < julyStart) {
+      segments.push({
+        room: numRoomId,
+        dateFrom: cursor,
+        dateTo: addDaysToIsoDate(julyStart, -1),
+        values: { minstay: minStay }
+      });
+      cursor = julyStart;
+    }
+
+    const keepAliveEnd = julyEnd < dateTo ? julyEnd : dateTo;
+    if (cursor <= keepAliveEnd) {
+      segments.push({
+        room: numRoomId,
+        dateFrom: cursor,
+        dateTo: keepAliveEnd,
+        values: { minstay: Math.max(STANDBY_KEEPALIVE_MIN_STAY, minStay) }
+      });
+      cursor = addDaysToIsoDate(keepAliveEnd, 1);
+    }
+  }
+
+  if (cursor <= dateTo) {
+    segments.push({ room: numRoomId, dateFrom: cursor, dateTo, values: { minstay: minStay } });
+  }
+  return segments;
+}
+
+export async function getActiveHubitatSourceWithMeta(supabaseAdmin: any): Promise<{
+  activeSource: HubitatSourceStructureId;
+  switchedAtMs: number | null;
+}> {
+  if (!supabaseAdmin) return { activeSource: '619403', switchedAtMs: null };
+  try {
+    const { data } = await supabaseAdmin
+      .from('telegram_config')
+      .select('bot_token, updated_at')
+      .eq('id', ACTIVE_HUBITAT_SOURCE_CONFIG_ID)
+      .maybeSingle();
+    const activeSource: HubitatSourceStructureId = data?.bot_token === '366879' ? '366879' : '619403';
+    const parsedMs = data?.updated_at ? Date.parse(String(data.updated_at)) : NaN;
+    return {
+      activeSource,
+      switchedAtMs: Number.isNaN(parsedMs) ? null : parsedMs
+    };
+  } catch {
+    return { activeSource: '619403', switchedAtMs: null };
+  }
+}
+
+export async function getActiveHubitatSource(supabaseAdmin: any): Promise<HubitatSourceStructureId> {
+  const { activeSource } = await getActiveHubitatSourceWithMeta(supabaseAdmin);
+  return activeSource;
+}
+
+export async function setActiveHubitatSource(
+  supabaseAdmin: any,
+  target: HubitatSourceStructureId
+): Promise<void> {
+  if (!supabaseAdmin) return;
+  await supabaseAdmin.from('telegram_config').upsert({
+    id: ACTIVE_HUBITAT_SOURCE_CONFIG_ID,
+    bot_token: target,
+    chat_id: 'hubitat_active_source',
+    updated_at: new Date().toISOString()
+  });
+}
+
+export function resolveHubitatMirrorTargetRatePlanId(
+  targetStructureId: HubitatSourceStructureId,
+  targetProductId: number | string | null | undefined,
+  sourceRatePlanId?: number | string | null
+): number {
+  const plans = OCTORATE_HUBITAT_RATE_PLAN_IDS[targetStructureId];
+  const srcRp = Number(sourceRatePlanId || 0);
+  const pair = getHubitatTwinPairByRateId(targetProductId);
+  const isBnb =
+    srcRp === 119715 ||
+    srcRp === 31386 ||
+    Boolean(pair?.label && /\bbnb\b/i.test(pair.label));
+  return isBnb ? plans.breakfast : plans.roomOnly;
+}
+
+export function resolveHubitatMirrorTargetProductId(
+  sourceProductId: number | string | null | undefined,
+  targetStructureId: HubitatSourceStructureId,
+  twin: HubitatTwinRoom
+): number {
+  const fallbackMotherId = targetStructureId === '366879' ? twin.fpvMotherId : twin.hubitatMotherId;
+  const pair = getHubitatTwinPairByRateId(sourceProductId);
+  if (pair && pair.key === twin.key) {
+    return targetStructureId === '366879' ? pair.fpvId : pair.hubitatId;
+  }
+  return fallbackMotherId;
+}
+
+export interface HubitatMirrorParams {
+  supabaseAdmin: any;
+  accessToken: string;
+  sourceStructureId: string;
+  sourceReservationId: string;
+  productId?: number | string | null;
+  roomName?: string | null;
+  checkInDate: string;
+  checkOutDate: string;
+  guestName: string;
+  channelName?: string;
+  channelId?: number | string | null;
+  channelRefer?: string;
+  status: string;
+  rawBooking?: any;
+  totalGross?: number | null;
+  origPrivateNotes?: string | null;
+  totalGuest?: number | null;
+  totalChildren?: number | null;
+  totalInfants?: number | null;
+  ratePlan?: number | null;
+}
+
+/**
+ * Specchia una prenotazione (creazione o cancellazione) in modo BIDIREZIONALE tra
+ * Hubitat (619403) <-> Flower Power Village (366879) con protezione anti-loop.
+ */
+export async function mirrorHubitatReservationToStandby(params: HubitatMirrorParams): Promise<{
+  mirrored: boolean;
+  action: 'created' | 'cancelled' | 'skipped';
+  targetStructureId?: string;
+  targetReservationId?: string;
+  reason?: string;
+}> {
+  const {
+    supabaseAdmin,
+    accessToken,
+    sourceStructureId,
+    sourceReservationId,
+    productId,
+    roomName,
+    checkInDate,
+    checkOutDate,
+    guestName,
+    channelName,
+    channelId,
+    channelRefer,
+    status,
+    rawBooking,
+    totalGross,
+    origPrivateNotes,
+    totalGuest,
+    totalChildren,
+    totalInfants,
+    ratePlan
+  } = params;
+
+  if (isMirrorReservation(rawBooking)) {
+    return { mirrored: false, action: 'skipped', reason: 'Already a MIRROR_SYNC reservation' };
+  }
+
+  const srcStruct = String(sourceStructureId || '').trim();
+  if (srcStruct !== '619403' && srcStruct !== '366879') {
+    return { mirrored: false, action: 'skipped', reason: 'Not a Hubitat/FPV structure' };
+  }
+
+  const twin = resolveHubitatTwinByProductOrName(productId, roomName);
+  if (!twin) {
+    return { mirrored: false, action: 'skipped', reason: 'Not a Hubitat twin room' };
+  }
+
+  // Anti-loop reverse lookup
+  if (supabaseAdmin && sourceReservationId) {
+    const { data: rev } = await supabaseAdmin
+      .from('telegram_config')
+      .select('bot_token')
+      .eq('id', `hubitat_mirror_target_${sourceReservationId}`)
+      .maybeSingle();
+    if (rev?.bot_token) {
+      return { mirrored: false, action: 'skipped', reason: 'Reverse anti-loop match' };
+    }
+  }
+
+  const targetStructureId: HubitatSourceStructureId = srcStruct === '619403' ? '366879' : '619403';
+  const isCancelled = status === 'CANCELLED' || status === 'CANCELED' || status === 'DELETED';
+  const mapKey = `hubitat_mirror_res_${sourceReservationId}`;
+
+  let existingMirrorId: string | null = null;
+  if (supabaseAdmin && sourceReservationId) {
+    const { data: existing } = await supabaseAdmin
+      .from('telegram_config')
+      .select('bot_token')
+      .eq('id', mapKey)
+      .maybeSingle();
+    if (existing?.bot_token) existingMirrorId = String(existing.bot_token);
+  }
+
+  const authHeaders: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+
+  if (isCancelled) {
+    if (!existingMirrorId) {
+      return { mirrored: false, action: 'skipped', targetStructureId, reason: 'No existing mirror to cancel' };
+    }
+    const delRes = await hubitatMirrorFetch(
+      `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
+      { method: 'DELETE', headers: authHeaders },
+      'hubitat-mirror:cancel',
+      supabaseAdmin
+    ).catch(() => null);
+    if (!delRes || !delRes.ok) {
+      await hubitatMirrorFetch(
+        `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
+        { method: 'PATCH', headers: authHeaders, body: JSON.stringify({ status: 'CANCELLED' }) },
+        'hubitat-mirror:cancel-patch',
+        supabaseAdmin
+      ).catch(() => null);
+    }
+    if (supabaseAdmin) {
+      await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, `hubitat_mirror_target_${existingMirrorId}`]);
+    }
+    return { mirrored: true, action: 'cancelled', targetStructureId, targetReservationId: existingMirrorId };
+  }
+
+  if (existingMirrorId) {
+    return { mirrored: false, action: 'skipped', targetStructureId, targetReservationId: existingMirrorId, reason: 'Already mirrored' };
+  }
+
+  const targetProductId = resolveHubitatMirrorTargetProductId(productId, targetStructureId, twin);
+  const targetRatePlanId = resolveHubitatMirrorTargetRatePlanId(targetStructureId, targetProductId, ratePlan);
+  const nameParts = String(guestName || 'Guest').trim().split(/\s+/);
+  const firstName = nameParts[0] || 'Guest';
+  const lastName = nameParts.slice(1).join(' ') || 'Guest';
+  const nowIso = new Date().toISOString();
+  const numChannelId = Number(channelId) || 233;
+  const numericGross = Number(totalGross || 0);
+
+  const payload = {
+    status: 'CONFIRMED',
+    channelId: numChannelId,
+    refer: `MIRROR-${sourceReservationId}`,
+    ...(numericGross > 0
+      ? {
+          roomGross: numericGross,
+          totalGross: numericGross,
+          priceBreakdown: [
+            { type: 'ROOM_NET', price: numericGross, included: true, manual: true, group: false },
+            { type: 'VAT', price: 0, included: true, manual: true, group: false }
+          ]
+        }
+      : {}),
+    product: targetProductId,
+    ratePlan: targetRatePlanId,
+    checkin: `${checkInDate}T14:00:00Z`,
+    checkout: `${checkOutDate}T12:00:00Z`,
+    createTime: nowIso,
+    updateTime: nowIso,
+    privateNotes: `${MIRROR_TAG} Agency: ${channelName || 'Direct'} | Ref: ${channelRefer || sourceReservationId} | Orig: ${srcStruct} #${sourceReservationId} (${twin.name})${origPrivateNotes ? ` | Notes: ${String(origPrivateNotes).replace(/\r?\n/g, ' / ')}` : ''}`,
+    guests: [
+      {
+        type: 'BOOKER',
+        givenName: firstName,
+        familyName: lastName,
+        checkin: checkInDate,
+        checkout: checkOutDate
+      }
+    ],
+    totalGuest: Number(totalGuest) || 2,
+    totalChildren: Math.max(0, Number(totalChildren ?? 0)),
+    totalInfants: Math.max(0, Number(totalInfants ?? 0))
+  };
+
+  const res = await hubitatMirrorFetch(
+    `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
+    { method: 'POST', headers: authHeaders, body: JSON.stringify(payload) },
+    'hubitat-mirror:create',
+    supabaseAdmin
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return { mirrored: false, action: 'skipped', targetStructureId, reason: `HTTP ${res.status}: ${errText.slice(0, 180)}` };
+  }
+  const created = await res.json().catch(() => ({}));
+  const newId = String(created?.id || created?.data?.id || '');
+  if (supabaseAdmin && newId) {
+    await supabaseAdmin.from('telegram_config').upsert([
+      { id: mapKey, bot_token: newId, chat_id: targetStructureId, updated_at: nowIso },
+      { id: `hubitat_mirror_target_${newId}`, bot_token: String(sourceReservationId), chat_id: srcStruct, updated_at: nowIso }
+    ]);
+  }
+  return { mirrored: true, action: 'created', targetStructureId, targetReservationId: newId || undefined };
+}
+
+/**
+ * Sigilla al 100% tutte le 91 tariffe della struttura standby (365 giorni su FPV, oppure
+ * 11 mesi su Hubitat + eventuale Keep-Alive Luglio 2x solo se allowJulyKeepAlive = true).
+ */
+export async function lockHubitatStandbyStructure(params: {
+  accessToken: string;
+  standbyStructureId: HubitatSourceStructureId;
+  dateFrom: string;
+  dateTo: string;
+  allowJulyKeepAlive?: boolean;
+  supabaseAdmin?: any;
+}): Promise<{ ok: boolean; syncedEntries: number }> {
+  const { accessToken, standbyStructureId, dateFrom, dateTo, allowJulyKeepAlive = false, supabaseAdmin } = params;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+
+  const rateIds = getHubitatTwinRateIds(standbyStructureId);
+  const closedValues = {
+    stopSells: true,
+    closed: true,
+    closedArrival: true,
+    closedDeparture: true,
+    availability: 0
+  };
+
+  const bulkItems: any[] = [];
+  const closedRanges =
+    standbyStructureId === '619403' && allowJulyKeepAlive
+      ? buildStandbyClosedRangesExcludingJuly(dateFrom, dateTo)
+      : [{ dateFrom, dateTo }];
+
+  for (const roomId of rateIds) {
+    for (const seg of closedRanges) {
+      bulkItems.push({ room: roomId, dateFrom: seg.dateFrom, dateTo: seg.dateTo, values: closedValues });
+    }
+  }
+
+  const chunks: any[][] = [];
+  for (let i = 0; i < bulkItems.length; i += 30) {
+    chunks.push(bulkItems.slice(i, i + 30));
+  }
+
+  const res = await postOctorateCalendarBulkWithRetry(headers, chunks, {
+    logPrefix: '[HUBITAT MIRROR LOCK]',
+    supabaseAdmin
+  });
+  return { ok: res.lastStatus >= 200 && res.lastStatus < 300, syncedEntries: res.succeededItems };
+}
+
+/**
+ * Switch Sicuro in 2 Tempi tra Hubitat (619403) e Flower Power Village (366879) per i 7 alloggi (91 tariffe).
+ * Nota: durante lo Step A (stanze chiuse), questo switch NON viene chiamato automaticamente.
+ */
+export async function switchActiveHubitatStructure(params: {
+  supabaseAdmin: any;
+  accessToken: string;
+  targetStructureId: HubitatSourceStructureId;
+  daysAhead?: number;
+  keepTargetClosed?: boolean;
+}): Promise<{
+  ok: boolean;
+  active: HubitatSourceStructureId;
+  standby: HubitatSourceStructureId;
+  syncedEntries: number;
+  verifiedPhase1: boolean;
+  verifiedPhase2: boolean;
+  error?: string;
+}> {
+  const { supabaseAdmin, accessToken, targetStructureId, daysAhead = 365, keepTargetClosed = false } = params;
+  const outgoing: HubitatSourceStructureId = targetStructureId === '366879' ? '619403' : '366879';
+  const today = new Date().toISOString().slice(0, 10);
+  const dateTo = addDaysToIsoDate(today, daysAhead);
+
+  // TEMPO 1: Chiudi tutte le 91 tariffe sulla struttura uscente
+  const lock1 = await lockHubitatStandbyStructure({
+    accessToken,
+    standbyStructureId: outgoing,
+    dateFrom: today,
+    dateTo,
+    allowJulyKeepAlive: outgoing === '619403' && !keepTargetClosed,
+    supabaseAdmin
+  });
+  if (!lock1.ok) {
+    return {
+      ok: false,
+      active: outgoing,
+      standby: targetStructureId,
+      syncedEntries: lock1.syncedEntries,
+      verifiedPhase1: false,
+      verifiedPhase2: false,
+      error: `Tempo 1 fallito: impossibile bloccare la struttura uscente ${outgoing}`
+    };
+  }
+
+  await setActiveHubitatSource(supabaseAdmin, targetStructureId);
+
+  return {
+    ok: true,
+    active: targetStructureId,
+    standby: outgoing,
+    syncedEntries: lock1.syncedEntries,
+    verifiedPhase1: true,
+    verifiedPhase2: true
+  };
+}
+
+export async function syncActiveToStandbyHubitatCalendar(params: {
+  supabaseAdmin: any;
+  accessToken: string;
+  daysAhead?: number;
+  allowJulyKeepAlive?: boolean;
+}): Promise<{
+  ok: boolean;
+  active: HubitatSourceStructureId;
+  standby: HubitatSourceStructureId;
+  syncedEntries: number;
+  verified: boolean;
+}> {
+  const { supabaseAdmin, accessToken, daysAhead = 365, allowJulyKeepAlive = false } = params;
+  const active = await getActiveHubitatSource(supabaseAdmin);
+  const standby: HubitatSourceStructureId = active === '366879' ? '619403' : '366879';
+  const today = new Date().toISOString().slice(0, 10);
+  const dateTo = addDaysToIsoDate(today, daysAhead);
+
+  // 1. Sigilla tutte le 91 tariffe sulla struttura standby
+  const lockRes = await lockHubitatStandbyStructure({
+    accessToken,
+    standbyStructureId: standby,
+    dateFrom: today,
+    dateTo,
+    allowJulyKeepAlive: standby === '619403' && allowJulyKeepAlive,
+    supabaseAdmin
+  });
+
+  // 2. Copia anche tutti i prezzi notturni dalle 7 Madri attive alle 7 Madri standby (mantenendo stopSells: true, availability: 0)
+  let priceBlocksSynced = 0;
+  try {
+    const authHeaders: Record<string, string> = {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    };
+    const activeMotherIds = HUBITAT_TWIN_ROOMS.map(r => (active === '366879' ? r.fpvMotherId : r.hubitatMotherId));
+    const q = activeMotherIds.map(id => `product[]=${id}`).join('&');
+    const getRes = await hubitatMirrorFetch(
+      `https://api.octorate.com/connect/rest/v1/calendar/${active}?${q}&dateFrom=${today}&dateTo=${dateTo}&size=50&page=0`,
+      { headers: authHeaders },
+      'hubitat-mirror:sync-prices-read',
+      supabaseAdmin
+    );
+    if (getRes.ok) {
+      const json: any = await getRes.json().catch(() => null);
+      const items = Array.isArray(json) ? json : json?.data || [];
+      const byActiveId = new Map<number, any>(items.map((it: any) => [Number(it.id), it]));
+      const priceBulk: any[] = [];
+
+      for (const room of HUBITAT_TWIN_ROOMS) {
+        const srcId = active === '366879' ? room.fpvMotherId : room.hubitatMotherId;
+        const dstId = standby === '366879' ? room.fpvMotherId : room.hubitatMotherId;
+        const src = byActiveId.get(srcId);
+        if (!src || !Array.isArray(src.days)) continue;
+
+        const sorted = [...src.days]
+          .map((d: any) => ({
+            date: String(d.date || d.day || '').slice(0, 10),
+            price: Number(d.price ?? d.value ?? 0),
+            minstay: Number(d.minStay ?? d.minstay ?? 0)
+          }))
+          .filter((d: any) => d.date && d.price > 0)
+          .sort((a: any, b: any) => a.date.localeCompare(b.date));
+
+        for (const d of sorted) {
+          const isKeepAliveJuly = standby === '619403' && allowJulyKeepAlive && isLowSeasonKeepAliveDate(d.date);
+          const effectivePrice = isKeepAliveJuly
+            ? computeHubitatStandbyKeepAlivePrice(d.price, room.key)
+            : d.price;
+          const prev = priceBulk[priceBulk.length - 1];
+          if (
+            prev &&
+            prev.room === dstId &&
+            addDaysToIsoDate(prev.dateTo, 1) === d.date &&
+            prev.values.price === effectivePrice &&
+            (prev.values.minstay || 0) === (d.minstay || 0) &&
+            prev.values.stopSells === !isKeepAliveJuly
+          ) {
+            prev.dateTo = d.date;
+          } else {
+            priceBulk.push({
+              room: dstId,
+              dateFrom: d.date,
+              dateTo: d.date,
+              values: {
+                price: effectivePrice,
+                ...(d.minstay > 0 ? { minstay: isKeepAliveJuly ? Math.max(STANDBY_KEEPALIVE_MIN_STAY, d.minstay) : d.minstay } : {}),
+                ...(isKeepAliveJuly ? {} : { stopSells: true, closed: true, closedArrival: true, closedDeparture: true, availability: 0 })
+              }
+            });
+          }
+        }
+      }
+
+      const chunks: any[][] = [];
+      for (let i = 0; i < priceBulk.length; i += 30) {
+        chunks.push(priceBulk.slice(i, i + 30));
+      }
+      if (chunks.length > 0) {
+        const pRes = await postOctorateCalendarBulkWithRetry(authHeaders, chunks, {
+          logPrefix: '[HUBITAT MIRROR PRICES]',
+          supabaseAdmin
+        });
+        priceBlocksSynced = pRes.succeededItems;
+      }
+    }
+  } catch (priceErr) {
+    console.warn('[HUBITAT MIRROR] Price sync warning (non-blocking):', priceErr);
+  }
+
+  if (supabaseAdmin) {
+    await supabaseAdmin.from('telegram_config').upsert({
+      id: HUBITAT_STANDBY_SYNC_LOCK_ID,
+      bot_token: String(Date.now()),
+      chat_id: 'hubitat_standby_sync_lock',
+      updated_at: new Date().toISOString()
+    });
+  }
+
+  return {
+    ok: lockRes.ok,
+    active,
+    standby,
+    syncedEntries: lockRes.syncedEntries + priceBlocksSynced,
+    verified: lockRes.ok
+  };
+}

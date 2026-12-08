@@ -165,12 +165,12 @@ describe("Firewall & Blindatura Permanente Pacchetti AC (FPV / Jungle / Hubitat)
       assert.equal(allShielded.has(id), false);
     }
 
-    // Tutti i 91 prodotti Hubitat inclusi nella chiusura perpetua post-stagione
+    // Tutti i 182 prodotti Hubitat (91 su 619403 + 91 gemelli clonati su 366879) inclusi nella chiusura perpetua post-stagione
     const hubitatLockRooms = LOCKABLE_ROOMS.filter((r) =>
       ["r1", "r2", "r3", "r4", "r5", "lodge1", "lodge2"].includes(r.roomKey)
     );
     const hubitatProductIds = hubitatLockRooms.flatMap((r) => r.productIds);
-    assert.equal(hubitatProductIds.length, 91);
+    assert.equal(hubitatProductIds.length, 182);
     const perpetualSet = new Set(ALL_OCTORATE_PRODUCT_IDS);
     for (const id of hubitatProductIds) {
       assert.ok(perpetualSet.has(id), `Hubitat product ID ${id} mancante in ALL_OCTORATE_PRODUCT_IDS`);

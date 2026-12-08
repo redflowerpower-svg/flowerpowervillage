@@ -523,12 +523,13 @@ const WHITELISTED_RATEPLAN_IDS: number[] = [
   529784, 495807, 495980, 495566, 960403, 960415, 960427, 960391,
   449348, 449385, 449422, 449668, 449674, 449675, 449678, 449684,
   449699, 449724, 449730, 449736, 923905, 449742,
+  971329, 971338, 971347, 971356, 971365, 971374, 971383,
 ];
 
 /**
  * Gruppi canonici di ID Octorate equivalenti per ciascun alloggio:
  * gestisce in modo trasparente lo split dinamico Jungle Villas (807324) <-> Flower Power Village (366879)
- * nonché il fallback tra tariffa BE e tariffa Madre.
+ * e Hubitat (619403) <-> Flower Power Village (366879), nonché il fallback tra tariffa BE e tariffa Madre.
  */
 const EQUIVALENT_OCTORATE_ID_GROUPS: number[][] = [
   [529784, 960403, 529773, 960389], // Jungle Villa (BE 807324, BE 366879, Mother 807324, Mother 366879)
@@ -541,13 +542,13 @@ const EQUIVALENT_OCTORATE_ID_GROUPS: number[][] = [
   [449668, 293962], // Green Bungalow
   [449675, 293965], // Camel Tent
   [449674, 293955], // Lagoon Tent
-  [449678, 293963], // Room 1
-  [449684, 293959], // Room 2
-  [449699, 293948], // Room 3
-  [449724, 293945], // Room 4
-  [449730, 293943], // Room 5
-  [449736, 293951], // Lodge 1
-  [923905, 883795], // Lodge 2
+  [449678, 971329, 293963, 971315], // Room 1 (BE 619403, BE 366879, Mother 619403, Mother 366879)
+  [449684, 971338, 293959, 971317], // Room 2
+  [449699, 971347, 293948, 971319], // Room 3
+  [449724, 971356, 293945, 971321], // Room 4
+  [449730, 971365, 293943, 971323], // Room 5
+  [449736, 971374, 293951, 971325], // Lodge 1
+  [923905, 971383, 883795, 971327], // Lodge 2
   [449742, 293942], // Internal Room
 ];
 
@@ -836,6 +837,9 @@ export async function fetchOctorateMonthlyGrid(
         if (payload?.activeJungleSource === '807324' || payload?.activeJungleSource === '366879') {
           (window as any).__fp_last_active_jungle_source = payload.activeJungleSource;
         }
+        if (payload?.activeHubitatSource === '619403' || payload?.activeHubitatSource === '366879') {
+          (window as any).__fp_last_active_hubitat_source = payload.activeHubitatSource;
+        }
         if (typeof (window as any).__fp_set_octorate_grid === 'function') {
           (window as any).__fp_set_octorate_grid(items, payload?.reservations);
         }
@@ -850,7 +854,8 @@ export async function fetchOctorateMonthlyGrid(
     const PRIMARY_BE_IDS = [
       529784, 495807, 495980, 495566, 960403, 960415, 960427, 960391,
       449348, 449385, 449422, 449668, 449675, 449674, 449678, 449684,
-      449699, 449724, 449730, 449736, 923905, 449742
+      449699, 449724, 449730, 449736, 923905, 449742,
+      971329, 971338, 971347, 971356, 971365, 971374, 971383
     ];
 
     const isPrimaryBEItem = (item: any) => {

@@ -18,6 +18,14 @@ import {
   JungleSourceStructureId
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
+  getActiveHubitatSource,
+  HUBITAT_TWIN_ROOMS,
+  HUBITAT_RATE_PAIRS,
+  HubitatSourceStructureId,
+  switchActiveHubitatStructure,
+  syncActiveToStandbyHubitatCalendar
+} from "../_helpers/octorate-hubitat-mirror.js";
+import {
   ClosedRoomLock,
   LOCKABLE_ROOMS,
   loadClosedRoomLocks,
@@ -82,7 +90,8 @@ function getSupabaseAdmin() {
 const OFFICIAL_BE_RATE_IDS = new Set([
   529784, 495807, 495980, 495566, 960403, 960415, 960427, 960391,
   449348, 449385, 449422, 449668, 449675, 449674, 449678, 449684,
-  449699, 449724, 449730, 449736, 923905, 449742, 932243, 932256
+  449699, 449724, 449730, 449736, 923905, 449742, 932243, 932256,
+  971329, 971338, 971347, 971356, 971365, 971374, 971383
 ]);
 
 // 1. handleOctorateExchange
@@ -1029,6 +1038,67 @@ export async function handleOctorateJungleMirror(req: VercelRequest, res: Vercel
   } catch (error: any) {
     console.error('[octorate-jungle-mirror] Error:', error);
     return res.status(500).json({ error: error.message || 'Jungle mirror sync error' });
+  }
+}
+
+// 11b. handleOctorateHubitatMirror — Stato e Switch Interscambiabile Hubitat (619403) <-> FPV (366879)
+export async function handleOctorateHubitatMirror(req: VercelRequest, res: VercelResponse) {
+  const supabaseAdmin = getSupabaseAdmin();
+  if (!supabaseAdmin) {
+    return res.status(500).json({ error: 'Supabase configuration missing' });
+  }
+
+  try {
+    if (req.method === 'GET') {
+      const activeHubitatSource = await getActiveHubitatSource(supabaseAdmin);
+      return res.status(200).json({
+        success: true,
+        activeHubitatSource,
+        standbyHubitatSource: activeHubitatSource === '619403' ? '366879' : '619403',
+        twinRooms: HUBITAT_TWIN_ROOMS,
+        ratePairsCount: HUBITAT_RATE_PAIRS.length
+      });
+    }
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    const { accessToken } = await getOctorateAccessTokenLazy(supabaseAdmin, { caller: 'octorate-hubitat-mirror' });
+    if (!accessToken) {
+      return res.status(401).json({ error: 'Octorate access token non disponibile' });
+    }
+
+    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    const action = String(body.action || 'sync');
+
+    if (action === 'switch') {
+      const target = String(body.targetStructureId || '') as HubitatSourceStructureId;
+      if (target !== '619403' && target !== '366879') {
+        return res.status(400).json({ error: 'targetStructureId must be 619403 or 366879' });
+      }
+      const result = await switchActiveHubitatStructure({
+        supabaseAdmin,
+        accessToken,
+        targetStructureId: target,
+        daysAhead: Number(body.daysAhead || 365),
+        keepTargetClosed: Boolean(body.keepTargetClosed)
+      });
+      gridCache.clear();
+      return res.status(200).json(result);
+    }
+
+    const result = await syncActiveToStandbyHubitatCalendar({
+      supabaseAdmin,
+      accessToken,
+      daysAhead: Number(body.daysAhead || 365),
+      allowJulyKeepAlive: Boolean(body.allowJulyKeepAlive)
+    });
+    gridCache.clear();
+    return res.status(200).json(result);
+  } catch (error: any) {
+    console.error('[octorate-hubitat-mirror] Error:', error);
+    return res.status(500).json({ error: error.message || 'Hubitat mirror sync error' });
   }
 }
 
