@@ -22,7 +22,7 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     assert.equal(getCanonicalAccommodation({ roomName: "Red Bungalow - Special" })?.motherId, 293954);
   });
 
-  it("riduce il minStay sul gap di 2 notti in alta stagione (baseline=5) e ignora i MIRROR", () => {
+  it("riduce il minStay sul gap di 2 notti in alta stagione (baseline=3) e ignora i MIRROR", () => {
     const bookings = [
       {
         product: "293954", // Red Bungalow
@@ -58,7 +58,7 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
 
     const occupiedUpdate = redUpdates.find((u) => u.dateFrom === "2026-12-16" && u.dateTo === "2026-12-19");
     assert.ok(occupiedUpdate, "Deve ripristinare il baseline sulle notti occupate");
-    assert.equal(occupiedUpdate.minStay, 5);
+    assert.equal(occupiedUpdate.minStay, 3);
   });
 
   it("non chiude falsamente un giorno se solo la Madre ha stopSells ma la BE è aperta", () => {
@@ -87,7 +87,7 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     assert.equal(redUpdates.length, 1);
     assert.equal(redUpdates[0].dateFrom, "2026-12-18");
     assert.equal(redUpdates[0].dateTo, "2026-12-22");
-    assert.equal(redUpdates[0].minStay, 5);
+    assert.equal(redUpdates[0].minStay, 3);
   });
 
   it("riapre le date liberate su villa gemella attiva, rispetta JVL occupata su Suite e ricalcola minStay=2 sul 29 nov", () => {

@@ -477,7 +477,7 @@ async function findExistingMirrorsOnTarget(params: {
 
   const matches: Array<{ id: string; refer: string }> = [];
   for (let page = 0; page < 5; page++) {
-    const url = `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}?type=STAY&startDate=${startDate}&endDate=${endDate}&size=50&page=${page}`;
+    const url = `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}?type=STAY&status=CONFIRMED&startDate=${startDate}&endDate=${endDate}&size=100&page=${page}`;
     const res = await mirrorFetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
     }, 'jungle-mirror:find-existing').catch(() => null);
@@ -499,7 +499,7 @@ async function findExistingMirrorsOnTarget(params: {
         matches.push({ id: String(r.id), refer });
       }
     }
-    if (rows.length < 50) break;
+    if (rows.length < 100) break;
   }
 
   if (matches.length === 0) {
@@ -846,6 +846,18 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
           exTotalChildren === resolvedTotalChildren &&
           exTotalInfants === resolvedTotalInfants);
       const isRatePlanAligned = exRatePlan === targetRatePlanId;
+      const exBooker = Array.isArray(existingData?.guests) ? existingData.guests[0] : undefined;
+      const exGuestName = String(
+        existingData?.referent ||
+        `${existingData?.firstName || ''} ${existingData?.lastName || ''}`.trim() ||
+        exBooker?.customerName ||
+        `${exBooker?.givenName || ''} ${exBooker?.familyName || ''}`.trim() ||
+        ''
+      ).trim();
+      const srcGuestClean = String(guestName || '').trim();
+      const srcHasRealGuestName = Boolean(srcGuestClean) && !/^guest(?:\s+guest)?$/i.test(srcGuestClean);
+      const exHasMissingGuestName = !exGuestName || /^guest(?:\s+guest)?$/i.test(exGuestName);
+      const isGuestNameAligned = !(srcHasRealGuestName && exHasMissingGuestName);
 
       const isUpToDate =
         exStatus !== 'CANCELLED' &&
@@ -857,7 +869,8 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         isColorAligned &&
         isGrossAligned &&
         isGuestsAligned &&
-        isRatePlanAligned;
+        isRatePlanAligned &&
+        isGuestNameAligned;
 
       if (isUpToDate) {
         return {
@@ -1930,91 +1943,98 @@ export async function syncActiveToStandbyCalendar(
   verificationAttempts: number;
   verifiedSampleDates: string[];
 }> {
-  const active = await getActiveJungleSource(supabaseAdmin);
-  const standby: JungleSourceStructureId = active === '807324' ? '366879' : '807324';
-  const { force, ...syncOptions } = options || {};
+  const runSync = async () => {
+    const active = await getActiveJungleSource(supabaseAdmin);
+    const standby: JungleSourceStructureId = active === '807324' ? '366879' : '807324';
+    const { force, ...syncOptions } = options || {};
 
-  let resSyncResult = { checked: 0, repairedCreated: 0, repairedCancelled: 0, propagatedEdits: 0 };
-  try {
-    const today = new Date();
-    const end = new Date(today);
-    end.setDate(end.getDate() + 365);
-    resSyncResult = await verifyAndRepairTwinReservationsBeforeSwitch(
-      supabaseAdmin,
-      accessToken,
-      active,
-      standby,
-      today.toISOString().slice(0, 10),
-      end.toISOString().slice(0, 10)
-    );
-  } catch (resSyncErr) {
-    console.warn('[JUNGLE MIRROR] Reservation photocopy check warning (non-blocking):', resSyncErr);
-  }
-
-  const hasReservationChanges =
-    resSyncResult.repairedCreated > 0 ||
-    resSyncResult.repairedCancelled > 0 ||
-    resSyncResult.propagatedEdits > 0;
-  const effectiveForce = Boolean(force || hasReservationChanges);
-
-  if (!effectiveForce) {
-    const nowMs = Date.now();
-    if (nowMs - lastStandbySyncTimestampMs < STANDBY_SYNC_COOLDOWN_MS) {
-      return {
-        ok: true,
+    let resSyncResult = { checked: 0, repairedCreated: 0, repairedCancelled: 0, propagatedEdits: 0 };
+    try {
+      const today = new Date();
+      const end = new Date(today);
+      end.setDate(end.getDate() + 365);
+      resSyncResult = await verifyAndRepairTwinReservationsBeforeSwitch(
+        supabaseAdmin,
+        accessToken,
         active,
         standby,
-        syncedEntries: 0,
-        sentBlocks: 0,
-        verified: true,
-        verificationAttempts: 0,
-        verifiedSampleDates: []
-      };
+        today.toISOString().slice(0, 10),
+        end.toISOString().slice(0, 10)
+      );
+    } catch (resSyncErr) {
+      console.warn('[JUNGLE MIRROR] Reservation photocopy check warning (non-blocking):', resSyncErr);
     }
 
-    if (supabaseAdmin) {
-      try {
-        const { data: lockRow } = await supabaseAdmin
-          .from('telegram_config')
-          .select('bot_token, updated_at')
-          .eq('id', STANDBY_SYNC_LOCK_ID)
-          .maybeSingle();
+    const hasReservationChanges =
+      resSyncResult.repairedCreated > 0 ||
+      resSyncResult.repairedCancelled > 0 ||
+      resSyncResult.propagatedEdits > 0;
+    const effectiveForce = Boolean(force || hasReservationChanges);
 
-        const updatedMs = lockRow?.updated_at ? Date.parse(lockRow.updated_at) : NaN;
-        if (!Number.isNaN(updatedMs) && nowMs - updatedMs < STANDBY_SYNC_COOLDOWN_MS) {
-          lastStandbySyncTimestampMs = updatedMs;
-          return {
-            ok: true,
-            active,
-            standby,
-            syncedEntries: 0,
-            sentBlocks: 0,
-            verified: true,
-            verificationAttempts: 0,
-            verifiedSampleDates: []
-          };
+    if (!effectiveForce) {
+      const nowMs = Date.now();
+      if (nowMs - lastStandbySyncTimestampMs < STANDBY_SYNC_COOLDOWN_MS) {
+        return {
+          ok: true,
+          active,
+          standby,
+          syncedEntries: 0,
+          sentBlocks: 0,
+          verified: true,
+          verificationAttempts: 0,
+          verifiedSampleDates: []
+        };
+      }
+
+      if (supabaseAdmin) {
+        try {
+          const { data: lockRow } = await supabaseAdmin
+            .from('telegram_config')
+            .select('bot_token, updated_at')
+            .eq('id', STANDBY_SYNC_LOCK_ID)
+            .maybeSingle();
+
+          const updatedMs = lockRow?.updated_at ? Date.parse(lockRow.updated_at) : NaN;
+          if (!Number.isNaN(updatedMs) && nowMs - updatedMs < STANDBY_SYNC_COOLDOWN_MS) {
+            lastStandbySyncTimestampMs = updatedMs;
+            return {
+              ok: true,
+              active,
+              standby,
+              syncedEntries: 0,
+              sentBlocks: 0,
+              verified: true,
+              verificationAttempts: 0,
+              verifiedSampleDates: []
+            };
+          }
+        } catch (lockReadErr) {
+          console.warn('[JUNGLE MIRROR] Standby sync lock read warning:', lockReadErr);
         }
-      } catch (lockReadErr) {
-        console.warn('[JUNGLE MIRROR] Standby sync lock read warning:', lockReadErr);
       }
     }
-  }
 
-  const result = await syncCalendarBetweenStructures(accessToken, active, standby, {
-    keepTargetClosed: true,
-    ...syncOptions
-  });
-  await markStandbySyncCompleted(supabaseAdmin);
-  return {
-    ok: result.ok,
-    active,
-    standby,
-    syncedEntries: result.syncedEntries,
-    sentBlocks: result.sentBlocks,
-    verified: result.verified,
-    verificationAttempts: result.verificationAttempts,
-    verifiedSampleDates: result.verifiedSampleDates
+    const result = await syncCalendarBetweenStructures(accessToken, active, standby, {
+      keepTargetClosed: true,
+      ...syncOptions
+    });
+    await markStandbySyncCompleted(supabaseAdmin);
+    return {
+      ok: result.ok,
+      active,
+      standby,
+      syncedEntries: result.syncedEntries,
+      sentBlocks: result.sentBlocks,
+      verified: result.verified,
+      verificationAttempts: result.verificationAttempts,
+      verifiedSampleDates: result.verifiedSampleDates
+    };
   };
+
+  if (options?.force) {
+    return mirrorCallerStorage.run('jungle-mirror:sync', runSync);
+  }
+  return runSync();
 }
 
 export interface CalendarVerificationResult {
@@ -2231,7 +2251,7 @@ async function fetchTwinActiveReservations(
   let page = 0;
 
   while (page < 10) {
-    const url = `https://api.octorate.com/connect/rest/v1/reservation/${structureId}?type=STAY&startDate=${dateFrom}&endDate=${dateTo}&size=50&page=${page}`;
+    const url = `https://api.octorate.com/connect/rest/v1/reservation/${structureId}?type=STAY&status=CONFIRMED&startDate=${dateFrom}&endDate=${dateTo}&size=100&page=${page}`;
     const res = await mirrorFetch(url, {
       headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
     }, 'jungle-mirror:list-res');
@@ -2293,7 +2313,7 @@ async function fetchTwinActiveReservations(
     }
 
     const totalPages = Number(json?.totalPages ?? 0);
-    if (rows.length < 50 || (totalPages > 0 && page + 1 >= totalPages)) break;
+    if (rows.length < 100 || (totalPages > 0 && page + 1 >= totalPages)) break;
     page++;
   }
 
@@ -2736,13 +2756,23 @@ export async function verifyAndRepairTwinReservationsBeforeSwitch(
         (Number(existing.totalGuest) !== Number(r.totalGuest) ||
           Number(existing.totalChildren ?? 0) !== Number(r.totalChildren ?? 0) ||
           Number(existing.totalInfants ?? 0) !== Number(r.totalInfants ?? 0));
+      const srcGuestClean = String(r.guestName || '').trim();
+      const exGuestClean = String(existing?.guestName || '').trim();
+      const needsGuestNameUpgrade =
+        existing &&
+        existing.isMirror &&
+        Boolean(srcGuestClean) &&
+        !/^guest(?:\s+guest)?$/i.test(srcGuestClean) &&
+        (!exGuestClean || /^guest(?:\s+guest)?$/i.test(exGuestClean));
 
-      if ((needsAgencyUpgrade || needsRateUpgrade || needsRatePlanUpgrade || needsGuestUpgrade) && existing) {
+      if ((needsAgencyUpgrade || needsRateUpgrade || needsRatePlanUpgrade || needsGuestUpgrade || needsGuestNameUpgrade) && existing) {
         const reason = needsAgencyUpgrade
           ? upgradeReason
           : (needsRateUpgrade || needsRatePlanUpgrade)
             ? 'Upgrading mirror to preserve exact rate plan'
-            : 'Syncing guest counts to mirror';
+            : needsGuestNameUpgrade
+              ? 'Syncing guest name to mirror'
+              : 'Syncing guest counts to mirror';
         await cancelExistingMirrorReservation({
           supabaseAdmin,
           accessToken,
