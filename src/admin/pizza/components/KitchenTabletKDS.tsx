@@ -33,8 +33,10 @@ import {
 } from 'lucide-react';
 import { KitchenAdminAuth } from './KitchenAdminAuth';
 import { KitchenDishAvailabilityModal } from './KitchenDishAvailabilityModal';
+import { PizzaOrderHistoryModal } from './PizzaOrderHistoryModal';
 import { usePizzaAdminStore, PizzaOrder } from '../store/usePizzaAdminStore';
 import { supabase } from '../../../lib/supabase';
+import { classifyPizzaOrderType } from '../../../pizza/utils/orderMetadata';
 import { extractTableFromAddress, formatTableStationName, getCanonicalTableKey } from '../../../pizza/utils/tableUtils';
 import { revokeDiningTableSession } from '../../../pizza/services/diningSessionService';
 import { LanguageDropdown } from '../../../pizza/components/LanguageDropdown';
@@ -459,6 +461,7 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
   const serviceStateRef = useRef(serviceCalc.state);
   serviceStateRef.current = serviceCalc.state;
   const [showCompletedModal, setShowCompletedModal] = useState(false);
+  const [showFullHistoryModal, setShowFullHistoryModal] = useState(false);
 
   // 2b. Table Reservations on Kitchen KDS (derived directly and reactively from Supabase Realtime orders)
   const tableReservations: TableReservationKDS[] = useMemo(() => {
@@ -2851,6 +2854,7 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
                   {/* Archived Delivery Orders */}
                   {completedTodayOrders.map((order) => {
                   const items = Array.isArray(order.items) ? order.items : [];
+                  const serviceType = classifyPizzaOrderType(order);
                   const timeFormatted = order.created_at
                     ? new Date(order.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' })
                     : '--:--';
@@ -2861,9 +2865,22 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
                       className="p-3.5 rounded-2xl bg-[#0d1017] border border-stone-800 text-xs space-y-2 hover:border-stone-700 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2 border-b border-stone-800/80 pb-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="px-2 py-0.5 rounded-md bg-stone-800 text-white font-mono font-black text-xs">
                             #{order.id}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                            serviceType === 'dine_in'
+                              ? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
+                              : serviceType === 'takeaway'
+                              ? 'bg-teal-500/20 text-teal-300 border-teal-500/30'
+                              : 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+                          }`}>
+                            {serviceType === 'dine_in'
+                              ? (kdsLang === 'th' ? '🍽️ ทานที่ร้าน' : kdsLang === 'it' ? '🍽️ Al Tavolo' : '🍽️ Dine-In')
+                              : serviceType === 'takeaway'
+                              ? (kdsLang === 'th' ? '🥡 รับกลับบ้าน' : kdsLang === 'it' ? '🥡 Takeaway' : '🥡 Takeaway')
+                              : (kdsLang === 'th' ? '🛵 เดลิเวอรี่' : kdsLang === 'it' ? '🛵 Delivery' : '🛵 Delivery')}
                           </span>
                           <span className="font-black text-white text-sm">
                             {order.customer_name || t.guestFallback}
@@ -2936,7 +2953,28 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
             </div>
 
             {/* Footer */}
-            <div className="pt-2 border-t border-stone-800 flex justify-end shrink-0">
+            <div className="pt-2 border-t border-stone-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCompletedModal(false);
+                  setShowFullHistoryModal(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 hover:text-white font-black text-xs uppercase cursor-pointer transition-colors flex items-center gap-2"
+              >
+                <Calendar className="w-4 h-4" />
+                <span>
+                  {kdsLang === 'th'
+                    ? 'ประวัติทั้งหมด & ตัวกรอง'
+                    : kdsLang === 'mm'
+                    ? 'မှတ်တမ်းအားလုံး'
+                    : kdsLang === 'it'
+                    ? 'Storico Completo & Filtri'
+                    : kdsLang === 'de'
+                    ? 'Vollständiger Verlauf'
+                    : 'Full History & Filters'}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowCompletedModal(false)}
@@ -2955,6 +2993,12 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
         isOpen={showDishAvailabilityModal}
         onClose={() => setShowDishAvailabilityModal(false)}
         lang={kdsLang}
+      />
+
+      {/* ─── FULL HISTORICAL ORDERS & FILTERS MODAL ────────────────── */}
+      <PizzaOrderHistoryModal
+        isOpen={showFullHistoryModal}
+        onClose={() => setShowFullHistoryModal(false)}
       />
 
     </div>

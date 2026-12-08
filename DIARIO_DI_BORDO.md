@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [08/12/2026 - ORE 21:29] · ARCHIVIO STORICO KITCHEN MONITOR: PULSANTI FISSI DELIVERY / TAVOLI / TAKEAWAY & EVIDENZA SCONTO 10%
+- **Cosa abbiamo fatto:**
+  1. 🏷️ **Classificatore Unico Tipo Servizio ([orderMetadata.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/utils/orderMetadata.ts))**: Aggiunto `classifyPizzaOrderType` (`delivery` | `dine_in` | `takeaway` | `reservation`) ed estesa la pulizia dei tag tecnici in `extractOrderMetadata`.
+  2. 📊 **Pulsanti Fissi, Sconto 10% & CSV ([PizzaOrderHistoryModal.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/pizza/components/PizzaOrderHistoryModal.tsx))**: Inserita barra fissa **Tutti / 🛵 Delivery / 🍽️ Al Tavolo / 🥡 Takeaway / 📅 Prenotazioni** (con conteggi e totali ฿), pulsante filtro rapido **`✨ Solo Sconto 10%`**, badge visivi tipo servizio e sconto (`✨ Sconto 10% (-X฿)`, `🎟️ Coupon ...`, prezzo originale barrato) e nuove colonne `Tipo Servizio` e `Sconto` nell'export CSV.
+  3. 🖥️ **Accesso Diretto dal Kitchen Monitor ([KitchenTabletKDS.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/pizza/components/KitchenTabletKDS.tsx))**: Aggiunto il pulsante **"Storico Completo & Filtri"** dentro il modale Archivio 24h per aprire subito lo storico completo dal KDS, più i badge tipo servizio anche sulle schede dell'archivio rapido 24h.
+- **Verifica:** `npx tsc --noEmit` (`0` errori, exit code `0`).
+- **Stato:** 🟢 **PRONTO IN LOCALE SU `staging`** — Nessun `git push` eseguito.
+
+---
+
 ### 📅 [08/12/2026 - ORE 14:25] · STEP B COMPLETATO — APERTURA `Room 1–4` SU `366879` & STANDBY KEEP-ALIVE LUGLIO SU HUBITAT (`619403`)
 - **Cosa abbiamo fatto:**
   1. 🟢 **Apertura Selettiva `Room 1–4` su Flower Power Village (`366879`)**: Attivati `bookingEngine: true` (`971329, 971338, 971347, 971356`) e aperte tutte le tariffe non-AC di `Room 1–4` (`Madre`, `BE`, `Main bnb-7d`, `Main bnb-14d`, `AirBnB`) rispettando le notti già prenotate (`avail=0` su occupate, `avail=1` su libere), con **Minimi Dinamici** (Peak 3 notti + Gap-Fill), **Sconti a Cascata Last-Minute** (`0..8` giorni) e **Finestra Rolling 7d (15gg aperti + 10gg Only Check-Out + Chiuso)** su `971330, 971339, 971348, 971357`.

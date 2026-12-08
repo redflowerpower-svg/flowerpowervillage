@@ -1,5 +1,7 @@
 import { Language } from '../config/languages';
 
+export type PizzaOrderServiceType = 'delivery' | 'dine_in' | 'takeaway' | 'reservation';
+
 export interface ExtractedOrderMetadata {
   cleanAddress: string;
   customerEmail: string;
@@ -9,6 +11,55 @@ export interface ExtractedOrderMetadata {
   discountAmount?: number;
   diningVoucher?: string;
   tableStation?: string;
+}
+
+/**
+ * Classifies a pizza_orders row into delivery, dine_in, takeaway, or reservation.
+ */
+export function classifyPizzaOrderType(order: any): PizzaOrderServiceType {
+  if (!order) return 'delivery';
+  const addr = String(order.address || '');
+  const meth = String(order.payment_method || '').toLowerCase();
+  const delType = String(order.delivery_type || '').toLowerCase();
+  const items = Array.isArray(order.items) ? order.items : [];
+
+  if (
+    addr.includes('[TABLE_RESERVATION]') ||
+    items.some(
+      (it: any) =>
+        String(it?.name || '').toLowerCase().includes('prenotazione tavolo') ||
+        String(it?.nameTh || '').includes('จองโต๊ะ')
+    )
+  ) {
+    return 'reservation';
+  }
+
+  if (
+    /\[ORDER_TYPE:\s*TAKEAWAY\]/i.test(addr) ||
+    addr.toUpperCase().includes('RITIRO AL LOCALE') ||
+    delType === 'takeaway'
+  ) {
+    return 'takeaway';
+  }
+
+  if (/\[ORDER_TYPE:\s*DELIVERY\]/i.test(addr)) {
+    return 'delivery';
+  }
+
+  if (
+    delType === 'dine_in' ||
+    /\[DINE-IN\b/i.test(addr) ||
+    addr.includes('[DINING_TABLE]') ||
+    meth.includes('table') ||
+    meth.includes('dining') ||
+    Boolean(order.table_number) ||
+    addr.toLowerCase().includes('tavolo') ||
+    addr.toLowerCase().includes('table')
+  ) {
+    return 'dine_in';
+  }
+
+  return 'delivery';
 }
 
 /**
@@ -29,7 +80,7 @@ export function extractOrderMetadata(rawAddress?: string): ExtractedOrderMetadat
   const dineInMatch = rawAddress.match(/\[DINE-IN:\s*([^\]]+)\]/i);
 
   let cleanAddress = rawAddress
-    .replace(/\[(COORD|ADDR_TH|EMAIL|NOTE|LANG|DID|PROMO|DISCOUNT|HOTEL|DINING_VOUCHER|DINE-IN|INTEGRAZIONE_COMANDA):[^\]]*\]/gi, '')
+    .replace(/\[(COORD|GPS|ADDR_TH|EMAIL|NOTE|LANG|DID|PROMO|DISCOUNT|HOTEL|DINING_VOUCHER|DINE-IN|DINING_TABLE|ORDER_TYPE|TABLE_RESERVATION|INTEGRAZIONE_COMANDA)(?::[^\]]*)?\]/gi, '')
     .trim();
 
   const customerEmail = emailMatch ? emailMatch[1].trim() : '';

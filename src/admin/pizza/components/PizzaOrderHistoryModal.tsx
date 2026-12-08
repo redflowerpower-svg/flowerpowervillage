@@ -1,6 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../../lib/supabase';
 import type { CartItemSaved } from '../../../pizza/types';
+import {
+  classifyPizzaOrderType,
+  extractOrderMetadata,
+  type PizzaOrderServiceType
+} from '../../../pizza/utils/orderMetadata';
 import { 
   Calendar, 
   X, 
@@ -11,7 +16,6 @@ import {
   Clock, 
   MapPin, 
   Phone, 
-  CheckCircle,
   AlertCircle
 } from 'lucide-react';
 
@@ -20,18 +24,25 @@ interface PizzaOrderHistoryModalProps {
   onClose: () => void;
 }
 
-const parseAddressAndCoords = (addressStr: string) => {
-  if (!addressStr) return { address: '', lat: null, lng: null, hasCoords: false };
-  const match = addressStr.match(/^(.*?)\s*\[GPS:\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\]$/);
-  if (match) {
-    return {
-      address: match[1].trim(),
-      lat: parseFloat(match[2]),
-      lng: parseFloat(match[3]),
-      hasCoords: true
-    };
+const SERVICE_TYPE_LABELS: Record<PizzaOrderServiceType, string> = {
+  delivery: 'Delivery',
+  dine_in: 'Al Tavolo',
+  takeaway: 'Takeaway',
+  reservation: 'Prenotazione'
+};
+
+const getDiscountDisplay = (rawAddress?: string) => {
+  const meta = extractOrderMetadata(rawAddress || '');
+  const discountAmount = meta.discountAmount || 0;
+  const promoCode = meta.promoCode || '';
+  const isFirstOrder10 = discountAmount > 0 && !promoCode;
+  let csvLabel = 'Nessuno';
+  if (promoCode) {
+    csvLabel = discountAmount > 0 ? `Coupon ${promoCode} (-${discountAmount}฿)` : `Coupon ${promoCode}`;
+  } else if (isFirstOrder10) {
+    csvLabel = `Sconto 10% (-${discountAmount}฿)`;
   }
-  return { address: addressStr.trim(), lat: null, lng: null, hasCoords: false };
+  return { meta, discountAmount, promoCode, isFirstOrder10, csvLabel };
 };
 
 export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryModalProps) {
@@ -41,11 +52,41 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
   const [endDate, setEndDate] = useState<string>(todayStr);
   const [dateRangeType, setDateRangeType] = useState<string>('today');
   const [archiveSearchQuery, setArchiveSearchQuery] = useState<string>('');
+  const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | PizzaOrderServiceType>('all');
+  const [onlyDiscount10, setOnlyDiscount10] = useState<boolean>(false);
   
   const [viewedOrders, setViewedOrders] = useState<any[]>([]);
   const [viewLoading, setViewLoading] = useState<boolean>(false);
   const [exportLoading, setExportLoading] = useState<boolean>(false);
   const [hasViewed, setHasViewed] = useState<boolean>(false);
+
+  const serviceStats = useMemo(() => {
+    const stats = {
+      all: { count: 0, total: 0 },
+      delivery: { count: 0, total: 0 },
+      dine_in: { count: 0, total: 0 },
+      takeaway: { count: 0, total: 0 },
+      reservation: { count: 0, total: 0 },
+      discount10Count: 0
+    };
+
+    for (const order of viewedOrders) {
+      const type = classifyPizzaOrderType(order);
+      const isVoid = order.status === 'rejected' || order.status === 'cancelled';
+      const amt = isVoid ? 0 : (Number(order.total) || 0);
+      stats.all.count += 1;
+      stats.all.total += amt;
+      stats[type].count += 1;
+      stats[type].total += amt;
+
+      const { isFirstOrder10 } = getDiscountDisplay(order.address);
+      if (isFirstOrder10) {
+        stats.discount10Count += 1;
+      }
+    }
+
+    return stats;
+  }, [viewedOrders]);
 
   useEffect(() => {
     if (isOpen) {
@@ -135,9 +176,18 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
 
       if (error) throw error;
 
-      const exportOrders = data || [];
+      const rawExportOrders = data || [];
+      const exportOrders = rawExportOrders.filter((order: any) => {
+        if (orderTypeFilter !== 'all' && classifyPizzaOrderType(order) !== orderTypeFilter) {
+          return false;
+        }
+        if (onlyDiscount10 && !getDiscountDisplay(order.address).isFirstOrder10) {
+          return false;
+        }
+        return true;
+      });
       if (exportOrders.length === 0) {
-        alert('Nessun ordine trovato nel periodo selezionato.');
+        alert('Nessun ordine trovato nel periodo selezionato con i filtri attivi.');
         setExportLoading(false);
         return;
       }
@@ -146,11 +196,13 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
       let csvContent = '\uFEFF'; 
       const headers = [
         'ID Ordine',
+        'Tipo Servizio',
         'Data e Ora',
         'Cliente',
         'Telefono',
         'Indirizzo',
         'Metodo Pagamento',
+        'Sconto',
         'Totale (THB)',
         'Stato',
         'Dettaglio Piatti'
@@ -159,11 +211,16 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
 
       exportOrders.forEach((order: any) => {
         const orderId = order.id ? String(order.id).substring(0, 8).toUpperCase() : 'N/A';
+        const serviceType = classifyPizzaOrderType(order);
+        const serviceLabel = SERVICE_TYPE_LABELS[serviceType];
         const dateStr = order.created_at ? new Date(order.created_at).toLocaleString('it-IT') : 'N/A';
         const clientName = (order.customer_name || 'Cliente').replace(/;/g, ' ');
         const phoneNum = (order.phone || '').replace(/;/g, ' ');
         
-        const cleanAddress = parseAddressAndCoords(order.address).address.replace(/;/g, ' ').replace(/\n/g, ' ');
+        const { meta, csvLabel } = getDiscountDisplay(order.address);
+        const cleanAddress = (serviceType === 'dine_in' && meta.tableStation ? `Tavolo ${meta.tableStation}` : meta.cleanAddress)
+          .replace(/;/g, ' ')
+          .replace(/\n/g, ' ');
         const payMethod = order.payment_method?.includes('card') ? 'Carta (Omise)' : (order.payment_method?.includes('promptpay') ? 'PromptPay (QR)' : 'Contanti');
         const totalAmount = order.total || 0;
         const statusStr = order.status;
@@ -176,11 +233,13 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
 
         const row = [
           orderId,
+          serviceLabel,
           dateStr,
           clientName,
           phoneNum,
           cleanAddress,
           payMethod,
+          csvLabel,
           totalAmount,
           statusStr,
           itemsText
@@ -206,6 +265,13 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
   };
 
   const filteredOrders = viewedOrders.filter(order => {
+    if (orderTypeFilter !== 'all' && classifyPizzaOrderType(order) !== orderTypeFilter) {
+      return false;
+    }
+    if (onlyDiscount10 && !getDiscountDisplay(order.address).isFirstOrder10) {
+      return false;
+    }
+
     const query = archiveSearchQuery.toLowerCase().trim();
     if (!query) return true;
     
@@ -357,7 +423,90 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
           </div>
 
           {/* Right Orders List Display */}
-          <div className="flex-1 flex flex-col overflow-hidden bg-stone-950/60 rounded-2xl border border-stone-800/80 p-4">
+          <div className="flex-1 flex flex-col overflow-hidden bg-stone-950/60 rounded-2xl border border-stone-800/80 p-4 gap-3">
+            {hasViewed && !viewLoading && (
+              <div className="flex flex-wrap items-center gap-1.5 pb-2.5 border-b border-stone-800/80 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setOrderTypeFilter('all')}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                    orderTypeFilter === 'all'
+                      ? 'bg-red-600 text-white border-red-500 shadow-sm'
+                      : 'bg-stone-900 text-stone-300 border-stone-800 hover:border-stone-700'
+                  }`}
+                >
+                  <span>Tutti</span>
+                  <span className="opacity-80 font-mono">({serviceStats.all.count} • {serviceStats.all.total}฿)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrderTypeFilter('delivery')}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                    orderTypeFilter === 'delivery'
+                      ? 'bg-sky-600 text-white border-sky-500 shadow-sm'
+                      : 'bg-stone-900 text-sky-300 border-stone-800 hover:border-sky-500/40'
+                  }`}
+                >
+                  <span>🛵 Delivery</span>
+                  <span className="opacity-80 font-mono">({serviceStats.delivery.count} • {serviceStats.delivery.total}฿)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrderTypeFilter('dine_in')}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                    orderTypeFilter === 'dine_in'
+                      ? 'bg-purple-600 text-white border-purple-500 shadow-sm'
+                      : 'bg-stone-900 text-purple-300 border-stone-800 hover:border-purple-500/40'
+                  }`}
+                >
+                  <span>🍽️ Al Tavolo</span>
+                  <span className="opacity-80 font-mono">({serviceStats.dine_in.count} • {serviceStats.dine_in.total}฿)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrderTypeFilter('takeaway')}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                    orderTypeFilter === 'takeaway'
+                      ? 'bg-teal-600 text-white border-teal-500 shadow-sm'
+                      : 'bg-stone-900 text-teal-300 border-stone-800 hover:border-teal-500/40'
+                  }`}
+                >
+                  <span>🥡 Takeaway</span>
+                  <span className="opacity-80 font-mono">({serviceStats.takeaway.count} • {serviceStats.takeaway.total}฿)</span>
+                </button>
+
+                {(serviceStats.reservation.count > 0 || orderTypeFilter === 'reservation') && (
+                  <button
+                    type="button"
+                    onClick={() => setOrderTypeFilter('reservation')}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                      orderTypeFilter === 'reservation'
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                        : 'bg-stone-900 text-emerald-300 border-stone-800 hover:border-emerald-500/40'
+                    }`}
+                  >
+                    <span>📅 Prenotazioni</span>
+                    <span className="opacity-80 font-mono">({serviceStats.reservation.count})</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyDiscount10(prev => !prev)}
+                  className={`ml-auto px-2.5 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                    onlyDiscount10
+                      ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-sm'
+                      : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                  }`}
+                >
+                  <span>✨ Solo Sconto 10%</span>
+                  <span className="font-mono">({serviceStats.discount10Count})</span>
+                </button>
+              </div>
+            )}
             {!hasViewed ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-stone-500">
                 <Calendar size={48} className="opacity-20 stroke-1 mb-3 text-stone-400" />
@@ -381,8 +530,42 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
                 {filteredOrders.map((order) => {
                   const orderId = order.id ? String(order.id).substring(0, 8).toUpperCase() : 'N/A';
                   const dateStr = order.created_at ? new Date(order.created_at).toLocaleString('it-IT') : 'N/A';
-                  const { address } = parseAddressAndCoords(order.address || '');
+                  const serviceType = classifyPizzaOrderType(order);
+                  const { meta, discountAmount, promoCode, isFirstOrder10 } = getDiscountDisplay(order.address);
+                  const displayAddress = serviceType === 'dine_in' && meta.tableStation
+                    ? `Tavolo ${meta.tableStation}`
+                    : meta.cleanAddress;
+                  const originalTotal = discountAmount > 0 ? Math.round((Number(order.total) || 0) + discountAmount) : 0;
                   const itemsList = (Array.isArray(order.items) ? order.items : []) as CartItemSaved[];
+
+                  const getServiceBadge = (st: PizzaOrderServiceType) => {
+                    switch (st) {
+                      case 'dine_in':
+                        return (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                            🍽️ Al Tavolo{meta.tableStation ? ` • ${meta.tableStation}` : ''}
+                          </span>
+                        );
+                      case 'takeaway':
+                        return (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-teal-500/20 text-teal-300 border border-teal-500/30">
+                            🥡 Takeaway
+                          </span>
+                        );
+                      case 'reservation':
+                        return (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            📅 Prenotazione
+                          </span>
+                        );
+                      default:
+                        return (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                            🛵 Delivery
+                          </span>
+                        );
+                    }
+                  };
 
                   const getStatusBadge = (st: string) => {
                     switch (st) {
@@ -393,7 +576,8 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
                       case 'delivering':
                         return <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-blue-500/20 text-blue-400 border border-blue-500/30">In Consegna</span>;
                       case 'completed':
-                        return <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Consegnato</span>;
+                      case 'settled':
+                        return <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Completato</span>;
                       case 'rejected':
                       case 'cancelled':
                         return <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-stone-700 text-stone-300 border border-stone-600">Annullato</span>;
@@ -405,15 +589,31 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
                   return (
                     <div key={order.id} className="bg-stone-900 border border-stone-800 rounded-xl p-3.5 space-y-2 hover:border-stone-700 transition-all">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800/80 pb-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-black text-white font-mono">#{orderId}</span>
+                          {getServiceBadge(serviceType)}
                           {getStatusBadge(order.status)}
+                          {isFirstOrder10 && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                              ✨ Sconto 10% (-{discountAmount}฿)
+                            </span>
+                          )}
+                          {promoCode && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              🎟️ Coupon {promoCode}{discountAmount > 0 ? ` (-${discountAmount}฿)` : ''}
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-3 text-xs">
+                        <div className="flex items-center gap-2.5 text-xs">
                           <span className="text-stone-400 flex items-center gap-1 text-[11px]">
                             <Clock size={12} /> {dateStr}
                           </span>
-                          <span className="font-black text-amber-400">{order.total || 0} ฿</span>
+                          <div className="flex items-baseline gap-1.5">
+                            {discountAmount > 0 && (
+                              <del className="text-stone-500 text-[11px] font-mono">{originalTotal} ฿</del>
+                            )}
+                            <span className="font-black text-amber-400">{order.total || 0} ฿</span>
+                          </div>
                         </div>
                       </div>
 
@@ -425,9 +625,9 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
                               <Phone size={11} className="text-stone-500" /> {order.phone}
                             </p>
                           )}
-                          {address && (
+                          {displayAddress && (
                             <p className="text-stone-400 text-[11px] flex items-center gap-1 mt-0.5 line-clamp-1">
-                              <MapPin size={11} className="text-stone-500 flex-shrink-0" /> {address}
+                              <MapPin size={11} className="text-stone-500 flex-shrink-0" /> {displayAddress}
                             </p>
                           )}
                         </div>

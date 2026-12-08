@@ -57,8 +57,11 @@ import {
   syncManualMirrorEditToCounterpart
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
-  mirrorHubitatReservationToStandby,
-  getActiveHubitatSource
+  expandHubitatMinStayEntryWithStandbyKeepAlive,
+  getActiveHubitatSource,
+  getHubitatCompanionRateId,
+  getHubitatTwinPairByRateId,
+  mirrorHubitatReservationToStandby
 } from "../_helpers/octorate-hubitat-mirror.js";
 import {
   getOctorateAccessTokenLazy,
@@ -952,13 +955,21 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           const roomsPayloadMap = new Map<string, { room: number; dateFrom: string; dateTo: string; values: { minstay: number } }>();
           const pushExpandedSegments = (roomId: number, dateFrom: string, dateTo: string, minStay: number) => {
             if (liveCalIdSet.size > 0 && !liveCalIdSet.has(String(roomId))) return;
-            const segments = expandMinStayEntryWithStandbyKeepAlive(
-              roomId,
-              dateFrom,
-              dateTo,
-              minStay,
-              activeJungleSource
-            );
+            const segments = getHubitatTwinPairByRateId(roomId)
+              ? expandHubitatMinStayEntryWithStandbyKeepAlive(
+                  roomId,
+                  dateFrom,
+                  dateTo,
+                  minStay,
+                  activeHubitatSource
+                )
+              : expandMinStayEntryWithStandbyKeepAlive(
+                  roomId,
+                  dateFrom,
+                  dateTo,
+                  minStay,
+                  activeJungleSource
+                );
             for (const seg of segments) {
               roomsPayloadMap.set(`${seg.room}_${seg.dateFrom}_${seg.dateTo}`, seg);
             }
@@ -968,7 +979,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             const primaryId = Number(u.roomTypeId);
             const minStayNum = Number(u.minStay);
             pushExpandedSegments(primaryId, u.dateFrom, u.dateTo, minStayNum);
-            const companionId = getCompanionRateId(primaryId);
+            const companionId = getCompanionRateId(primaryId) || getHubitatCompanionRateId(primaryId);
             if (companionId) {
               pushExpandedSegments(companionId, u.dateFrom, u.dateTo, minStayNum);
             }
