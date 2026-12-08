@@ -893,7 +893,7 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       }
     }
 
-    // 10. ACCOUNTING EXPORT TO GOOGLE DRIVE (JSON + CSV 6-col + PDF/HTML A4)
+    // 10. ACCOUNTING EXPORT TO GOOGLE DRIVE (PDF A4 + CSV Ksher/Omise + JSON)
     if (action === "accounting-export" || req.query.action === "accounting-export") {
       const authHeader = String(req.headers.authorization || "");
       const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";

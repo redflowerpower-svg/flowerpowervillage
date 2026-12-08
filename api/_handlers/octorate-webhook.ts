@@ -541,6 +541,17 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                 }
               }
             } else {
+              if (String(propRes.reason || '').includes('native OTA/payment protection')) {
+                const mIn = String(preResolvedTargetBooking.checkin || preResolvedTargetBooking.checkIn || '').slice(0, 10);
+                const mOut = String(preResolvedTargetBooking.checkout || preResolvedTargetBooking.checkOut || '').slice(0, 10);
+                await sendDepartmentTelegramMessage(
+                  'village',
+                  `⚠️ <b>[SYNC SPECCHIO MANUALE NON APPLICATO SU OTA NATIVA]</b>\n` +
+                  `Hai modificato lo specchio <code>#${preResolvedTargetBooking.id || earlyTargetResId}</code> (${mIn} ➔ ${mOut}), ma Octorate non ha accettato il PATCH sulla prenotazione OTA nativa gemella <code>${propRes.counterpartStructureId}/#${propRes.counterpartReservationId}</code>.\n` +
+                  `👉 Allinea manualmente le date su <code>${propRes.counterpartStructureId}/#${propRes.counterpartReservationId}</code> per evitare disallineamenti sul calendario.`,
+                  { topic: 'ALERTS_OVERBOOKING', isCritical: true }
+                ).catch(() => {});
+              }
               return res.status(200).json({
                 received: true,
                 skipped: 'mirror_edit_no_counterpart_change',
