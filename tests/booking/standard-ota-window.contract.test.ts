@@ -177,7 +177,7 @@ describe("Standard 7d OTA Rolling Window & Peak MinStay 5->3 Contract", () => {
     assert.equal(greenDiffBlocks[0].values.closedArrival, false);
   });
 
-  it("riduce il MinStay Peak da 5 a 3 SOLO dentro i 15gg, lascia 5 nei 10gg Only Check-Out e preserva il Gap-Fill a 2 notti", () => {
+  it("mantiene la baseline Peak canonica a 3 notti su 16 Dic..15 Gen e preserva il Gap-Fill a 2 notti", () => {
     const cfgOn = {
       enabled: true,
       seasonStartDate: "2026-12-16",
@@ -188,7 +188,6 @@ describe("Standard 7d OTA Rolling Window & Peak MinStay 5->3 Contract", () => {
       reducedPeakMinStayNights: 3
     };
 
-    // Oggi 5 Dicembre -> openUntil = 20 Dicembre.
     // Su Red Bungalow (motherId 293954): prenotazione 15..17 Dic e 19..21 Dic -> buco di 2 notti (17..19 Dic)!
     const bookings = [
       { id: "b1", product: "293954", roomName: "Red Bungalow", checkin: "2026-12-15", checkout: "2026-12-17", status: "CONFIRMED" },
@@ -203,22 +202,11 @@ describe("Standard 7d OTA Rolling Window & Peak MinStay 5->3 Contract", () => {
       buildPeakMinStayOverride("2026-12-05", cfgOn)
     );
 
-    // Green Bungalow (293962, totalmente libero):
-    // - 16..20 Dic (dentro i 15gg): 3 notti
-    // - 21 Dic..15 Gen (inclusi i 10gg Only Check-Out 21..30 Dic!): 5 notti
-    // - 16..20 Gen (Alta stagione invernale canonica): 3 notti
+    // Green Bungalow (293962, totalmente libero): baseline Peak canonica = 3 notti su 16 Dic..20 Gen
     const greenUpdates = updatesOn.filter(u => u.roomTypeId === "293962");
     assert.ok(
-      greenUpdates.some(u => u.dateFrom === "2026-12-16" && u.dateTo === "2026-12-20" && u.minStay === 3),
-      "16..20 Dic deve scendere a 3 notti dentro i 15gg"
-    );
-    assert.ok(
-      greenUpdates.some(u => u.dateFrom === "2026-12-21" && u.dateTo === "2027-01-15" && u.minStay === 5),
-      "21 Dic..15 Gen (inclusi i 10gg Only Check-Out) deve restare protetto a 5 notti"
-    );
-    assert.ok(
-      greenUpdates.some(u => u.dateFrom === "2027-01-16" && u.dateTo === "2027-01-20" && u.minStay === 3),
-      "Dal 16 Gennaio in poi resta la baseline canonica di 3 notti"
+      greenUpdates.some(u => u.dateFrom === "2026-12-16" && u.dateTo === "2027-01-20" && u.minStay === 3),
+      "16 Dic..20 Gen deve mantenere la baseline canonica a 3 notti"
     );
 
     // Red Bungalow (293954): il buco di 2 notti (17..18 Dic) DEVE restare a 2 notti (Gap-Fill mai sovrascritto a 3!)
@@ -226,7 +214,7 @@ describe("Standard 7d OTA Rolling Window & Peak MinStay 5->3 Contract", () => {
     assert.ok(redGap, "Deve esistere il blocco Gap-Fill su Red Bungalow 17..18 Dic");
     assert.equal(redGap.minStay, 2);
 
-    // Con reducePeakMinStay5to3 = false: Green Bungalow resta 5 notti su tutto 16 Dic..15 Gen
+    // Anche con reducePeakMinStay5to3 = false: Green Bungalow resta a baseline canonica 3 notti su 16 Dic..20 Gen
     const updatesOff = calculateServerDynamicMinStay(
       bookings,
       { start: "2026-12-16", end: "2027-01-20" },
@@ -235,8 +223,8 @@ describe("Standard 7d OTA Rolling Window & Peak MinStay 5->3 Contract", () => {
       buildPeakMinStayOverride("2026-12-05", { ...cfgOn, reducePeakMinStay5to3: false })
     );
     assert.ok(
-      updatesOff.some(u => u.roomTypeId === "293962" && u.dateFrom === "2026-12-16" && u.dateTo === "2027-01-15" && u.minStay === 5),
-      "Con riduzione spenta il Peak resta interamente a 5 notti"
+      updatesOff.some(u => u.roomTypeId === "293962" && u.dateFrom === "2026-12-16" && u.dateTo === "2027-01-20" && u.minStay === 3),
+      "Con riduzione spenta il Peak resta comunque alla baseline canonica di 3 notti"
     );
   });
 

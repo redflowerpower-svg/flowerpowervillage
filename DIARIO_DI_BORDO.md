@@ -3,6 +3,34 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [08/12/2026 - ORE 11:20] · RIPRISTINO LIVE `minStay: 3` SU OCTORATE & ALLINEAMENTO TEST CONTRATTUALI (`0` FALLIMENTI)
+- **Cosa abbiamo fatto:**
+  1. 🔍 **Diagnosi Sovrascrittura da Produzione**: Individuato che il webhook live su Vercel (`origin/main`, non ancora aggiornato col deploy `MARKDOWN-WEBSITE`) aveva eseguito `calculateServerDynamicMinStay` con la vecchia baseline a `5` notti alle `10:49`, riscrivendo `minstay: 5` (e `4` sui gap di 4 notti) su tutti i `12` alloggi aperti (`366879` e `619403`).
+  2. 🔄 **Ripristino Live Immediato su Octorate (`2026-12-08` → `2027-01-15`)**: Ripristinato `minstay: 3` (`2.137` giorni compressi in `108` blocchi bulk su `366879`, `619403` e `807324`) su tutte le tariffe non-AC dei `12` alloggi aperti (sbloccando i triangoli su **Peace & Love Villa** `24–26 Dic`, **Jungle Villa / JVL / JVR** `03–06 Gen`, **Internal room** `30 Dic – 02 Gen` e tutto **Hubitat**), lasciando intatti al 100% i `6` Hard-Lock (`minStay: 30`) e tutte le tariffe AC chiuse.
+  3. 🧪 **Allineamento Test Contrattuali ([min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts), [standard-ota-window.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/standard-ota-window.contract.test.ts))**: Aggiornati i 3 test che asserivano la vecchia baseline Peak `5` notti alla nuova baseline canonica `3` notti.
+- **Verifica:** `npm run test:booking` (`108/108` passati, `0` fallimenti), `npx tsc --noEmit` (`0`), `npm run api:check` (`0`), read-back live Octorate (`OPEN_ROOMS_DAYS_WITH_MS_GT_3: 0`, tutti i giorni segnalati `av=1, ms=3, stop=false, cta=false, ctd=false`, `6/6` Hard-Lock intatti a `minStay: 30`).
+- **Stato:** 🟢 RIPRISTINATO LIVE SU OCTORATE; ⚠️ **DEPLOY RICHIESTO (`MARKDOWN-WEBSITE`)** per portare la baseline `3` notti su Vercel produzione ed evitare future riscritture a `5` notti da parte del webhook live.
+
+---
+
+### 📅 [08/12/2026 - ORE 11:05] · FIX FILTRO `status=CONFIRMED` MIRROR VILLE, PROTEZIONE SYNC MANUALE & PARITÀ LIVE `366879` ↔ `807324`
+- **Cosa abbiamo fatto:**
+  1. 🛠️ **Fix Paginazione & Nome Ospite ([octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts))**: Aggiunto `&status=CONFIRMED` e `size=100` in `fetchTwinActiveReservations` e `findExistingMirrorsOnTarget` per evitare che le centinaia di prenotazioni `CANCELLED` saturino le pagine tagliando fuori prenotazioni confermate reali; aggiunto il controllo di allineamento nome ospite reale in `mirrorReservationToStandby` e `verifyAndRepairTwinReservationsBeforeSwitch` (`needsGuestNameUpgrade`) e avvolto `syncActiveToStandbyCalendar(..., { force: true })` in `mirrorCallerStorage.run('jungle-mirror:sync', ...)` così i sync manuali non vengono bloccati dal tetto automazioni.
+  2. 🔄 **Riallineamento Live Octorate (`366879` ➔ `807324`)**: Eseguito `syncActiveToStandbyCalendar(..., { daysAhead: 365, force: true })` (`syncedEntries: 38`, `sentBlocks: 5`, `verified: true`). Ripristinati gli specchi mancanti su Jungle Villas (`#130844053` Michelle Kamusin `27–29 Dic`, `#130844055` Magdalena Wolk `29–31 Dic`, `#130844052` Oran O'Dowd `16–24 Mar`) e riaperta `Peace & Love Villa 2` (`494840`) tra il `17` e il `23` dicembre (`av=1`).
+- **Verifica:** `npx tsc --noEmit` (`0`), `npm run api:check` (`0`), test `structures-and-mirror.contract.test.ts` (`13/13` pass), audit live post-sync (`24/24` prenotazioni confermate specchiate 1:1 su `366879` e `807324`; `0` differenze di disponibilità/prezzo sulle 4 ville madri dal `08 Dic` al `05 Gen`).
+- **Stato:** 🟢 PARITÀ LIVE 100% SU OCTORATE; MODIFICHE CODICE IN LOCALE SU `staging` (nessun `git push`).
+
+---
+
+### 📅 [08/12/2026 - ORE 10:45] · ELIMINAZIONE MINIMO 5 NOTTI ➔ 3 NOTTI LIVE SU OCTORATE & BASELINE CODICE
+- **Cosa abbiamo fatto:**
+  1. 🔓 **Aggiornamento Live su Octorate (`366879`, `2026-12-24` → `2027-01-15`)**: Convertiti tutti i giorni con `minStay: 5` e `minStay: 4` a `minstay: 3` su tutti i `72` prodotti attivi non-AC (Madre, BE, `7d`, `Main bnb-7d`, `Main bnb-14d`, `AirBnB`) dei `12` alloggi aperti (`Peace & Love Villa`, `Jungle Villa`, `Jungle Villa Left`, `Jungle Villa Right`, `Internal Room`, `Room 1–5`, `Lodge 1–2`), incluso `2026-12-28` su `Jungle Villa`, preservando intatti i `6` Hard-Lock (`minStay: 30`) e i giorni gap-filling esistenti (`minStay: 1` e `2`).
+  2. ⚙️ **Aggiornamento Baseline & Concierge ([octorate-minstay.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-minstay.ts), [min_stay_canonical_timeline.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/config/min_stay_canonical_timeline.json), [ai-booking-concierge.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/ai-booking-concierge.ts))**: Portata la fascia `2026-12-16 .. 2027-01-15` da `5` a `3` notti così le sincronizzazioni notturne e l'AI Concierge restano allineati senza mai ripristinare il blocco a `5` notti.
+- **Verifica:** `forceRefresh=1` su `/api/octorate-grid` (`0` giorni con `minStay: 5` o `4` su tutti i `36` prodotti, `6/6` Hard-Lock intatti a `minStay: 30`), `npx tsc --noEmit` (`0` errori).
+- **Stato:** 🟢 ATTIVO LIVE SU OCTORATE; MODIFICHE CODICE IN LOCALE SU `staging` (pronte per `MARKDOWN-WEBSITE`).
+
+---
+
 ### 🔓 [08/12/2026 - ORE 10:30] · SBLOCCO LIVE `closeToDeparture` SU OCTORATE & FIX RESTRIZIONI (`8-10 DIC` PRENOTABILE)
 - **Cosa abbiamo fatto:**
   1. 🔓 **Sblocco Chirurgico Live su Octorate (`366879`, `2026-12-08` → `2027-05-01`)**: Inviato `{ closedDeparture: false, closeToDeparture: false }` sui `72` prodotti attivi non-AC (Madre, BE, `7d`, `Main bnb-7d`, `Main bnb-14d`, `AirBnB`) dei `12` alloggi aperti (`Peace & Love Villa`, `Jungle Villa`, `Jungle Villa Left`, `Jungle Villa Right`, `Internal Room`, `Room 1–5`, `Lodge 1–2`), lasciando intatti al 100% i `6` alloggi in Hard-Lock legale (`Red`, `Green`, `Yellow`, `Lagoon`, `Camel`, `Penthouse`) e tutte le tariffe AC chiuse.

@@ -410,11 +410,11 @@ export function compileDeterministicConciergeReply(params: DeterministicTemplate
 
   let minStayText = '';
   if (isHighSeason) {
-    minStayText = `Il nostro soggiorno minimo in Alta Stagione (15 Dic – 31 Mar) è di 5 notti consecutive (date singole/buchi tra prenotazioni prenotabili liberamente).`;
+    minStayText = `Il nostro soggiorno minimo in Alta Stagione (15 Dic – 31 Mar) è di 3 notti consecutive (date singole/buchi tra prenotazioni prenotabili liberamente).`;
   } else if (checkInDate || targetMonth) {
     minStayText = `Il nostro soggiorno minimo in Bassa/Media Stagione (1 Apr – 14 Dic) è di 2 notti consecutive (date singole/buchi tra prenotazioni prenotabili liberamente).`;
   } else {
-    minStayText = `Il nostro soggiorno minimo è di 5 notti consecutive in Alta Stagione (15 Dic – 31 Mar) e di 2 notti in Bassa/Media Stagione (1 Apr – 14 Dic), con eccezione per i buchi isolati prenotabili singolarmente.`;
+    minStayText = `Il nostro soggiorno minimo è di 3 notti consecutive in Alta Stagione (15 Dic – 31 Mar) e di 2 notti in Bassa/Media Stagione (1 Apr – 14 Dic), con eccezione per i buchi isolati prenotabili singolarmente.`;
   }
 
   // 2. Saluto
