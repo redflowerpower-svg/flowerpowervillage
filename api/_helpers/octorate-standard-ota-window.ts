@@ -14,6 +14,8 @@
 
 import {
   ALL_ACCOMMODATIONS_MAP,
+  HUBITAT_RATE_PAIRS,
+  HubitatSourceStructureId,
   JUNGLE_RATE_PAIRS,
   JungleSourceStructureId,
   REAL_PRODUCTS_BY_PLAN,
@@ -310,11 +312,24 @@ const ROOM_KEY_TO_TWIN_KEY: Record<string, 'jv' | 'jvl' | 'jvr' | 'pl'> = {
   'peace & love villa': 'pl'
 };
 
+const HUBITAT_ROOM_KEY_TO_TWIN_KEY: Record<string, 'r1' | 'r2' | 'r3' | 'r4' | 'r5' | 'l1' | 'l2'> = {
+  'room 1': 'r1',
+  'room 2': 'r2',
+  'room 3': 'r3',
+  'room 4': 'r4',
+  'room 5': 'r5',
+  'lodge 1': 'l1',
+  'lodge 2': 'l2'
+};
+
 /**
  * Restituisce esattamente i 18 piani tariffari `Standard 7d` reali della struttura attiva
- * (mai i 2 Fake Bungalow, mai tariffe AC, mai le 4 gemelle in standby).
+ * (mai i 2 Fake Bungalow, mai tariffe AC, mai le gemelle in standby).
  */
-export function getActiveStandard7dRooms(activeJungleSource: JungleSourceStructureId): ActiveStandard7dRoom[] {
+export function getActiveStandard7dRooms(
+  activeJungleSource: JungleSourceStructureId,
+  activeHubitatSource: HubitatSourceStructureId = '619403'
+): ActiveStandard7dRoom[] {
   const real7dSet = new Set<number>(REAL_PRODUCTS_BY_PLAN['7d'] || []);
   const rooms: ActiveStandard7dRoom[] = [];
 
@@ -326,6 +341,19 @@ export function getActiveStandard7dRooms(activeJungleSource: JungleSourceStructu
       if (pair) {
         rooms.push({
           rateId: activeJungleSource === '366879' ? pair.fpvId : pair.jungleId,
+          roomKey,
+          roomName: entry.name
+        });
+      }
+      continue;
+    }
+
+    const hubKey = HUBITAT_ROOM_KEY_TO_TWIN_KEY[roomKey];
+    if (hubKey) {
+      const pair = HUBITAT_RATE_PAIRS.find(p => p.key === hubKey && p.isStandard7d);
+      if (pair) {
+        rooms.push({
+          rateId: activeHubitatSource === '366879' ? pair.fpvId : pair.hubitatId,
           roomKey,
           roomName: entry.name
         });
@@ -380,6 +408,7 @@ export function buildStandard7dBulkPayload(params: {
   todayStr: string;
   config: Partial<StandardOtaWindowConfig>;
   activeJungleSource: JungleSourceStructureId;
+  activeHubitatSource?: HubitatSourceStructureId;
   closedLocks?: ClosedRoomLock[];
   calDayMapById?: Map<number, Map<string, any>>;
   diffOnly?: boolean;
@@ -392,7 +421,7 @@ export function buildStandard7dBulkPayload(params: {
   const cfg = sanitizeStandardOtaConfig(params.config);
   const t = String(params.todayStr || '').slice(0, 10);
   const ranges = computeStandardOtaRanges(t, cfg);
-  const rooms = getActiveStandard7dRooms(params.activeJungleSource);
+  const rooms = getActiveStandard7dRooms(params.activeJungleSource, params.activeHubitatSource || '619403');
   const locks = params.closedLocks || [];
   const payload: Standard7dBulkItem[] = [];
   let driftedDaysCount = 0;

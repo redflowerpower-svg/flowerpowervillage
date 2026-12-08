@@ -793,6 +793,7 @@ export async function executeOctorateMove(params: ExecuteMoveParams, supabaseAdm
       channelId: orig.channelId,
       channelRefer: orig.channelRefer || orig.refer,
       channelName: orig.channelName || 'Direct',
+      color: orig.color,
       totalGross: roomGross
     }).catch(() => { });
   }

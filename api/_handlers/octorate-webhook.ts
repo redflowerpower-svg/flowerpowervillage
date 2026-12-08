@@ -57,7 +57,8 @@ import {
   syncManualMirrorEditToCounterpart
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
-  mirrorHubitatReservationToStandby
+  mirrorHubitatReservationToStandby,
+  getActiveHubitatSource
 } from "../_helpers/octorate-hubitat-mirror.js";
 import {
   getOctorateAccessTokenLazy,
@@ -687,6 +688,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                     channelId: preResolvedTargetBooking.channelId,
                     channelRefer: preResolvedTargetBooking.channelRefer,
                     channelName: preResolvedTargetBooking.channelName,
+                    color: preResolvedTargetBooking.color,
                     rawBooking: preResolvedTargetBooking
                   });
                   if (earlyHubMirror.mirrored) {
@@ -868,8 +870,11 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           console.warn('[OCTORATE WEBHOOK] Targeted calendar refresh warning:', calErr);
         }
 
-        const { activeSource: activeJungleSource, switchedAtMs: activeJungleSwitchedAtMs } =
-          await getActiveJungleSourceWithMeta(supabaseAdmin);
+        const [{ activeSource: activeJungleSource, switchedAtMs: activeJungleSwitchedAtMs }, activeHubitatSource] =
+          await Promise.all([
+            getActiveJungleSourceWithMeta(supabaseAdmin),
+            getActiveHubitatSource(supabaseAdmin)
+          ]);
         const standardOtaConfig = await loadStandardOtaConfig(supabaseAdmin);
         const nonMirrorBookings = bookingsData.filter(b => !isMirrorReservation(b));
         const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
@@ -914,7 +919,8 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           { start: todayISO, end: endISO },
           calendarItems,
           activeJungleSource,
-          buildPeakMinStayOverride(todayISO, standardOtaConfig)
+          buildPeakMinStayOverride(todayISO, standardOtaConfig),
+          activeHubitatSource
         );
 
         calculatedUpdatesCount = calculatedUpdates.length;
@@ -1424,6 +1430,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                       channelId: targetBooking.channelId,
                       channelRefer: targetBooking.channelRefer,
                       channelName: targetBooking.channelName,
+                      color: targetBooking.color,
                       rawBooking: targetBooking,
                       totalGross: Number(targetBooking.totalGross ?? targetBooking.roomGross ?? 0) || undefined,
                       origPrivateNotes: targetBooking.privateNotes || undefined,

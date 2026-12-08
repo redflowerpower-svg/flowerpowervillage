@@ -20,6 +20,11 @@ import {
   isLowSeasonKeepAliveDate,
   JungleSourceStructureId
 } from "./octorate-jungle-mirror.js";
+import {
+  getActiveHubitatSource,
+  getHubitatTwinPairByRateId,
+  HubitatSourceStructureId
+} from "./octorate-hubitat-mirror.js";
 
 export interface CascadeRoomConfig {
   motherId: number;
@@ -44,13 +49,20 @@ export const CASCADE_MOTHER_ROOMS: CascadeRoomConfig[] = [
   { motherId: 293965, name: 'Camel Tent', basePrice: 430 },
   { motherId: 293955, name: 'Lagoon Tent', basePrice: 430 },
   { motherId: 293942, name: 'Internal Room', basePrice: 430 },
-  { motherId: 293963, name: 'Room 1', basePrice: 10000 },
-  { motherId: 293959, name: 'Room 2', basePrice: 10000 },
-  { motherId: 293948, name: 'Room 3', basePrice: 10000 },
-  { motherId: 293945, name: 'Room 4', basePrice: 10000 },
-  { motherId: 293943, name: 'Room 5', basePrice: 10000 },
-  { motherId: 293951, name: 'Lodge 1', basePrice: 10000 },
-  { motherId: 883795, name: 'Lodge 2', basePrice: 10000 },
+  { motherId: 293963, name: 'Room 1 2', basePrice: 590 },
+  { motherId: 293959, name: 'Room 2 2', basePrice: 890 },
+  { motherId: 293948, name: 'Room 3 2', basePrice: 890 },
+  { motherId: 293945, name: 'Room 4 2', basePrice: 890 },
+  { motherId: 293943, name: 'Room 5 2', basePrice: 490 },
+  { motherId: 293951, name: 'Lodge 1 2', basePrice: 990 },
+  { motherId: 883795, name: 'Lodge 2 2', basePrice: 990 },
+  { motherId: 971315, name: 'Room 1', basePrice: 590 },
+  { motherId: 971317, name: 'Room 2', basePrice: 890 },
+  { motherId: 971319, name: 'Room 3', basePrice: 890 },
+  { motherId: 971321, name: 'Room 4', basePrice: 890 },
+  { motherId: 971323, name: 'Room 5', basePrice: 490 },
+  { motherId: 971325, name: 'Lodge 1', basePrice: 990 },
+  { motherId: 971327, name: 'Lodge 2', basePrice: 990 },
   { motherId: 649669, name: 'Fake Bungalow 1', basePrice: 1000 },
   { motherId: 921799, name: 'Fake Bungalow 2', basePrice: 1000 }
 ];
@@ -405,6 +417,7 @@ export interface CascadeSyncPlanInput {
   ledger: CascadeLedger;
   nowIso?: string;
   activeJungleSource?: JungleSourceStructureId;
+  activeHubitatSource?: HubitatSourceStructureId;
 }
 
 export interface CascadeSyncPlanOutput {
@@ -420,7 +433,14 @@ const FPV_TO_CANONICAL_MOTHER_ID: Record<number, number> = {
   960389: 529773,
   960385: 495795,
   960387: 495796,
-  960383: 494840
+  960383: 494840,
+  971315: 293963,
+  971317: 293959,
+  971319: 293948,
+  971321: 293945,
+  971323: 293943,
+  971325: 293951,
+  971327: 883795
 };
 
 const SEASONAL_CANONICAL_PERIODS: Array<{
@@ -587,6 +607,7 @@ export function buildDynamicCascadeSyncPlan(input: CascadeSyncPlanInput): Cascad
   const { rooms, todayStr, livePriceMap, ledger } = input;
   const nowIso = input.nowIso || new Date().toISOString();
   const activeJungleSource = input.activeJungleSource || '807324';
+  const activeHubitatSource = input.activeHubitatSource || '619403';
   const nextLedger: CascadeLedger = { ...ledger };
   const bulkPayload: Array<{ room: number; dateFrom: string; dateTo: string; values: { price: number } }> = [];
   let ledgerChanged = false;
@@ -599,6 +620,14 @@ export function buildDynamicCascadeSyncPlan(input: CascadeSyncPlanInput): Cascad
     );
     if (isStandbyTwin) {
       // Le 4 madri gemelle in Standby seguono sempre il prezzo effettivo della rispettiva madre attiva
+      continue;
+    }
+    const hubPair = getHubitatTwinPairByRateId(room.motherId);
+    const isStandbyHubitat = Boolean(
+      hubPair &&
+      (activeHubitatSource === '366879' ? hubPair.hubitatId === room.motherId : hubPair.fpvId === room.motherId)
+    );
+    if (isStandbyHubitat) {
       continue;
     }
 
@@ -999,13 +1028,17 @@ export async function checkAndSyncCascadeLastMinute(
     return { synced: false, message: 'Nessun prezzo live restituito da Octorate per la finestra a cascata.' };
   }
 
-  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+  const [activeJungleSource, activeHubitatSource] = await Promise.all([
+    getActiveJungleSource(supabaseAdmin),
+    getActiveHubitatSource(supabaseAdmin)
+  ]);
   const { bulkPayload, nextLedger, ledgerChanged } = buildDynamicCascadeSyncPlan({
     rooms: CASCADE_MOTHER_ROOMS,
     todayStr,
     livePriceMap,
     ledger: ledgerLoad.ledger,
-    activeJungleSource
+    activeJungleSource,
+    activeHubitatSource
   });
 
   const ledgerEntryCount = Object.keys(ledgerLoad.ledger).length;

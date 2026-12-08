@@ -10,7 +10,10 @@ import { toThailandDateStr } from './date-formatter.js';
 import {
   ALL_ACCOMMODATIONS_MAP,
   getCanonicalAccommodation,
+  getHubitatTwinPairByRateId,
   getJungleTwinPairByRateId,
+  HUBITAT_RATE_PAIRS,
+  HubitatSourceStructureId,
   isMirrorReservation,
   JUNGLE_RATE_PAIRS,
   JungleSourceStructureId
@@ -55,7 +58,8 @@ export function calculateServerDynamicMinStay(
   dateRange: { start: string; end: string },
   calendarItems?: any[],
   activeJungleSource: JungleSourceStructureId = '807324',
-  peakMinStayOverride?: PeakMinStayOverrideOption
+  peakMinStayOverride?: PeakMinStayOverrideOption,
+  activeHubitatSource: HubitatSourceStructureId = '619403'
 ): DynamicMinStayUpdate[] {
   const updates: DynamicMinStayUpdate[] = [];
   const activeBookings = (bookings || []).filter(b => {
@@ -159,15 +163,39 @@ export function calculateServerDynamicMinStay(
           return;
         }
       }
+      const hubPair = getHubitatTwinPairByRateId(cId);
+      if (hubPair) {
+        if (
+          (activeHubitatSource === '619403' && hubPair.fpvId === cId) ||
+          (activeHubitatSource === '366879' && hubPair.hubitatId === cId)
+        ) {
+          return;
+        }
+      }
 
-      // Mappa sulla tariffa madre corrispondente (supporta anche le madri gemelle 960383..960389 se FPV attiva)
+      // Mappa sulla tariffa madre corrispondente (supporta anche le madri gemelle 960383..960389 e 971315..971327 se FPV attiva)
       let roomKey: string | undefined;
       let beId: number | undefined;
+      const hubKeyToCanonicalKey: Record<string, string> = {
+        r1: 'room 1',
+        r2: 'room 2',
+        r3: 'room 3',
+        r4: 'room 4',
+        r5: 'room 5',
+        l1: 'lodge 1',
+        l2: 'lodge 2'
+      };
       if (twinPair && twinPair.isMother) {
         roomKey = pairKeyToCanonicalKey[twinPair.key];
         const bePair = JUNGLE_RATE_PAIRS.find(p => p.key === twinPair.key && (p.isBe || p.label.includes('BE')));
         if (bePair) {
           beId = activeJungleSource === '366879' ? bePair.fpvId : bePair.jungleId;
+        }
+      } else if (hubPair && hubPair.isMother) {
+        roomKey = hubKeyToCanonicalKey[hubPair.key];
+        const bePair = HUBITAT_RATE_PAIRS.find(p => p.key === hubPair.key && (p.isBe || p.label.includes('BE')));
+        if (bePair) {
+          beId = activeHubitatSource === '366879' ? bePair.fpvId : bePair.hubitatId;
         }
       } else {
         const motherMatch = Object.entries(ALL_ACCOMMODATIONS_MAP).find(([_, v]) => v.motherId === cId);

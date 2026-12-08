@@ -40,6 +40,13 @@ import {
   syncActiveToStandbyCalendar
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
+  expandHubitatMinStayEntryWithStandbyKeepAlive,
+  getActiveHubitatSource,
+  getHubitatCompanionRateId,
+  getHubitatTwinPairByRateId,
+  HUBITAT_RATE_PAIRS
+} from "../_helpers/octorate-hubitat-mirror.js";
+import {
   PEAK_MIN_STAY_END_DATE,
   StandardOtaWindowConfig,
   buildPeakMinStayOverride,
@@ -106,13 +113,17 @@ export async function applyStandardOtaConfigLive(
 }> {
   const todayStr = getThailandTodayStr();
   const { headers } = await resolveValidOctorateSession(supabaseAdmin);
-  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+  const [activeJungleSource, activeHubitatSource] = await Promise.all([
+    getActiveJungleSource(supabaseAdmin),
+    getActiveHubitatSource(supabaseAdmin)
+  ]);
   const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
 
   const built = buildStandard7dBulkPayload({
     todayStr,
     config,
     activeJungleSource,
+    activeHubitatSource,
     closedLocks,
     diffOnly: false
   });
@@ -137,9 +148,13 @@ export async function applyStandardOtaConfigLive(
     try {
       const bookingsData: any[] = [];
       const liveCalendarItems: any[] = [];
-      const activeJungleSourcePeak = await getActiveJungleSource(supabaseAdmin);
+      const [activeJungleSourcePeak, activeHubitatSourcePeak] = await Promise.all([
+        getActiveJungleSource(supabaseAdmin),
+        getActiveHubitatSource(supabaseAdmin)
+      ]);
       const peakTargetedIdsByStruct = getTargetedProductIdsByStructure({
         activeJungleSource: activeJungleSourcePeak,
+        activeHubitatSource: activeHubitatSourcePeak,
         includeStandbyMothers: false,
         includeAgodaAc: false,
         includeFakeBungalows: false
@@ -204,7 +219,8 @@ export async function applyStandardOtaConfigLive(
         { start: todayStr, end: PEAK_MIN_STAY_END_DATE },
         liveCalendarItems,
         activeJungleSource,
-        buildPeakMinStayOverride(todayStr, config)
+        buildPeakMinStayOverride(todayStr, config),
+        activeHubitatSourcePeak
       );
 
       const minStayBulk: Array<{ room: number; dateFrom: string; dateTo: string; values: { minstay: number } }> = [];
@@ -415,7 +431,10 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   const anomalies: Array<{ id: number; name: string; issue: string; date: string }> = [];
   const healPayload: any[] = [];
 
-  const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+  const [activeJungleSource, activeHubitatSource] = await Promise.all([
+    getActiveJungleSource(supabaseAdmin),
+    getActiveHubitatSource(supabaseAdmin)
+  ]);
 
   // =========================================================================
   // 🚀 SINGLE-PASS SHARED FETCH (1 lettura prenotazioni + 1 lettura calendario)
@@ -446,6 +465,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
   const targetedIdsByStruct = getTargetedProductIdsByStructure({
     activeJungleSource,
+    activeHubitatSource,
     includeStandbyMothers: false,
     includeAgodaAc: true,
     includeFakeBungalows: true
@@ -531,6 +551,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       const masterGridPayload = buildMasterGridPayload({
         allFetchedItems: liveCalendarItems,
         activeJungleSource,
+        activeHubitatSource,
         dateFrom: todayStr,
         dateTo: endSeasonStr,
         source: isWeeklyFullAudit ? 'resort-sentinel-weekly-full' : 'resort-sentinel-daily',
@@ -945,6 +966,15 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       'jungle villa right': 'jvr',
       'peace & love villa': 'pl'
     };
+    const hubRoomKeyToTwinKey: Record<string, 'r1' | 'r2' | 'r3' | 'r4' | 'r5' | 'l1' | 'l2'> = {
+      'room 1': 'r1',
+      'room 2': 'r2',
+      'room 3': 'r3',
+      'room 4': 'r4',
+      'room 5': 'r5',
+      'lodge 1': 'l1',
+      'lodge 2': 'l2'
+    };
     const resolveActiveMotherAndBe = (roomKey: string, canonical: { motherId: number; ids: string[] }) => {
       const twinKey = roomKeyToTwinKey[roomKey];
       if (twinKey) {
@@ -953,6 +983,15 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
         return {
           motherId: motherPair ? (activeJungleSource === '366879' ? motherPair.fpvId : motherPair.jungleId) : canonical.motherId,
           beId: bePair ? (activeJungleSource === '366879' ? bePair.fpvId : bePair.jungleId) : Number(canonical.ids[1])
+        };
+      }
+      const hubKey = hubRoomKeyToTwinKey[roomKey];
+      if (hubKey) {
+        const motherPair = HUBITAT_RATE_PAIRS.find(p => p.key === hubKey && p.isMother);
+        const bePair = HUBITAT_RATE_PAIRS.find(p => p.key === hubKey && (p.isBe || p.label.includes('BE')));
+        return {
+          motherId: motherPair ? (activeHubitatSource === '366879' ? motherPair.fpvId : motherPair.hubitatId) : canonical.motherId,
+          beId: bePair ? (activeHubitatSource === '366879' ? bePair.fpvId : bePair.hubitatId) : Number(canonical.ids[1])
         };
       }
       return {
@@ -1092,6 +1131,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
           todayStr,
           config: standardOtaConfig,
           activeJungleSource,
+          activeHubitatSource,
           closedLocks,
           calDayMapById,
           diffOnly: true
@@ -1123,7 +1163,8 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       { start: todayStr, end: endSeasonStr },
       liveCalendarItems,
       activeJungleSource,
-      buildPeakMinStayOverride(todayStr, standardOtaConfig)
+      buildPeakMinStayOverride(todayStr, standardOtaConfig),
+      activeHubitatSource
     );
 
     // Filtra i buchi residui (gapDays < baseline)
@@ -1192,7 +1233,15 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       );
       if (isStandbyTwin) continue;
 
-      const companionRateId = getCompanionRateId(targetRateId);
+      const hubPair = getHubitatTwinPairByRateId(targetRateId);
+      const isStandbyHub = Boolean(
+        hubPair &&
+        ((activeHubitatSource === '619403' && hubPair.fpvId === targetRateId) ||
+          (activeHubitatSource === '366879' && hubPair.hubitatId === targetRateId))
+      );
+      if (isStandbyHub) continue;
+
+      const companionRateId = getCompanionRateId(targetRateId) || getHubitatCompanionRateId(targetRateId);
       const liveAudited = motherRoomsAudited.find(
         m => m.id === targetRateId || (companionRateId !== null && m.id === companionRateId)
       );
@@ -1292,13 +1341,21 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       accommodationName: string
     ) => {
       if (calItemById.size > 0 && !calItemById.has(roomId)) return;
-      const segs = expandMinStayEntryWithStandbyKeepAlive(
-        roomId,
-        dateFrom,
-        dateTo,
-        minStay,
-        activeJungleSource
-      );
+      const segs = getHubitatTwinPairByRateId(roomId)
+        ? expandHubitatMinStayEntryWithStandbyKeepAlive(
+            roomId,
+            dateFrom,
+            dateTo,
+            minStay,
+            activeHubitatSource
+          )
+        : expandMinStayEntryWithStandbyKeepAlive(
+            roomId,
+            dateFrom,
+            dateTo,
+            minStay,
+            activeJungleSource
+          );
       for (const seg of segs) {
         expandedMinStaySegments.set(`${seg.room}_${seg.dateFrom}_${seg.dateTo}`, {
           ...seg,
