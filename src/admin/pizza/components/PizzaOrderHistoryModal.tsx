@@ -45,12 +45,18 @@ const getDiscountDisplay = (rawAddress?: string) => {
   return { meta, discountAmount, promoCode, isFirstOrder10, csvLabel };
 };
 
+const formatBangkokDate = (d: Date): string =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(d);
+
 export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryModalProps) {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = formatBangkokDate(new Date());
+  const sevenDaysAgoDate = new Date();
+  sevenDaysAgoDate.setDate(sevenDaysAgoDate.getDate() - 6);
+  const sevenDaysAgoStr = formatBangkokDate(sevenDaysAgoDate);
   
-  const [startDate, setStartDate] = useState<string>(todayStr);
+  const [startDate, setStartDate] = useState<string>(sevenDaysAgoStr);
   const [endDate, setEndDate] = useState<string>(todayStr);
-  const [dateRangeType, setDateRangeType] = useState<string>('today');
+  const [dateRangeType, setDateRangeType] = useState<string>('last7');
   const [archiveSearchQuery, setArchiveSearchQuery] = useState<string>('');
   const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | PizzaOrderServiceType>('all');
   const [onlyDiscount10, setOnlyDiscount10] = useState<boolean>(false);
@@ -99,60 +105,70 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
 
   const getPresetDates = (type: string) => {
     const today = new Date();
-    const formatDate = (d: Date) => d.toISOString().split('T')[0];
 
     switch (type) {
       case 'today':
-        return { start: formatDate(today), end: formatDate(today) };
+        return { start: formatBangkokDate(today), end: formatBangkokDate(today) };
       case 'yesterday': {
         const yesterday = new Date(today);
         yesterday.setDate(today.getDate() - 1);
-        return { start: formatDate(yesterday), end: formatDate(yesterday) };
+        return { start: formatBangkokDate(yesterday), end: formatBangkokDate(yesterday) };
       }
       case 'last7': {
         const last7 = new Date(today);
         last7.setDate(today.getDate() - 6);
-        return { start: formatDate(last7), end: formatDate(today) };
+        return { start: formatBangkokDate(last7), end: formatBangkokDate(today) };
       }
       case 'thisMonth': {
         const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-        return { start: formatDate(startOfMonth), end: formatDate(today) };
+        return { start: formatBangkokDate(startOfMonth), end: formatBangkokDate(today) };
       }
       case 'lastMonth': {
         const startOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
         const endOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-        return { start: formatDate(startOfLastMonth), end: formatDate(endOfLastMonth) };
+        return { start: formatBangkokDate(startOfLastMonth), end: formatBangkokDate(endOfLastMonth) };
+      }
+      case 'all': {
+        return { start: '2024-01-01', end: formatBangkokDate(today) };
       }
       default:
         return { start: startDate, end: endDate };
     }
   };
 
-  const handleRangeTypeChange = (type: string) => {
-    setDateRangeType(type);
-    if (type !== 'custom') {
-      const { start, end } = getPresetDates(type);
-      setStartDate(start);
-      setEndDate(end);
+  const fetchHistoryOrders = async (
+    sDate: string,
+    eDate: string,
+    rangeType: string,
+    ascending: boolean,
+    rowLimit: number
+  ) => {
+    let query = supabase.from('pizza_orders').select('*');
+    if (rangeType !== 'all') {
+      const startIso = `${sDate}T00:00:00+07:00`;
+      const endIso = `${eDate}T23:59:59+07:00`;
+      query = query.gte('created_at', startIso).lte('created_at', endIso);
     }
+    const { data, error } = await query
+      .order('created_at', { ascending })
+      .limit(rowLimit);
+    if (error) throw error;
+    return data || [];
   };
 
-  const handleViewOrders = async () => {
+  const handleViewOrders = async (
+    overrideStart?: string,
+    overrideEnd?: string,
+    overrideRangeType?: string
+  ) => {
     setViewLoading(true);
     setHasViewed(true);
     try {
-      const startIso = `${startDate}T00:00:00.000Z`;
-      const endIso = `${endDate}T23:59:59.999Z`;
-
-      const { data, error } = await supabase
-        .from('pizza_orders')
-        .select('*')
-        .gte('created_at', startIso)
-        .lte('created_at', endIso)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      setViewedOrders(data || []);
+      const activeType = overrideRangeType ?? dateRangeType;
+      const sDate = overrideStart ?? startDate;
+      const eDate = overrideEnd ?? endDate;
+      const data = await fetchHistoryOrders(sDate, eDate, activeType, false, 500);
+      setViewedOrders(data);
     } catch (err: any) {
       console.error('[PizzaOrderHistoryModal] Error fetching orders:', err);
       alert('Errore durante il recupero degli ordini: ' + err.message);
@@ -161,22 +177,25 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
     }
   };
 
+  const handleRangeTypeChange = (type: string) => {
+    setDateRangeType(type);
+    if (type === 'all') {
+      const { start, end } = getPresetDates('all');
+      setStartDate(start);
+      setEndDate(end);
+      handleViewOrders(start, end, 'all');
+    } else if (type !== 'custom') {
+      const { start, end } = getPresetDates(type);
+      setStartDate(start);
+      setEndDate(end);
+      handleViewOrders(start, end, type);
+    }
+  };
+
   const handleExportExcel = async () => {
     setExportLoading(true);
     try {
-      const startIso = `${startDate}T00:00:00.000Z`;
-      const endIso = `${endDate}T23:59:59.999Z`;
-
-      const { data, error } = await supabase
-        .from('pizza_orders')
-        .select('*')
-        .gte('created_at', startIso)
-        .lte('created_at', endIso)
-        .order('created_at', { ascending: true });
-
-      if (error) throw error;
-
-      const rawExportOrders = data || [];
+      const rawExportOrders = await fetchHistoryOrders(startDate, endDate, dateRangeType, true, 1000);
       const exportOrders = rawExportOrders.filter((order: any) => {
         if (orderTypeFilter !== 'all' && classifyPizzaOrderType(order) !== orderTypeFilter) {
           return false;
@@ -295,8 +314,8 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fadeIn">
-      <div className="bg-stone-900 border border-stone-800 w-full max-w-5xl h-[85vh] p-4 sm:p-6 text-stone-200 relative rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-md flex items-center justify-center p-2 sm:p-5 animate-fadeIn">
+      <div className="bg-stone-900 border border-stone-800 w-full max-w-5xl h-[92vh] sm:h-[88vh] p-3.5 sm:p-5 text-stone-200 relative rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-800 pb-4 flex-shrink-0">
@@ -320,10 +339,10 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
         </div>
 
         {/* Content Layout */}
-        <div className="flex-1 flex flex-col md:flex-row gap-6 mt-4 overflow-hidden">
+        <div className="flex-1 flex flex-col md:flex-row gap-4 mt-3 overflow-y-auto md:overflow-hidden">
           
           {/* Left Controls Pane */}
-          <div className="w-full md:w-80 flex flex-col justify-between flex-shrink-0 border-b md:border-b-0 md:border-r border-stone-800 pb-4 md:pb-0 md:pr-6 gap-4">
+          <div className="w-full md:w-72 flex flex-col justify-between flex-shrink-0 border-b md:border-b-0 md:border-r border-stone-800 pb-3 md:pb-0 md:pr-5 gap-3 md:overflow-y-auto">
             <div className="space-y-4">
               {/* Preset Selector */}
               <div className="space-y-1.5">
@@ -338,6 +357,7 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
                   <option value="last7">Ultimi 7 Giorni</option>
                   <option value="thisMonth">Questo Mese</option>
                   <option value="lastMonth">Mese Scorso</option>
+                  <option value="all">Tutto lo Storico</option>
                   <option value="custom">Periodo Personalizzato</option>
                 </select>
               </div>
@@ -385,7 +405,8 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
             {/* Action Buttons */}
             <div className="space-y-2 mt-4 md:mt-0">
               <button
-                onClick={handleViewOrders}
+                type="button"
+                onClick={() => handleViewOrders()}
                 disabled={viewLoading}
                 className="w-full py-2.5 border border-red-500/40 bg-red-600/10 text-red-400 hover:bg-red-600/20 text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
               >
@@ -397,12 +418,13 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
                 ) : (
                   <>
                     <FileText className="w-4 h-4" />
-                    Visualizza Ordini ({viewedOrders.length})
+                    Ricarica / Visualizza Ordini ({viewedOrders.length})
                   </>
                 )}
               </button>
 
               <button
+                type="button"
                 onClick={handleExportExcel}
                 disabled={exportLoading}
                 className="w-full py-2.5 bg-red-600 hover:bg-red-500 disabled:bg-stone-800 disabled:text-stone-500 text-white text-xs tracking-wider uppercase font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-red-950/40"
@@ -423,7 +445,7 @@ export function PizzaOrderHistoryModal({ isOpen, onClose }: PizzaOrderHistoryMod
           </div>
 
           {/* Right Orders List Display */}
-          <div className="flex-1 flex flex-col overflow-hidden bg-stone-950/60 rounded-2xl border border-stone-800/80 p-4 gap-3">
+          <div className="flex-1 flex flex-col min-h-[360px] md:min-h-0 md:overflow-hidden bg-stone-950/60 rounded-2xl border border-stone-800/80 p-3 sm:p-4 gap-3">
             {hasViewed && !viewLoading && (
               <div className="flex flex-wrap items-center gap-1.5 pb-2.5 border-b border-stone-800/80 flex-shrink-0">
                 <button
