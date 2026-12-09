@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [08/12/2026 - ORE 21:48] · FIX ARCHIVIO STORICO TABLET: AUTO-RICARICA AL CAMBIO PERIODO, DEFAULT 7 GIORNI & FUSO BANGKOK
+- **Cosa abbiamo fatto:**
+  1. 🔄 **Auto-caricamento immediato al cambio periodo ([PizzaOrderHistoryModal.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/pizza/components/PizzaOrderHistoryModal.tsx))**: Cambiando **Periodo Rapido** (`Oggi`, `Ieri`, `Ultimi 7 Giorni`, `Questo Mese`, `Mese Scorso`, `Tutto lo Storico`), la lista ora interroga subito Supabase invece di rimanere ferma sui dati precedenti.
+  2. 🗓️ **Default sugli Ultimi 7 Giorni + Fuso `Asia/Bangkok` (`+07:00`)**: All'apertura lo storico mostra subito gli ultimi 7 giorni (non più solo l'ultimo ordine di oggi) e usa gli orari locali della Thailandia per evitare slittamenti serali dovuti all'orario UTC.
+  3. 📱 **Layout Tablet sbloccato**: Corretti i contenitori dell'archivio su schermo verticale/orizzontale tablet (`z-[100]`, scorrimento fluido su tablet senza schiacciare la lista ordini).
+- **Verifica:** `npx tsc --noEmit` (`0` errori, exit code `0`).
+- **Stato:** 🟢 **PRONTO IN LOCALE SU `staging`** — Richiede **`MARKDOWN-WEBSITE`** per andare online sul tablet.
+
+---
+
 ### 📅 [08/12/2026 - ORE 21:29] · ARCHIVIO STORICO KITCHEN MONITOR: PULSANTI FISSI DELIVERY / TAVOLI / TAKEAWAY & EVIDENZA SCONTO 10%
 - **Cosa abbiamo fatto:**
   1. 🏷️ **Classificatore Unico Tipo Servizio ([orderMetadata.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/utils/orderMetadata.ts))**: Aggiunto `classifyPizzaOrderType` (`delivery` | `dine_in` | `takeaway` | `reservation`) ed estesa la pulizia dei tag tecnici in `extractOrderMetadata`.
