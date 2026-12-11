@@ -68,6 +68,45 @@ import { resolveExtraDisplayName, resolveVariantDisplayName, parseKdsItemDetails
 import { KDS_I18N } from '../utils/kdsI18n';
 import { isLocalSandbox } from '../../../pizza/services/localSandboxOrderService';
 
+// Helper puro per firmare lo stato degli articoli di un ordine (rileva nuove pizze, aumento quantity, totale o nuovo timestamp)
+export const buildOrderAlertSignature = (order: Pick<PizzaOrder, 'items' | 'total' | 'created_at'>): string => {
+  const items = Array.isArray(order.items) ? order.items : [];
+  const totalQty = items.reduce((sum: number, it: any) => {
+    const q = Number(it?.quantity);
+    return sum + (Number.isFinite(q) && q > 0 ? q : 1);
+  }, 0);
+  const total = Number(order.total) || 0;
+  const createdAt = String(order.created_at || '');
+  return `${items.length}|${totalQty}|${total}|${createdAt}`;
+};
+
+export const shouldReArmOrderAlert = (
+  order: Pick<PizzaOrder, 'status' | 'items' | 'total' | 'created_at'>,
+  prevSnap: { status: string; signature: string } | undefined,
+  ackSignature: string | undefined,
+  isAcknowledged: boolean
+): boolean => {
+  const currStatus = String(order.status || '');
+  const isIncoming = currStatus === 'new' || currStatus === 'received';
+  if (!isIncoming) return false;
+
+  const currSignature = buildOrderAlertSignature(order);
+
+  if (prevSnap) {
+    const wasIncoming = prevSnap.status === 'new' || prevSnap.status === 'received';
+    if (!wasIncoming) return true; // Riapertura ordine (es. preparing -> new)
+    if (prevSnap.signature !== currSignature) return true; // Nuovi piatti/quantità mentre è già incoming
+    return false;
+  }
+
+  // Primo caricamento / risveglio da stand-by: confronta con la firma salvata al momento dell'acknowledgement
+  if (isAcknowledged && ackSignature && ackSignature !== currSignature) {
+    return true;
+  }
+
+  return false;
+};
+
 export interface TableReservationKDS {
   id: string;
   customer_name: string;
@@ -702,6 +741,33 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
     }
   });
 
+  // Persistita in localStorage: firma (items/qty/total/created_at) al momento dell'acknowledgement per rilevare aggiunte anche dopo stand-by o refresh
+  const acknowledgedMetaRef = useRef<Record<string, string>>((() => {
+    try {
+      const saved = localStorage.getItem('kitchen_acknowledged_meta');
+      return saved ? JSON.parse(saved) : {};
+    } catch (e) {
+      return {};
+    }
+  })());
+
+  // Snapshot precedente degli ordini osservati in memoria (rileva aggiunte via Supabase Realtime UPDATE o polling fetchOrders)
+  const prevOrdersSnapshotRef = useRef<Map<string, { status: string; signature: string }>>(new Map());
+
+  const persistAcknowledgedMeta = () => {
+    try {
+      localStorage.setItem('kitchen_acknowledged_meta', JSON.stringify(acknowledgedMetaRef.current));
+    } catch (e) {}
+  };
+
+  const recordAcknowledgedSignatures = (targetOrders: PizzaOrder[]) => {
+    if (!targetOrders.length) return;
+    targetOrders.forEach(o => {
+      acknowledgedMetaRef.current[String(o.id)] = buildOrderAlertSignature(o);
+    });
+    persistAcknowledgedMeta();
+  };
+
   // Set of dining table order IDs minimized in bottom dock tray
   const [minimizedTableOrderIds, setMinimizedTableOrderIds] = useState<Set<string>>(() => {
     try {
@@ -838,6 +904,74 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
       releaseScreenWakeLock();
     };
   }, []);
+
+  // 4b. Auto-riarmo suoneria e rimozione minimizzazione quando un ordine esistente (es. Tavolo) riceve nuovi piatti via Realtime UPDATE o fetchOrders()
+  useEffect(() => {
+    if (!orders || orders.length === 0) return;
+
+    const idsToReArm: string[] = [];
+    const tableKeysToUnminimize: string[] = [];
+    let metaDirty = false;
+
+    for (const order of orders) {
+      const idStr = String(order.id);
+      const currStatus = String(order.status || '');
+      const currSignature = buildOrderAlertSignature(order);
+      const prevSnap = prevOrdersSnapshotRef.current.get(idStr);
+      const isAck = acknowledgedOrderIds.has(idStr);
+      const savedAckSig = acknowledgedMetaRef.current[idStr];
+
+      if (shouldReArmOrderAlert(order, prevSnap, savedAckSig, isAck)) {
+        idsToReArm.push(idStr);
+        if (isDiningTableOrder(order)) {
+          const rawTable = extractTableFromAddress(order.address) || order.table_number || idStr;
+          const tKey = getCanonicalTableKey(rawTable);
+          if (tKey) tableKeysToUnminimize.push(tKey);
+        }
+        if (acknowledgedMetaRef.current[idStr]) {
+          delete acknowledgedMetaRef.current[idStr];
+          metaDirty = true;
+        }
+      } else if (isAck && !savedAckSig) {
+        // Migrazione trasparente per ordini già in localStorage prima di questo aggiornamento: registra firma senza falsi allarmi
+        acknowledgedMetaRef.current[idStr] = currSignature;
+        metaDirty = true;
+      }
+
+      prevOrdersSnapshotRef.current.set(idStr, { status: currStatus, signature: currSignature });
+    }
+
+    if (metaDirty) {
+      persistAcknowledgedMeta();
+    }
+
+    if (idsToReArm.length > 0) {
+      setAcknowledgedOrderIds(prev => {
+        let changed = false;
+        const next = new Set(prev);
+        idsToReArm.forEach(id => {
+          if (next.delete(id)) changed = true;
+        });
+        if (!changed) return prev;
+        try { localStorage.setItem('kitchen_acknowledged_orders', JSON.stringify(Array.from(next))); } catch (e) {}
+        return next;
+      });
+
+      setMinimizedTableOrderIds(prev => {
+        let changed = false;
+        const next = new Set(prev);
+        idsToReArm.forEach(id => {
+          if (next.delete(id)) changed = true;
+        });
+        tableKeysToUnminimize.forEach(tk => {
+          if (next.delete(tk)) changed = true;
+        });
+        if (!changed) return prev;
+        try { localStorage.setItem('kitchen_minimized_table_orders', JSON.stringify(Array.from(next))); } catch (e) {}
+        return next;
+      });
+    }
+  }, [orders]);
 
   // Helper anti-zombie: ignora ordini pendenti più vecchi del limite in ore (residui di turni passati)
   const isStaleOrder = (order: PizzaOrder, maxHours = 16) => {
@@ -1092,6 +1226,7 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
     setTestingNewOrderAlarm(false);
     setTestingReminderAlarm(false);
     stopAllKitchenAlarms();
+    recordAcknowledgedSignatures(orders);
     setAcknowledgedOrderIds(prev => {
       const next = new Set(prev);
       orders.forEach(o => next.add(String(o.id)));
@@ -1118,6 +1253,7 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
     const snoozeUntil = Date.now() + minutes * 60 * 1000;
     
     // Acknowledge active orders so continuous buzzer doesn't re-trigger
+    recordAcknowledgedSignatures(orders);
     setAcknowledgedOrderIds(prev => {
       const next = new Set(prev);
       next.add(idStr);
@@ -1194,6 +1330,17 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
 
     const target = orders.find(o => String(o.id) === String(orderId));
     const targetTableKey = target ? getCanonicalTableKey(extractTableFromAddress(target.address) || target.table_number || String(target.id)) : '';
+
+    const toRecord: PizzaOrder[] = [];
+    if (target) toRecord.push(target);
+    if (targetTableKey) {
+      orders.forEach(o => {
+        if (getCanonicalTableKey(extractTableFromAddress(o.address) || o.table_number || String(o.id)) === targetTableKey) {
+          toRecord.push(o);
+        }
+      });
+    }
+    recordAcknowledgedSignatures(toRecord);
 
     setAcknowledgedOrderIds(prev => {
       const next = new Set(prev);
@@ -2000,7 +2147,12 @@ function KitchenTabletKDSContent({ onLogout }: { onLogout?: () => Promise<void> 
                           type="button"
                           onClick={() => {
                             stopContinuousAlarm();
-                            setAcknowledgedOrderIds(prev => new Set(prev).add(String(order.id)));
+                            recordAcknowledgedSignatures([order]);
+                            setAcknowledgedOrderIds(prev => {
+                              const next = new Set(prev).add(String(order.id));
+                              try { localStorage.setItem('kitchen_acknowledged_orders', JSON.stringify(Array.from(next))); } catch (e) {}
+                              return next;
+                            });
                           }}
                           className="px-4 py-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 active:scale-95 text-stone-300 hover:text-white font-black text-xs uppercase tracking-wider border border-stone-700 flex items-center justify-center gap-1 cursor-pointer transition-transform"
                           title={t.muteBtn}

@@ -850,9 +850,20 @@ export const usePizzaAdminStore = create<PizzaAdminState>((set, get) => ({
           } else if (payload.eventType === 'UPDATE') {
             const updated = sanitizePizzaOrder(payload.new);
             const updatedId = String(updated.id);
-            set((state) => ({
-              orders: state.orders.map((o) => (String(o.id) === updatedId ? updated : o))
-            }));
+            set((state) => {
+              const exists = state.orders.some((o) => String(o.id) === updatedId);
+              if (exists) {
+                return {
+                  orders: state.orders.map((o) => (String(o.id) === updatedId ? updated : o))
+                };
+              }
+              if (updated.status === 'new' || (updated.status as any) === 'received') {
+                return {
+                  orders: [updated, ...state.orders]
+                };
+              }
+              return state;
+            });
           } else if (payload.eventType === 'DELETE') {
             const deletedId = String(payload.old.id);
             set((state) => ({
