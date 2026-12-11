@@ -6,7 +6,8 @@ import { signKsherPayload, getKsherAppId, getKsherPrivateKey } from "../_helpers
 import { generatePromptPayPayload } from "../_helpers/promptpay.js";
 import { getPayPalCredentials, getPayPalAccessToken } from "../_helpers/paypal.js";
 import { getOmiseCredentials, retrieveOmiseCharge, createOmiseRefund } from "../_helpers/omise.js";
-import { getPendingBookingAsync } from "../_helpers/pending-bookings.js";
+import { getPendingBookingAsync, updatePendingBookingStatusAsync, PendingBookingRecord } from "../_helpers/pending-bookings.js";
+import { backupBookingToGoogleDrive } from "../_helpers/booking-drive-backup.js";
 import {
   exportMonthlyAccountingToDrive,
   getCurrentMonthBangkok,
@@ -601,99 +602,7 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
 
     // 6b. KSHER SERVER-TO-SERVER WEBHOOK NOTIFY (guarantees Octorate registration even if browser closes)
     if (action === "ksher-notify" || req.query.action === "ksher-notify") {
-      try {
-        const bodyObj = (req.body && typeof req.body === "object") ? req.body : {};
-        const dataObj = (bodyObj.data && typeof bodyObj.data === "object") ? bodyObj.data : bodyObj;
-        const mchOrderNo = String(
-          dataObj.mch_order_no ||
-          bodyObj.mch_order_no ||
-          req.query.mch_order_no ||
-          ""
-        ).trim();
-
-        if (!mchOrderNo) {
-          console.warn("[Ksher Notify] Missing mch_order_no in webhook payload.");
-          return res.status(200).json({ result: "FAIL", msg: "Missing mch_order_no" });
-        }
-
-        // Verify payment status authoritatively with Ksher gateway_order_query
-        const appId = getKsherAppId();
-        const privateKey = getKsherPrivateKey();
-        const timeStamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
-        const nonceStr = crypto.randomBytes(8).toString("hex");
-        const queryParams: any = {
-          appid: appId,
-          mch_order_no: mchOrderNo,
-          nonce_str: nonceStr,
-          time_stamp: timeStamp
-        };
-        queryParams.sign = signKsherPayload(queryParams, privateKey);
-
-        const queryRes = await fetch("https://gateway.ksher.com/api/gateway_order_query", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams(queryParams).toString()
-        });
-        const queryData = await queryRes.json().catch(() => ({}));
-        const isPaid = queryData?.code === 0 && (
-          queryData?.data?.result === "SUCCESS" ||
-          queryData?.data?.trade_state === "SUCCESS" ||
-          queryData?.data?.status === "PAID"
-        );
-
-        if (!isPaid) {
-          console.log(`[Ksher Notify] Order ${mchOrderNo} not yet marked SUCCESS on Ksher query:`, queryData?.data?.result || queryData?.msg);
-          return res.status(200).json({ result: "SUCCESS", msg: "Not paid yet, acknowledged" });
-        }
-
-        const pending = await getPendingBookingAsync(mchOrderNo, supabase);
-        if (!pending) {
-          console.warn(`[Ksher Notify] Paid order ${mchOrderNo} has no pending booking metadata in Supabase.`);
-          return res.status(200).json({ result: "SUCCESS", msg: "No pending metadata found" });
-        }
-
-        if (pending.status === "confirmed" && pending.octorateReservationId) {
-          console.log(`[Ksher Notify] Order ${mchOrderNo} already confirmed (#${pending.octorateReservationId}).`);
-          return res.status(200).json({ result: "SUCCESS", msg: "Already processed" });
-        }
-
-        console.log(`[Ksher Notify] Finalizing paid order ${mchOrderNo} server-to-server...`);
-        await finalizeWebsiteBooking({
-          sessionId: mchOrderNo,
-          gateway: "ksher",
-          paymentIntentId: `KSHER-${mchOrderNo}`,
-          websiteUrl: pending.origin || "https://flowerpower-phayam.com",
-          metadata: {
-            accommodationId: String(pending.accommodationId),
-            accommodationName: pending.accommodationName,
-            checkIn: pending.checkIn,
-            checkOut: pending.checkOut,
-            nights: String(pending.nights),
-            guests: String(pending.guests),
-            guestName: pending.guestName,
-            guestEmail: pending.guestEmail,
-            guestPhone: pending.guestPhone,
-            extraBreakfast: String(pending.extraBreakfast),
-            extraAC: String(pending.extraAC),
-            grandTotal: String(pending.grandTotal),
-            totalPrice: String(pending.grandTotal),
-            depositAmount: String(pending.depositAmount),
-            depositPaid: String(pending.depositAmount),
-            balanceDue: String(pending.balanceDue),
-            promoCode: pending.promoCode || "",
-            discountType: String(pending.discountType || ""),
-            discountValue: String(pending.discountValue || ""),
-            discountAmount: String(pending.discountAmount || 0),
-            lang: pending.lang || "EN",
-            gateway: "ksher"
-          }
-        });
-
-        return res.status(200).json({ result: "SUCCESS", msg: "OK" });
-      } catch (notifyErr: any) {
-        console.error("[Ksher Notify] Exception:", notifyErr);
-        return res.status(200).json({ result: "FAIL", msg: notifyErr.message || "Error" });
-      }
+      return handleKsherWebhook(req, res);
     }
 
     // 7. KSHER REFUND ORDER
@@ -960,9 +869,282 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       return res.status(200).json(result);
     }
 
+    // 12. KSHER AUTO-RECONCILE PENDING BOOKINGS (Safety net cron & admin recovery)
+    if (action === "ksher-reconcile-pending" || req.query.action === "ksher-reconcile-pending") {
+      if (!supabase) {
+        return res.status(500).json({ success: false, error: "Supabase not connected" });
+      }
+
+      const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+      const cutoffIso = new Date(cutoffMs).toISOString();
+      const { data: kvRows, error: kvErr } = await supabase
+        .from("telegram_config")
+        .select("id, bot_token, chat_id, updated_at")
+        .like("id", "pending_booking_%")
+        .in("chat_id", ["pending", "processing", "octorate_failed"])
+        .gte("updated_at", cutoffIso);
+
+      if (kvErr) {
+        return res.status(500).json({ success: false, error: kvErr.message });
+      }
+
+      let checked = 0;
+      let reconciled = 0;
+      let expired = 0;
+      const details: Array<{ sessionId: string; status: string; octorateReservationId?: string | null; result?: string }> = [];
+
+      for (const row of kvRows || []) {
+        if (!row?.bot_token) continue;
+        let pending: PendingBookingRecord | null = null;
+        try {
+          pending = JSON.parse(row.bot_token) as PendingBookingRecord;
+        } catch {
+          continue;
+        }
+        if (!pending?.sessionId) continue;
+
+        const isKsher = pending.gateway === "ksher" || pending.sessionId.startsWith("FP");
+        if (!isKsher) continue;
+        if (pending.status === "confirmed" && pending.octorateReservationId) continue;
+
+        checked++;
+        try {
+          const { isPaid, queryData } = await queryKsherOrderAuthoritative(pending.sessionId);
+          const ksherResult = String(queryData?.data?.result || queryData?.data?.trade_state || queryData?.msg || "");
+
+          if (isPaid) {
+            const finalized = await finalizePendingKsherBooking(pending);
+            reconciled++;
+            details.push({
+              sessionId: pending.sessionId,
+              status: finalized?.octorateReservationId ? "confirmed" : "octorate_failed",
+              octorateReservationId: finalized?.octorateReservationId || null,
+              result: ksherResult || "SUCCESS"
+            });
+          } else {
+            const ageMs = Date.now() - Number(pending.createdAt || Date.parse(row.updated_at || "") || Date.now());
+            const isUnpaidExpiredState = ["NOTSURE", "FAIL", "CLOSED", "EXPIRED", "NOTPAY"].includes(ksherResult.toUpperCase()) || !ksherResult;
+            if (ageMs > 2 * 60 * 60 * 1000 && pending.status === "pending" && isUnpaidExpiredState) {
+              const updated = await updatePendingBookingStatusAsync(
+                pending.sessionId,
+                { status: "expired" },
+                supabase
+              );
+              if (updated) {
+                await backupBookingToGoogleDrive(updated, supabase).catch(() => null);
+              }
+              expired++;
+              details.push({
+                sessionId: pending.sessionId,
+                status: "expired",
+                result: ksherResult || "UNPAID_TIMEOUT"
+              });
+            } else {
+              details.push({
+                sessionId: pending.sessionId,
+                status: pending.status || "pending",
+                result: ksherResult || "WAITING"
+              });
+            }
+          }
+        } catch (orderErr: any) {
+          details.push({
+            sessionId: pending.sessionId,
+            status: "error",
+            result: orderErr?.message || "Query error"
+          });
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        checked,
+        reconciled,
+        expired,
+        details
+      });
+    }
+
     return res.status(404).json({ error: "Azione non riconosciuta" });
   } catch (err: any) {
     console.error("handlePaymentsAdmin exception:", err);
     return res.status(500).json({ error: err.message });
+  }
+}
+
+/**
+ * Extracts Ksher order number resiliently across JSON objects, raw JSON strings,
+ * URL-encoded strings, serialized `data` JSON strings, and `mch_order_no` / `mch_code` / `order_no`.
+ */
+export function extractKsherOrderNo(req: Pick<VercelRequest, "body" | "query">): string {
+  const tryParseJson = (val: unknown): Record<string, any> | null => {
+    if (val && typeof val === "object" && !Buffer.isBuffer(val)) {
+      return val as Record<string, any>;
+    }
+    const raw = Buffer.isBuffer(val) ? val.toString("utf8") : typeof val === "string" ? val.trim() : "";
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed as Record<string, any>;
+    } catch {
+      // Fallback to URL-encoded form parsing (e.g. data=...&mch_order_no=...)
+      try {
+        const sp = new URLSearchParams(raw);
+        const obj: Record<string, any> = {};
+        sp.forEach((v, k) => {
+          obj[k] = v;
+        });
+        if (Object.keys(obj).length > 0) return obj;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const bodyObj = tryParseJson(req.body) || {};
+  const nestedData = tryParseJson(bodyObj.data) || {};
+  const queryObj = (req.query && typeof req.query === "object") ? (req.query as Record<string, any>) : {};
+
+  const candidates = [
+    nestedData.mch_order_no,
+    nestedData.mch_code,
+    nestedData.order_no,
+    bodyObj.mch_order_no,
+    bodyObj.mch_code,
+    bodyObj.order_no,
+    queryObj.mch_order_no,
+    queryObj.mch_code,
+    queryObj.order_no
+  ];
+
+  for (const c of candidates) {
+    const str = String(c ?? "").trim();
+    if (str) return str;
+  }
+  return "";
+}
+
+async function queryKsherOrderAuthoritative(mchOrderNo: string): Promise<{ isPaid: boolean; queryData: any }> {
+  const appId = getKsherAppId();
+  const privateKey = getKsherPrivateKey();
+  const timeStamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+  const nonceStr = crypto.randomBytes(8).toString("hex");
+  const queryParams: any = {
+    appid: appId,
+    mch_order_no: mchOrderNo,
+    nonce_str: nonceStr,
+    time_stamp: timeStamp
+  };
+  queryParams.sign = signKsherPayload(queryParams, privateKey);
+
+  const queryRes = await fetch("https://gateway.ksher.com/api/gateway_order_query", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(queryParams).toString()
+  });
+  const queryData = await queryRes.json().catch(() => ({}));
+  const isPaid = queryData?.code === 0 && (
+    queryData?.data?.result === "SUCCESS" ||
+    queryData?.data?.trade_state === "SUCCESS" ||
+    queryData?.data?.status === "PAID"
+  );
+
+  return { isPaid, queryData };
+}
+
+async function finalizePendingKsherBooking(pending: PendingBookingRecord) {
+  return finalizeWebsiteBooking({
+    sessionId: pending.sessionId,
+    gateway: "ksher",
+    paymentIntentId: `KSHER-${pending.sessionId}`,
+    websiteUrl: pending.origin || "https://www.flowerpowervillage.com",
+    metadata: {
+      accommodationId: String(pending.accommodationId),
+      accommodationName: pending.accommodationName,
+      checkIn: pending.checkIn,
+      checkOut: pending.checkOut,
+      nights: String(pending.nights),
+      guests: String(pending.guests),
+      guestName: pending.guestName,
+      guestEmail: pending.guestEmail,
+      guestPhone: pending.guestPhone,
+      extraBreakfast: String(pending.extraBreakfast),
+      extraAC: String(pending.extraAC),
+      grandTotal: String(pending.grandTotal),
+      totalPrice: String(pending.grandTotal),
+      depositAmount: String(pending.depositAmount),
+      depositPaid: String(pending.depositAmount),
+      balanceDue: String(pending.balanceDue),
+      promoCode: pending.promoCode || "",
+      discountType: String(pending.discountType || ""),
+      discountValue: String(pending.discountValue || ""),
+      discountAmount: String(pending.discountAmount || 0),
+      lang: pending.lang || "EN",
+      gateway: "ksher"
+    }
+  });
+}
+
+/**
+ * Dedicated server-to-server Ksher webhook handler (`/api/ksher-webhook`, `/api/webhooks/ksher`,
+ * and backward-compatible `/api/payments-admin?action=ksher-notify`).
+ */
+export async function handleKsherWebhook(req: VercelRequest, res: VercelResponse) {
+  try {
+    const mchOrderNo = extractKsherOrderNo(req);
+
+    if (!mchOrderNo) {
+      const bodyKeys = req.body && typeof req.body === "object" ? Object.keys(req.body) : typeof req.body;
+      console.warn("[Ksher Webhook] Missing order number in payload. Body shape:", bodyKeys);
+      return res.status(200).json({ result: "FAIL", msg: "Missing mch_order_no" });
+    }
+
+    const { isPaid, queryData } = await queryKsherOrderAuthoritative(mchOrderNo);
+
+    if (!isPaid) {
+      console.log(`[Ksher Webhook] Order ${mchOrderNo} not yet marked SUCCESS on Ksher query:`, queryData?.data?.result || queryData?.msg);
+      return res.status(200).json({ result: "SUCCESS", msg: "Not paid yet, acknowledged" });
+    }
+
+    const pending = await getPendingBookingAsync(mchOrderNo, supabase);
+    if (!pending) {
+      console.warn(`[Ksher Webhook] Paid order ${mchOrderNo} has no pending booking metadata in Supabase.`);
+      return res.status(200).json({ result: "SUCCESS", msg: "No pending metadata found" });
+    }
+
+    if (pending.status === "confirmed" && pending.octorateReservationId) {
+      console.log(`[Ksher Webhook] Order ${mchOrderNo} already confirmed (#${pending.octorateReservationId}).`);
+      return res.status(200).json({ result: "SUCCESS", msg: "Already processed" });
+    }
+
+    console.log(`[Ksher Webhook] Finalizing paid order ${mchOrderNo} server-to-server...`);
+    const result = await finalizePendingKsherBooking(pending);
+
+    if (!result?.octorateReservationId) {
+      const driveBackup = await backupBookingToGoogleDrive(
+        {
+          ...pending,
+          status: "octorate_failed",
+          octorateError: result?.octorateError || "Octorate reservation ID missing after Ksher webhook"
+        },
+        supabase
+      ).catch(() => null);
+
+      await sendDepartmentTelegramMessage(
+        "village",
+        `🚨 <b>Ksher Webhook: Pagamento Confermato ma Octorate Fallito</b>\n` +
+          `👤 ${pending.guestName} (${pending.guestPhone || pending.guestEmail})\n` +
+          `🏡 ${pending.accommodationName} (${pending.checkIn} → ${pending.checkOut})\n` +
+          `💰 Caparra: ${pending.depositAmount} THB | Ordine: <code>${mchOrderNo}</code>\n` +
+          (driveBackup?.folderUrl ? `📁 Drive: ${driveBackup.folderUrl}` : ""),
+        { topic: "ALERTS_OVERBOOKING", isCritical: true }
+      ).catch(() => null);
+    }
+
+    return res.status(200).json({ result: "SUCCESS", msg: "OK" });
+  } catch (notifyErr: any) {
+    console.error("[Ksher Webhook] Exception:", notifyErr);
+    return res.status(200).json({ result: "FAIL", msg: notifyErr.message || "Error" });
   }
 }

@@ -5,7 +5,8 @@ import { signKsherPayload, getKsherAppId, getKsherPrivateKey } from "../_helpers
 import fs from "fs";
 import path from "path";
 import { getPayPalCredentials, getPayPalAccessToken } from "../_helpers/paypal.js";
-import { savePendingBookingAsync } from "../_helpers/pending-bookings.js";
+import { savePendingBookingAsync, PendingBookingRecord } from "../_helpers/pending-bookings.js";
+import { backupBookingToGoogleDrive } from "../_helpers/booking-drive-backup.js";
 import { verifyLiveAvailabilityForCheckout } from "../_helpers/octorate-availability-guard.js";
 import { createClient } from "@supabase/supabase-js";
 
@@ -355,7 +356,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
         channel_list: req.body.paymentChannel === 'promptpay' ? 'promptpay' : 'card,promptpay',
         fee_type: "THB",
         mch_code: orderNo,
-        mch_notify_url: `${cleanOrigin}/api/payments-admin?action=ksher-notify`,
+        mch_notify_url: `${cleanOrigin}/api/ksher-webhook`,
         mch_order_no: orderNo,
         mch_redirect_url: `${cleanOrigin}/village?session_id=${orderNo}&booking=success&gateway=ksher`,
         mch_redirect_url_fail: `${cleanOrigin}/village?booking=failed`,
@@ -377,7 +378,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
       const ksherData = await ksherResponse.json();
 
       if (ksherData.code === 0 && (ksherData.data?.pay_content || ksherData.data?.pay_url)) {
-        await savePendingBookingAsync({
+        const pendingRecord: PendingBookingRecord = {
           sessionId: orderNo,
           gateway: 'ksher',
           accommodationId: Number(accommodationId),
@@ -405,7 +406,13 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
           origin: cleanOrigin,
           status: 'pending',
           createdAt: Date.now()
-        }, supabase);
+        };
+
+        await savePendingBookingAsync(pendingRecord, supabase);
+        await Promise.race([
+          backupBookingToGoogleDrive(pendingRecord, supabase),
+          new Promise((resolve) => setTimeout(resolve, 3500))
+        ]).catch((e) => console.warn("[Checkout API] Drive backup warning:", e));
 
         return res.status(200).json({
           sessionId: orderNo,

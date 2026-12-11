@@ -566,3 +566,9 @@ Per evitare che i report generati per l'utente superino i limiti di input di Gem
       1. Dichiarare il **perimetro di impatto (blast radius)**: quali sotto-reparti e file condivisi tocca l'intervento.
       2. Non mescolare mai modifiche a più di un reparto nello stesso intervento senza approvazione esplicita dell'utente.
       3. Eseguire `npm run test:booking` **prima** (baseline) e `npm run verify:all` **dopo** ogni modifica prima di dichiarare il lavoro pronto o committare.
+
+26. **Regola Permanente Archivio Prenotazioni & PDF su Google Drive (`Flower Power Village Reservations`)**:
+    - Ogni prenotazione avviata dal sito Villaggio viene salvata automaticamente in tempo reale nella cartella dedicata su Google Drive **`Flower Power Village Reservations / YYYY-MM /`** (tramite `api/_helpers/booking-drive-backup.ts`), distinta dall'altra applicazione (`Red-Utilities-Apps`):
+      1. Al checkout (`api/_handlers/checkout.ts`): scheda `.json` (`YYYY-MM-DD_<sessionId>_<ospite>_<alloggio>.json`) + registro mensile cumulativo `Registro_Prenotazioni_YYYY-MM.csv`.
+      2. Alla generazione della conferma (`api/_handlers/verify.ts`): salvataggio del **PDF ufficiale di conferma** (`.pdf`) appena generato (prima ancora dell'invio email) + aggiornamento `.json` e `.csv` con `octorateReservationId` ed esito email.
+    - **Obbligo di Controllo Archivio**: Ogni volta che l'utente chiede di verificare un pagamento, una prenotazione mancante o un rimborso, l'agente DEVE ricordarsi di controllare sempre anche questo archivio Google Drive (`Flower Power Village Reservations / YYYY-MM /`) oltre a Supabase (`telegram_config` `pending_booking_*`), Ksher (`gateway_order_query`) e Octorate.

@@ -33,7 +33,7 @@ export interface PendingBookingRecord {
   discountAmount?: number;
   lang?: string;
   origin?: string;
-  status?: 'pending' | 'processing' | 'confirmed' | 'octorate_failed' | 'overbooking_blocked';
+  status?: 'pending' | 'processing' | 'confirmed' | 'octorate_failed' | 'overbooking_blocked' | 'expired';
   octorateReservationId?: string | null;
   octorateStructureId?: string | null;
   octorateError?: string | null;
