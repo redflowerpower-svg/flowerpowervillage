@@ -781,6 +781,17 @@ export const AGODA_BUNGALOW_AC_IDS = new Set<number>([
   921882, 921883  // Green AGD AC-7d, Green AGD AC-14d
 ]);
 
+/**
+ * Tariffe Agoda AC autorizzate su FPV (366879) per Room 1, Room 2, Room 3 e Room 4.
+ * Escluse dal firewall di chiusura permanente AC / Resort Sentinel.
+ */
+export const AGODA_HUBITAT_R1_R4_AC_IDS = new Set<number>([
+  971333, 971334, // R1 AGD AC-7d, R1 AGD AC-14d
+  971342, 971343, // R2 AGD AC-7d, R2 AGD AC-14d
+  971351, 971352, // R3 AGD AC-7d, R3 AGD AC-14d
+  971360, 971361  // R4 AGD AC-7d, R4 AGD AC-14d
+]);
+
 export const AGODA_NON_BUNGALOW_AC_IDS: number[] = Array.from(
   new Set([
     ...(REAL_PRODUCTS_BY_PLAN.agd_ac_7d || []),
@@ -791,7 +802,7 @@ export const AGODA_NON_BUNGALOW_AC_IDS: number[] = Array.from(
     ...HUBITAT_RATE_PAIRS
       .filter(p => p.isClosedAc && /agd/i.test(p.label))
       .flatMap(p => [p.hubitatId, p.fpvId])
-  ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id)))
+  ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id) && !AGODA_HUBITAT_R1_R4_AC_IDS.has(id)))
 );
 
 /**
@@ -856,7 +867,7 @@ export const PERMANENTLY_CLOSED_AC_RATE_IDS = new Set<number>(
       .filter(p => p.isClosedAc)
       .flatMap(p => [p.hubitatId, p.fpvId]),
     ...AGODA_NON_BUNGALOW_AC_IDS
-  ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id))
+  ].filter(id => !AGODA_BUNGALOW_AC_IDS.has(id) && !AGODA_HUBITAT_R1_R4_AC_IDS.has(id))
 );
 
 export const PERMANENTLY_CLOSED_AC_PLAN_KEYS = new Set<string>([
@@ -877,6 +888,10 @@ export function isRateIdForbiddenToOpenOnDate(rateId: number, dateStr: string): 
   if (!idNum || isTestProduct(idNum)) return false;
   if (PERMANENTLY_CLOSED_AC_RATE_IDS.has(idNum)) return true;
   if (AGODA_BUNGALOW_AC_IDS.has(idNum)) return !isAgodaHighSeasonDate(dateStr);
+  if (AGODA_HUBITAT_R1_R4_AC_IDS.has(idNum)) {
+    const clean = String(dateStr || '').slice(0, 10);
+    return clean > '2027-05-31';
+  }
   return false;
 }
 
@@ -889,6 +904,10 @@ export function isRangeForbiddenToOpenForRateId(rateId: number, dateFrom: string
     const cleanTo = String(dateTo || cleanFrom).slice(0, 10);
     if (!cleanFrom || !cleanTo) return true;
     return cleanFrom < '2026-12-16' || cleanTo > '2027-03-31';
+  }
+  if (AGODA_HUBITAT_R1_R4_AC_IDS.has(idNum)) {
+    const cleanTo = String(dateTo || dateFrom || '').slice(0, 10);
+    return !cleanTo || cleanTo > '2027-05-31';
   }
   return false;
 }

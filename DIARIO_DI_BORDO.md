@@ -3,6 +3,24 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [11/12/2026 - ORE 13:15] · FIX SUONERIA KITCHEN MONITOR SU AGGIUNTE ORDINE AL TAVOLO (MULTI-DISPOSITIVO)
+- **Cosa abbiamo fatto:**
+  1. 🔔 **Ri-armo automatico suoneria da qualsiasi dispositivo ([KitchenTabletKDS.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/pizza/components/KitchenTabletKDS.tsx))**: Aggiunte le funzioni `buildOrderAlertSignature` e `shouldReArmOrderAlert` più un controllo automatico su `orders` (Realtime `UPDATE` e `fetchOrders()`). Quando un tavolo già accettato (o silenziato/minimizzato nel dock) aggiunge una nuova pizza (anche identica con quantità aumentata) dal telefono del cliente, il Kitchen Monitor rimuove subito l'ordine da `acknowledgedOrderIds` e `minimizedTableOrderIds`, facendo ripartire la sirena immediatamente. Salvata la firma in `localStorage` (`kitchen_acknowledged_meta`) per resistere anche a stand-by o ricarica del tablet senza falsi allarmi.
+  2. 📡 **Ricezione sicura `UPDATE` Realtime ([usePizzaAdminStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/pizza/store/usePizzaAdminStore.ts))**: Se un evento `UPDATE` di Supabase Realtime riporta a `'new'`/`'received'` un ordine non ancora presente nella lista locale, ora viene aggiunto in testa invece di essere ignorato.
+- **Verifica:** `npx tsc --noEmit` (`0` errori, exit code `0`) + test simulato Node.js sui 5 scenari critici (`5/5` superati).
+- **Stato:** 🟢 **PRONTO IN LOCALE SU `staging`** — Eseguire **`MARKDOWN-WEBSITE`** quando vuoi pubblicarlo online sul tablet della cucina.
+
+---
+
+### 📅 [10/12/2026 - ORE 11:52] · APERTURA SELETTIVA AGODA (`AGD AC-7d` & `AGD AC-14d`) PER `Room 1–4` SU `366879`
+- **Cosa abbiamo fatto:**
+  1. 🛡️ **Autorizzazione Firewall AC per Room 1–4 ([octorate-catalog.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-catalog.ts))**: Aggiunto `AGODA_HUBITAT_R1_R4_AC_IDS` (`971333, 971334, 971342, 971343, 971351, 971352, 971360, 971361`) ed escluso da `AGODA_NON_BUNGALOW_AC_IDS` e `PERMANENTLY_CLOSED_AC_RATE_IDS`, così `resort-sentinel.ts` non richiude le 8 tariffe Agoda alle 07:45 TH. Tutte le altre tariffe AC e le altre camere restano sigillate.
+  2. 🟢 **Apertura LIVE su Octorate (`366879`) fino al 31 Maggio 2027**: Inviato bulk update (`stopSells: false`, `closed: false`, `closedArrival: false`, `closedDeparture: false`) dal `2026-12-10` al `2027-05-31` e chiusura Stop Sell (`2027-06-01 .. 2027-12-31`) per tutte e 8 le tariffe `R1–R4 AGD AC-7d / AGD AC-14d` (blocco `> 2027-05-31` anche in [octorate-catalog.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-catalog.ts)). Verificato live su Octorate: aperto fino al `31 Maggio 2027` (`7/7` a fine Maggio) e chiuso dal `1° Giugno 2027` (`SS=10/10`).
+- **Verifica:** `npm run api:check` + `npm run test:booking` (`108/108` test superati, `0` fallimenti) + verifica LIVE GET su Octorate.
+- **Stato:** 🟢 **ATTIVO LIVE SU OCTORATE** — Modifica catalogo in locale su `staging` (eseguire `MARKDOWN-WEBSITE` per mettere in produzione la protezione `octorate-catalog.ts` contro Sentinel).
+
+---
+
 ### 📅 [08/12/2026 - ORE 21:48] · FIX ARCHIVIO STORICO TABLET: AUTO-RICARICA AL CAMBIO PERIODO, DEFAULT 7 GIORNI & FUSO BANGKOK
 - **Cosa abbiamo fatto:**
   1. 🔄 **Auto-caricamento immediato al cambio periodo ([PizzaOrderHistoryModal.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/pizza/components/PizzaOrderHistoryModal.tsx))**: Cambiando **Periodo Rapido** (`Oggi`, `Ieri`, `Ultimi 7 Giorni`, `Questo Mese`, `Mese Scorso`, `Tutto lo Storico`), la lista ora interroga subito Supabase invece di rimanere ferma sui dati precedenti.
