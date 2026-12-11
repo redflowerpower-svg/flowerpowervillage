@@ -5,8 +5,10 @@ import { generateConfirmationPDF, sendConfirmationEmail } from "../_helpers/book
 import { executeAutoShieldForReservation } from "../_helpers/octorate-auto-shield.js";
 import {
   getPendingBookingAsync,
-  updatePendingBookingStatusAsync
+  updatePendingBookingStatusAsync,
+  PendingBookingRecord
 } from "../_helpers/pending-bookings.js";
+import { backupBookingToGoogleDrive, backupBookingPdfToGoogleDrive } from "../_helpers/booking-drive-backup.js";
 import { resolveOctorateBookingTarget } from "../_helpers/octorate-booking-target.js";
 import { mirrorReservationToStandby } from "../_helpers/octorate-jungle-mirror.js";
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
@@ -233,7 +235,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
     }
 
     if (isKsher && sb) {
-      await updatePendingBookingStatusAsync(
+      const blockedRecord = await updatePendingBookingStatusAsync(
         sessionId,
         {
           status: "overbooking_blocked",
@@ -243,6 +245,9 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         },
         sb
       );
+      if (blockedRecord) {
+        await backupBookingToGoogleDrive(blockedRecord, sb).catch(() => null);
+      }
     }
 
     return {
@@ -527,7 +532,40 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
     console.error("[Verify API] Octorate reservation error:", octErr);
   }
 
-  // 2. CRITICAL ALERT ON TELEGRAM IF OCTORATE FAILED (Prevents silent overbooking!)
+  // 2. PERSIST STATUS + BACKUP TO GOOGLE DRIVE + CRITICAL TELEGRAM ALERT IF OCTORATE FAILED
+  let savedBookingRecord: PendingBookingRecord | null = null;
+  if (sb) {
+    const statusPatch: Partial<PendingBookingRecord> = {
+      gateway: gateway || (isKsher ? "ksher" : "stripe"),
+      status: octorateReservationId ? "confirmed" : "octorate_failed",
+      octorateReservationId,
+      octorateStructureId: target.structureId,
+      octorateError,
+      accommodationId: Number(accommodationId),
+      accommodationName: target.roomName || accommodationName || "",
+      checkIn,
+      checkOut,
+      nights: Number(nights || metadata?.nights || 1),
+      guests: Number(guests || 1),
+      guestName,
+      guestEmail,
+      guestPhone,
+      extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
+      extraAC: extraAC === true || extraAC === "true",
+      grandTotal: finalTotalAmt,
+      depositAmount: depositPaidAmt,
+      balanceDue: balanceDueAmt,
+      promoCode: promoCodeVal,
+      discountAmount: discountAmountVal,
+      lang: metadata?.lang || "EN"
+    };
+    savedBookingRecord = await updatePendingBookingStatusAsync(sessionId, statusPatch, sb);
+  }
+
+  const driveBackupRes = savedBookingRecord
+    ? await backupBookingToGoogleDrive(savedBookingRecord, sb).catch(() => null)
+    : null;
+
   if (!octorateReservationId && octorateError) {
     try {
       const alertLines = [
@@ -542,37 +580,13 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         `📅 <b>Soggiorno:</b> ${checkIn} → ${checkOut}`,
         `💰 <b>Totale:</b> ${finalTotalAmt.toLocaleString("en")} ฿ | <b>Caparra Pagata:</b> ${depositPaidAmt.toLocaleString("en")} ฿ | <b>Saldo:</b> ${balanceDueAmt.toLocaleString("en")} ฿`,
         `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${isKsher ? "Ksher" : "Stripe"})`,
-        `❌ <b>Errore Octorate:</b> <code>${String(octorateError).slice(0, 300)}</code>`
+        `❌ <b>Errore Octorate:</b> <code>${String(octorateError).slice(0, 300)}</code>`,
+        ...(driveBackupRes?.folderUrl ? [`📁 <b>Backup Google Drive:</b> ${driveBackupRes.folderUrl}`] : [])
       ];
       await sendDepartmentTelegramMessage("village", alertLines.join("\n"), { topic: "ALERTS_OVERBOOKING", isCritical: true });
     } catch (tgErr) {
       console.error("[Verify API] Failed to send critical Telegram alert:", tgErr);
     }
-  }
-
-  // 3. Persist final status to Supabase BEFORE/AFTER email so webhook & redirect stay idempotent
-  if (isKsher && sb) {
-    await updatePendingBookingStatusAsync(
-      sessionId,
-      {
-        status: octorateReservationId ? "confirmed" : "octorate_failed",
-        octorateReservationId,
-        octorateStructureId: target.structureId,
-        octorateError,
-        accommodationId: Number(accommodationId),
-        accommodationName: target.roomName || accommodationName || "",
-        checkIn,
-        checkOut,
-        guests: Number(guests || 1),
-        guestName,
-        guestEmail,
-        guestPhone,
-        grandTotal: finalTotalAmt,
-        depositAmount: depositPaidAmt,
-        balanceDue: balanceDueAmt
-      },
-      sb
-    );
   }
 
   // 4. Generate Confirmation PDF and Send Confirmation Email
@@ -600,11 +614,37 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       };
 
       const pdfBuffer = await generateConfirmationPDF(fullMetadata, octorateReservationId, websiteUrl);
+      const pdfBackupRecord: PendingBookingRecord = savedBookingRecord || {
+        sessionId,
+        gateway: gateway || (isKsher ? "ksher" : "stripe"),
+        accommodationId: Number(accommodationId),
+        accommodationName: target.roomName || accommodationName || "",
+        checkIn,
+        checkOut,
+        nights: Number(nights || metadata?.nights || 1),
+        guests: Number(guests || 1),
+        guestName,
+        guestEmail,
+        guestPhone,
+        extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
+        extraAC: extraAC === true || extraAC === "true",
+        grandTotal: finalTotalAmt,
+        depositAmount: depositPaidAmt,
+        balanceDue: balanceDueAmt,
+        status: octorateReservationId ? "confirmed" : "octorate_failed",
+        octorateReservationId,
+        createdAt: Date.now()
+      };
+      await backupBookingPdfToGoogleDrive(pdfBackupRecord, pdfBuffer).catch(() => null);
       await sendConfirmationEmail(fullMetadata, octorateReservationId, pdfBuffer, websiteUrl);
 
-      if (isKsher && sb) {
-        await updatePendingBookingStatusAsync(sessionId, { emailSent: true }, sb);
-      } else if (!isKsher) {
+      if (sb) {
+        const emailUpdated = await updatePendingBookingStatusAsync(sessionId, { emailSent: true }, sb);
+        if (emailUpdated) {
+          await backupBookingToGoogleDrive(emailUpdated, sb).catch(() => null);
+        }
+      }
+      if (!isKsher) {
         console.log(`[Verify API] Updating Stripe Checkout Session ${sessionId} metadata...`);
         await stripe.checkout.sessions.update(sessionId, {
           metadata: {

@@ -41,7 +41,7 @@ import { handleCampaignTranslate } from "./_handlers/campaign-translate.js";
 import { handleWineCollection } from "./_handlers/wine-collection.js";
 import { handleDocumentReader } from "./_handlers/reader.js";
 import { handleDocumentsApi } from "./_handlers/documents-api.js";
-import { handlePaymentsAdmin } from "./_handlers/payments-admin.js";
+import { handlePaymentsAdmin, handleKsherWebhook } from "./_handlers/payments-admin.js";
 import { handlePizzaServiceStatus } from "./_handlers/pizza-service-status.js";
 import {
   handleOmiseCharge,
@@ -72,6 +72,13 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ status: "Webhook Ready" });
     }
     return handleOctorateWebhook(req, res);
+  }
+
+  if (req.url?.includes('webhooks/ksher') || req.url?.includes('ksher-webhook')) {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      return res.status(200).json({ status: "Ksher Webhook Ready" });
+    }
+    return handleKsherWebhook(req, res);
   }
 
   // Extract path from req.url or req.query.route with failsafe decoding and normalization
