@@ -174,7 +174,10 @@ export default function PrivateOfferPage() {
   const balanceDue = offer.totalAmount - offer.depositAmount;
   const processingRate = paymentMethod === "ksher" ? 0.04 : paymentMethod === "paypal" ? 0.10 : 0;
   const payableDeposit = Math.round(offer.depositAmount * (1 + processingRate));
-  const photos = roomInfo?.images?.length ? roomInfo.images : [];
+  const photos = Array.isArray(roomInfo?.images) && roomInfo.images.length ? roomInfo.images : [];
+  const featureList = Array.isArray(roomInfo?.features) && roomInfo.features.length
+    ? roomInfo.features
+    : ["Private Desk", "Private Balcony", "Hot Shower", "High-Speed WiFi"];
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -316,7 +319,7 @@ export default function PrivateOfferPage() {
                     <BedDouble className="w-3.5 h-3.5 text-[#2d4a3e]" /> {roomInfo.beds}
                   </span>
                 )}
-                {(roomInfo?.features || ["Private Desk", "Private Balcony", "Hot Shower", "High-Speed WiFi"]).map(
+                {featureList.map(
                   (feat) => (
                     <span
                       key={feat}
