@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [12/12/2026 - ORE 09:55] · FIX CRITICO ANTI-CANCELLAZIONE "ZOMBIE MIRROR" & CONFERME PDF/EMAIL MULTI-ALLOGGIO
+- **Cosa abbiamo fatto:**
+  1. 🛡️ **Blocco Cancellazione "Zombie Mirror" ([octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: Risolto il bug per cui il webhook di un vecchio specchio già cancellato e sostituito (`#130909324` → sostituito da `#130909683`), non trovando più la riga `mirror_target_*` in `telegram_config`, faceva scattare `mirrorRowAgeMs = Infinity` e risaliva via `refer` (`MIRROR-130909300`) cancellando la prenotazione reale madre (`#130909300` *Heller Katherine*). Aggiunto doppio blocco di sicurezza: (a) in `octorate-webhook.ts` la propagazione cancellazione da specchio è consentita solo se `knownMirrorRow` esiste attivamente in `telegram_config`; (b) in `syncManualMirrorEditToCounterpart` verifica sempre lo specchio canonico `mirror_res_*` e blocca qualsiasi cancellazione da specchi non mappati o sostituiti (`hasActiveReverseMapping`). Ripristinata live `#130909300` (`MN2XI8`) a `CONFIRMED`.
+  2. 📄 **Conferme Email/PDF Combinate Multi-Alloggio & Pagamento Cash All'Arrivo ([booking-confirmation.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/booking-confirmation.ts))**: Aggiunto supporto `accommodations[]` per ricevute combinate multi-camera, distinzione `Adulti + Bambini`, gestione `depositPaid === 0` senza fallback al 30%, e rimozione definitiva di `100 Mbps WiFi` e `Shared Kitchen` da tutte le stanze/lodge di Hubitat Guesthouse.
+- **Verifica:** `npx tsc --noEmit` (`0` errori), inviate conferme ufficiali a *Heller Katherine* (`MN2XI8 + IP3LD4`, `22.259 THB`) e *Ben Licence* (`CL5K05`, `11.830 THB`), e verificata live `#130909300` ripristinata `CONFIRMED`.
+- **Stato:** 🟢 **PRONTO IN LOCALE SU `staging`** — Eseguire **`MARKDOWN-STAGING`** / **`MARKDOWN-WEBSITE`** per mettere subito in produzione la protezione anti-zombie-mirror.
+
+---
+
 ### 📅 [11/12/2026 - ORE 15:20] · BLINDATURA WEBHOOK KSHER, RICONCILIAZIONE AUTO & REGISTRO PERMANENTE GOOGLE DRIVE
 - **Cosa abbiamo fatto:**
   1. 🛡️ **Webhook Ksher Blindato con URL Pulito ([payments-admin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/payments-admin.ts), [api/[...route].ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/%5B...route%5D.ts), [checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts))**: Aggiunta rotta pulita `/api/ksher-webhook` (e `/api/webhooks/ksher`), aggiornato `mch_notify_url` al checkout e introdotto il parser multi-formato `extractKsherOrderNo` (supporta JSON oggetto, stringa grezza, `data` serializzato, `mch_order_no`, `mch_code`, `order_no`).

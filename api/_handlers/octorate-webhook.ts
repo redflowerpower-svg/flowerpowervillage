@@ -488,8 +488,10 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             pStatus === 'REJECTED' ||
             upperEventType.includes('CANCEL');
 
+          const canPropagateCancel = !isMirrorCancelled || Boolean(knownMirrorRow);
           const shouldPropagateMirrorEdit =
             isEditOrCancelEvent &&
+            canPropagateCancel &&
             mirrorRowAgeMs >= 45000 &&
             (isMirrorCancelled || mUpdateMs === 0 || mCreateMs === 0 || mUpdateMs > mCreateMs + 5000);
 
