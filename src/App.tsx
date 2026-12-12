@@ -6,6 +6,7 @@ const PizzaSite = lazy(() => import('./pages/PizzaSite'));
 const AccommodationDetailPage = lazy(() => import('./pages/AccommodationDetailPage'));
 const VillageWineListPage = lazy(() => import('./pages/VillageWineListPage'));
 const ResortPublicCalendarPage = lazy(() => import('./pages/ResortPublicCalendarPage'));
+const PrivateOfferPage = lazy(() => import('./booking/pages/PrivateOfferPage'));
 import { ACCOMMODATION_IDENTITIES } from './booking/resort/config/accommodations';
 
 // ⚡ Lazy-loaded Staff, Backoffice and Isolated Heavy Studios (Preserves Public Mobile Web Speed)
@@ -255,6 +256,8 @@ function App() {
           <Route path="/village/boats" element={<Navigate to="/ferry" replace />} />
           <Route path="/village/directions" element={<Navigate to="/village/how-to-get-here" replace />} />
           <Route path="/village/how-to-get-here" element={<VillageSite />} />
+          <Route path="/village/offer/:token" element={<PrivateOfferPage />} />
+          <Route path="/offer/:token" element={<PrivateOfferPage />} />
           <Route path="/village/*" element={<VillageSite />} />
           <Route path="/pizza/*" element={<PizzaSite />} />
           <Route path="/order" element={<PizzaSite />} />

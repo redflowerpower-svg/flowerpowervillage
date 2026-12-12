@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   AGODA_BUNGALOW_AC_IDS,
+  AGODA_HUBITAT_R1_R4_AC_IDS,
   PERMANENTLY_CLOSED_AC_RATE_IDS,
   REAL_AIRBNB_AC_RATE_IDS,
   REAL_PRODUCTS_BY_PLAN,
@@ -61,19 +62,26 @@ describe("Firewall & Blindatura Permanente Pacchetti AC (FPV / Jungle / Hubitat)
     }
   });
 
-  it("blocca apertura su piani AC permanenti su qualsiasi data e sui 6 Agoda Bungalow AC fuori High Season", () => {
+  it("blocca apertura su piani AC permanenti (inclusi Bungalow Agoda) e autorizza solo Room 1-4 AGD AC fino al 31 Maggio", () => {
     // Permanenti sempre vietati
     assert.equal(isRateIdForbiddenToOpenOnDate(916818, "2026-12-02"), true);
     assert.equal(isRateIdForbiddenToOpenOnDate(916402, "2027-01-15"), true);
     assert.equal(isRateIdForbiddenToOpenOnDate(916114, "2027-04-10"), true);
     assert.equal(isRateIdForbiddenToOpenOnDate(421505, "2027-02-01"), true);
 
-    // 6 Agoda Bungalow AC: aperti solo 2026-12-16 .. 2027-03-31
+    // Bungalow Agoda AC (921878, 921880, 921882): ora sempre vietati su qualsiasi data
     assert.equal(isRateIdForbiddenToOpenOnDate(921878, "2026-12-15"), true);
-    assert.equal(isRateIdForbiddenToOpenOnDate(921878, "2026-12-16"), false);
-    assert.equal(isRateIdForbiddenToOpenOnDate(921880, "2027-02-15"), false);
-    assert.equal(isRateIdForbiddenToOpenOnDate(921882, "2027-03-31"), false);
+    assert.equal(isRateIdForbiddenToOpenOnDate(921878, "2026-12-16"), true);
+    assert.equal(isRateIdForbiddenToOpenOnDate(921880, "2027-02-15"), true);
+    assert.equal(isRateIdForbiddenToOpenOnDate(921882, "2027-03-31"), true);
     assert.equal(isRateIdForbiddenToOpenOnDate(921882, "2027-04-01"), true);
+
+    // Uniche 8 tariffe Agoda AC autorizzate: Room 1-4 (fino al 2027-05-31)
+    assert.equal(AGODA_HUBITAT_R1_R4_AC_IDS.has(971333), true);
+    assert.equal(isRateIdForbiddenToOpenOnDate(971333, "2026-12-16"), false);
+    assert.equal(isRateIdForbiddenToOpenOnDate(971342, "2027-02-15"), false);
+    assert.equal(isRateIdForbiddenToOpenOnDate(971333, "2027-05-31"), false);
+    assert.equal(isRateIdForbiddenToOpenOnDate(971333, "2027-06-01"), true);
 
     // Piani Fan normali e Fake Bungalows di test restano liberi
     assert.equal(isRateIdForbiddenToOpenOnDate(REAL_PRODUCTS_BY_PLAN.be[0], "2027-01-15"), false);
@@ -106,7 +114,17 @@ describe("Firewall & Blindatura Permanente Pacchetti AC (FPV / Jungle / Hubitat)
     ]);
     assert.equal(blockedAgodaOutOfSeason.ok, false);
 
-    // Consentiti: chiusura totale su AC e apertura su piani Fan / Agoda Bungalow in High Season
+    const blockedR1PostMay = validateRestrictionWritePayload([
+      {
+        room: 971333,
+        dateFrom: "2027-06-01",
+        dateTo: "2027-06-10",
+        values: { stopSells: false, closed: false },
+      },
+    ]);
+    assert.equal(blockedR1PostMay.ok, false);
+
+    // Consentiti: chiusura totale su AC e apertura su piani Fan / Room 1-4 AGD AC fino al 31 Maggio
     const allowedRes = validateRestrictionWritePayload([
       {
         room: 916818,
@@ -115,9 +133,9 @@ describe("Firewall & Blindatura Permanente Pacchetti AC (FPV / Jungle / Hubitat)
         values: buildAcHardCloseValues(),
       },
       {
-        room: 921880,
+        room: 971333,
         dateFrom: "2026-12-16",
-        dateTo: "2027-03-31",
+        dateTo: "2027-05-31",
         values: { stopSells: false, closed: false },
       },
       {

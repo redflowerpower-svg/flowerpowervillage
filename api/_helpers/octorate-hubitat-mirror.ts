@@ -165,21 +165,21 @@ export async function getActiveHubitatSourceWithMeta(supabaseAdmin: any): Promis
   activeSource: HubitatSourceStructureId;
   switchedAtMs: number | null;
 }> {
-  if (!supabaseAdmin) return { activeSource: '619403', switchedAtMs: null };
+  if (!supabaseAdmin) return { activeSource: '366879', switchedAtMs: null };
   try {
     const { data } = await supabaseAdmin
       .from('telegram_config')
       .select('bot_token, updated_at')
       .eq('id', ACTIVE_HUBITAT_SOURCE_CONFIG_ID)
       .maybeSingle();
-    const activeSource: HubitatSourceStructureId = data?.bot_token === '366879' ? '366879' : '619403';
+    const activeSource: HubitatSourceStructureId = data?.bot_token === '619403' ? '619403' : '366879';
     const parsedMs = data?.updated_at ? Date.parse(String(data.updated_at)) : NaN;
     return {
       activeSource,
       switchedAtMs: Number.isNaN(parsedMs) ? null : parsedMs
     };
   } catch {
-    return { activeSource: '619403', switchedAtMs: null };
+    return { activeSource: '366879', switchedAtMs: null };
   }
 }
 
@@ -557,6 +557,9 @@ export async function lockHubitatStandbyStructure(params: {
   };
 
   const rateIds = getHubitatTwinRateIds(standbyStructureId);
+  const motherIdSet = new Set(
+    HUBITAT_TWIN_ROOMS.map(r => (standbyStructureId === '619403' ? r.hubitatMotherId : r.fpvMotherId))
+  );
   const closedValues = {
     stopSells: true,
     closed: true,
@@ -571,8 +574,9 @@ export async function lockHubitatStandbyStructure(params: {
       : [{ dateFrom, dateTo }];
 
   for (const roomId of rateIds) {
+    const values = motherIdSet.has(roomId) ? { availability: 0, ...closedValues } : closedValues;
     for (const seg of closedRanges) {
-      bulkItems.push({ room: roomId, dateFrom: seg.dateFrom, dateTo: seg.dateTo, values: closedValues });
+      bulkItems.push({ room: roomId, dateFrom: seg.dateFrom, dateTo: seg.dateTo, values });
     }
   }
 
@@ -686,12 +690,14 @@ export async function reconcileHubitatTwinReservations(
     '619403': hubRows
   };
 
+  const masterStruct = await getActiveHubitatSource(supabaseAdmin);
+
   let checked = 0;
   let created = 0;
   let updated = 0;
   let skipped = 0;
 
-  for (const srcStruct of ['366879', '619403'] as HubitatSourceStructureId[]) {
+  for (const srcStruct of [masterStruct] as HubitatSourceStructureId[]) {
     const targetStruct: HubitatSourceStructureId = srcStruct === '366879' ? '619403' : '366879';
     const targetRows = byStruct[targetStruct];
 
@@ -866,7 +872,7 @@ export async function syncActiveToStandbyHubitatCalendar(params: {
               values: {
                 price: effectivePrice,
                 ...(d.minstay > 0 ? { minstay: isKeepAliveJuly ? Math.max(STANDBY_KEEPALIVE_MIN_STAY, d.minstay) : d.minstay } : {}),
-                ...(isKeepAliveJuly ? {} : { stopSells: true, closed: true, closedArrival: true, closedDeparture: true })
+                ...(isKeepAliveJuly ? {} : { availability: 0, stopSells: true, closed: true, closedArrival: true, closedDeparture: true })
               }
             });
           }

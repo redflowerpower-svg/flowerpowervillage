@@ -3,6 +3,27 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [12/12/2026 - ORE 22:15] · SISTEMA LINK PRENOTAZIONE PRIVATA (`/village/offer/:token`) & OFFERTA ANDREA MITTAG
+- **Cosa abbiamo fatto:**
+  1. 🎟️ **Infrastruttura Offerte Private Monouso**: Creata la migrazione [20261212000000_create_private_booking_offers.sql](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/supabase/migrations/20261212000000_create_private_booking_offers.sql), il helper [private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts) e l'endpoint [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts) registrato in [[...route].ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/%5B...route%5D.ts).
+  2. 💳 **Integrazione Checkout & Bypass Controllato**: Aggiornati [checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts), [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts) e [pending-bookings.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/pending-bookings.ts) per applicare le tariffe server-side dell'offerta privata, bypassare il blocco disponibilità quando sostituisce una prenotazione esistente (`replaces_octorate_id`) e marcare il link come `redeemed` a pagamento confermato.
+  3. 🖥️ **Pagina Dedicata Ospite**: Creata [PrivateOfferPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/booking/pages/PrivateOfferPage.tsx) su `/village/offer/:token` e `/offer/:token` ([App.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/App.tsx)) con galleria camera, riepilogo trasparente e checkout diretto Ksher/PayPal.
+  4. 🔗 **Offerta Generata per Andrea MITTAG**: Creato su Supabase il link privato per `Room 4` (`06/01/2027 → 11/01/2027`, 5 notti, `1.521 THB/notte` + 4 colazioni a `150 THB` = `10.605 THB`, deposito `3.182 THB`, email conferma `andinomine@hotmail.com`).
+- **Verifica:** `npx tsc --noEmit` superato con 0 errori.
+- **Stato:** 🟡 **PRONTO SU `staging`** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare la nuova rotta in produzione prima di inviare il link al cliente.
+
+---
+
+### 📅 [12/12/2026 - ORE 11:50] · AUDIT 3 OVERBOOKING HUBITAT/FPV, SIGILLO `availability: 0` SU `619403` & POLICY AGODA SOLO `Room 1–4 AC`
+- **Cosa abbiamo fatto:**
+  1. 🔍 **Diagnosi 3 Overbooking (8–11 Dicembre su Room 1 & Room 2)**: Rilevato che **Agoda (`1602955`)** era ancora mappata su **Hubitat (`619403`)** dove le date libere avevano `availability: 1` (solo `stopSells: true`), mentre **Booking.com** era su **Flower Power Village (`366879`)** e il mirror era rimasto bloccato fino alle 10:10 di oggi.
+  2. 🔒 **Sigillo Live `availability: 0` + `stopSells: true` su Tutte le 91 Tariffe di Hubitat (`619403`)**: Azzerate e sigillate live tutte le 91 tariffe su `2026-12-12..2027-06-30` e `2027-08-01..2027-12-31` (preservando solo il Keep-Alive di Luglio, senza disabilitare i canali OTA) e blindato [octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts) affinché la chiusura standby invii sempre `availability: 0` sulle Madri.
+  3. 🎯 **Policy Agoda Esclusiva `Room 1–4 AGD AC` fino al 31 Maggio 2027**: Chiuse live su `366879` tutte le 28 tariffe Agoda non-Room-1-4 (inclusi i 4 Fake Bungalow `932250/932251/932263/932264` che risultavano aperti e i 6 Bungalow `921878–921883`), aggiornato il firewall permanente in [octorate-catalog.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-catalog.ts) e adeguati i test in [ac-closure-firewall.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/ac-closure-firewall.contract.test.ts).
+- **Verifica:** Audit live completo su `619403` (`91/91` tariffe sigillate) e `366879` (`8/36` tariffe Agoda aperte fino al `31/05/2027`, `28/36` chiuse `0/186`) + `npx tsc --noEmit` (`0` errori) + `npm run test:booking` (`108/108` passati).
+- **Stato:** 🟢 **ATTIVO LIVE SU OCTORATE & PRONTO SU `staging`** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare in produzione il firewall `octorate-catalog.ts` e la blindatura `octorate-hubitat-mirror.ts`.
+
+---
+
 ### 📅 [12/12/2026 - ORE 10:42] · SBLOCCO DEPLOY VERCEL HOBBY & SPOSTAMENTO CRON KSHER 15 MIN SU GITHUB ACTIONS
 - **Cosa abbiamo fatto:**
   1. 🛠️ **Sblocco Deploy su Vercel Hobby ([vercel.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/vercel.json))**: Rimosso il cron `*/15 * * * *` (`/api/payments-admin?action=ksher-reconcile-pending`) da `vercel.json`, mantenendo i 3 cron giornalieri/mensili compatibili con il piano Vercel Hobby.
