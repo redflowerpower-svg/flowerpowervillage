@@ -278,12 +278,17 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             });
           }
         }
-        const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${dedupCategory}`, 60);
+        const isModifyEvent =
+          upperEventType.includes('CHANGE') ||
+          upperEventType.includes('MODIF') ||
+          upperEventType.includes('UPDATE');
+        const coalescingSeconds = isModifyEvent ? 5 : 60;
+        const isDup = await isDuplicateWebhookEvent(supabaseAdmin, `${earlyTargetResId}_${dedupCategory}`, coalescingSeconds);
         if (isDup) {
-          console.log(`[OCTORATE WEBHOOK 24/7] Coalescing 60s: duplicato #${earlyTargetResId} (${eventType} -> ${dedupCategory}) ignorato -> 0 chiamate Octorate.`);
+          console.log(`[OCTORATE WEBHOOK 24/7] Coalescing ${coalescingSeconds}s: duplicato #${earlyTargetResId} (${eventType} -> ${dedupCategory}) ignorato -> 0 chiamate Octorate.`);
           return res.status(200).json({
             received: true,
-            skipped: 'duplicate_within_60s_coalescing',
+            skipped: `duplicate_within_${coalescingSeconds}s_coalescing`,
             reservationId: String(earlyTargetResId),
             eventType,
             timestamp: new Date().toISOString()

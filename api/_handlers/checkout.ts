@@ -8,6 +8,7 @@ import { getPayPalCredentials, getPayPalAccessToken } from "../_helpers/paypal.j
 import { savePendingBookingAsync, PendingBookingRecord } from "../_helpers/pending-bookings.js";
 import { backupBookingToGoogleDrive } from "../_helpers/booking-drive-backup.js";
 import { verifyLiveAvailabilityForCheckout } from "../_helpers/octorate-availability-guard.js";
+import { getPrivateOffer, PrivateBookingOffer } from "../_helpers/private-offers.js";
 import { createClient } from "@supabase/supabase-js";
 
 function getSupabaseClient() {
@@ -162,7 +163,8 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
       origin,
       promoCode,
       discountType,
-      discountValue
+      discountValue,
+      offerToken
     } = req.body;
 
     if (!accommodationId || !checkIn || !checkOut || !guestName || !guestEmail || !guestPhone) {
@@ -235,7 +237,20 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
 
     const supabase = getSupabaseClient();
 
-    if (!isSimulatedTest) {
+    // 🎟️ PRIVATE OFFER OVERRIDE (Authoritative server-side rates + controlled availability bypass)
+    let activePrivateOffer: PrivateBookingOffer | null = null;
+    if (offerToken) {
+      activePrivateOffer = await getPrivateOffer(String(offerToken), supabase);
+      if (!activePrivateOffer) {
+        return res.status(404).json({ error: "Private offer not found." });
+      }
+      const isExpired = activePrivateOffer.expiresAt && new Date(activePrivateOffer.expiresAt).getTime() < Date.now();
+      if (activePrivateOffer.status !== "active" || isExpired) {
+        return res.status(410).json({ error: "This private offer has already been used or expired." });
+      }
+    }
+
+    if (!isSimulatedTest && !activePrivateOffer?.replacesOctorateId) {
       const guard = await verifyLiveAvailabilityForCheckout({
         accommodationId,
         roomNameHint: room.name,
@@ -304,10 +319,16 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
     const totalACPrice = (isAcRequested && acConfig.available) ? (acConfig.pricePerNightTotal * nights) : 0;
 
     // Total accommodation base price
-    const grandTotal = discountedRoomAndGuestsTotal + totalBreakfastPrice + totalACPrice;
+    let grandTotal = discountedRoomAndGuestsTotal + totalBreakfastPrice + totalACPrice;
 
     // Base Deposit (30%)
-    const baseDepositAmount = Math.round(grandTotal * 0.30);
+    let baseDepositAmount = Math.round(grandTotal * 0.30);
+
+    if (activePrivateOffer) {
+      grandTotal = activePrivateOffer.totalAmount;
+      baseDepositAmount = activePrivateOffer.depositAmount;
+    }
+
     const balanceDue = grandTotal - baseDepositAmount;
 
     // Selected payment method normalization
@@ -402,6 +423,8 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
           discountType: discountType || null,
           discountValue: discountValue || null,
           discountAmount: promoDiscountAmount || directDiscountAmount || 0,
+          offerToken: activePrivateOffer?.token || null,
+          replacesOctorateId: activePrivateOffer?.replacesOctorateId || null,
           lang: lang || 'EN',
           origin: cleanOrigin,
           status: 'pending',

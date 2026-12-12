@@ -31,6 +31,8 @@ export interface PendingBookingRecord {
   discountType?: string | null;
   discountValue?: string | number | null;
   discountAmount?: number;
+  offerToken?: string | null;
+  replacesOctorateId?: string | null;
   lang?: string;
   origin?: string;
   status?: 'pending' | 'processing' | 'confirmed' | 'octorate_failed' | 'overbooking_blocked' | 'expired';

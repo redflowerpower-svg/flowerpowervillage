@@ -772,14 +772,10 @@ export const FAKE_BUNGALOW_MOTHER_IDS = [649669, 921799] as const;
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
- * Uniche 6 tariffe AC ammesse (esclusivamente Agoda Bungalows in High Season 16 Dic - 31 Mar):
- * Yellow AGD AC-7d/14d, Red AGD AC-7d/14d, Green AGD AC-7d/14d.
+ * Bungalow Agoda AC disabilitati per direttiva: su Agoda restano aperte esclusivamente
+ * le 8 tariffe AC di Room 1–4 (`AGODA_HUBITAT_R1_R4_AC_IDS`) fino al 2027-05-31.
  */
-export const AGODA_BUNGALOW_AC_IDS = new Set<number>([
-  921878, 921879, // Yellow AGD AC-7d, Yellow AGD AC-14d
-  921880, 921881, // Red AGD AC-7d, Red AGD AC-14d
-  921882, 921883  // Green AGD AC-7d, Green AGD AC-14d
-]);
+export const AGODA_BUNGALOW_AC_IDS = new Set<number>([]);
 
 /**
  * Tariffe Agoda AC autorizzate su FPV (366879) per Room 1, Room 2, Room 3 e Room 4.
@@ -796,6 +792,8 @@ export const AGODA_NON_BUNGALOW_AC_IDS: number[] = Array.from(
   new Set([
     ...(REAL_PRODUCTS_BY_PLAN.agd_ac_7d || []),
     ...(REAL_PRODUCTS_BY_PLAN.agd_ac_14d || []),
+    932250, 932251, // FB1 AGD AC-7d, FB1 AGD AC-14d
+    932263, 932264, // FB2 AGD AC-7d, FB2 AGD AC-14d
     ...JUNGLE_RATE_PAIRS
       .filter(p => p.isClosedAc && /agd/i.test(p.label))
       .flatMap(p => [p.jungleId, p.fpvId]),

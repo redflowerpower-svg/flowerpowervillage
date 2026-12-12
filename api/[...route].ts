@@ -61,6 +61,7 @@ import { handleRanongFlights } from "./_handlers/ranong-flights.js";
 import { handleBookingConcierge } from "./_handlers/booking-concierge.js";
 import { handleSyncKnowledgeFromSheet } from "./_handlers/sync-sheet.js";
 import { handleMetaWebhook } from "./_handlers/meta-webhook.js";
+import { handlePrivateOffer } from "./_handlers/private-offer.js";
 
 async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
   if (req.url?.includes('meta-webhook') || req.url?.includes('webhook/whatsapp')) {
@@ -365,6 +366,10 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
     case 'social/callback':
     case 'tiktok-callback':
       return handleSocialCallback(req, res);
+
+    case 'private-offer':
+    case 'resort/private-offer':
+      return handlePrivateOffer(req, res);
 
     default:
       return res.status(404).json({ error: `Route not found: /api/${cleanPath}` });

@@ -14,6 +14,7 @@ import { mirrorReservationToStandby } from "../_helpers/octorate-jungle-mirror.j
 import { mirrorHubitatReservationToStandby } from "../_helpers/octorate-hubitat-mirror.js";
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { verifyLiveAvailabilityForCheckout } from "../_helpers/octorate-availability-guard.js";
+import { getPrivateOffer, markPrivateOfferRedeemed } from "../_helpers/private-offers.js";
 import { clearOctorateGridCache } from "./octorate.js";
 import * as https from "https";
 
@@ -194,18 +195,28 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
 
   // 1a. 🛡️ BARRIERA 3 (PRE-INSERT RACE CONDITION GATE):
   // Verifica live su Octorate prima di forzare POST /reservation/{structureId}.
-  // Se un'OTA (Booking/Airbnb/Agoda) ha prenotato nei 2 minuti mentre il cliente pagava su Ksher/Stripe,
-  // blocca l'inserimento in overbooking e invia subito un allarme rosso critico allo staff.
-  const preInsertGuard = await verifyLiveAvailabilityForCheckout({
-    accommodationId,
-    roomNameHint: target.roomName || accommodationName || metadata?.roomName || "",
-    checkIn,
-    checkOut,
-    lang: metadata?.lang || "EN",
-    supabaseAdmin: sb,
-    excludeSessionId: sessionId,
-    skipSoftHoldCheck: true
-  });
+  // Bypass controllato SOLO se la prenotazione proviene da un'offerta privata che sostituisce un'occupazione esistente.
+  let skipPreInsertForPrivateOffer = false;
+  if (metadata?.offerToken && sb) {
+    const offer = await getPrivateOffer(String(metadata.offerToken), sb).catch(() => null);
+    if (offer && offer.status === "active" && offer.replacesOctorateId) {
+      skipPreInsertForPrivateOffer = true;
+      console.log(`[Verify API] 🎟️ Controlled availability bypass for private offer ${offer.token} (replacing #${offer.replacesOctorateId})`);
+    }
+  }
+
+  const preInsertGuard = skipPreInsertForPrivateOffer
+    ? { ok: true as const, statusCode: 200 }
+    : await verifyLiveAvailabilityForCheckout({
+        accommodationId,
+        roomNameHint: target.roomName || accommodationName || metadata?.roomName || "",
+        checkIn,
+        checkOut,
+        lang: metadata?.lang || "EN",
+        supabaseAdmin: sb,
+        excludeSessionId: sessionId,
+        skipSoftHoldCheck: true
+      });
 
   if (!preInsertGuard.ok && preInsertGuard.statusCode === 409) {
     const conflictDetail = preInsertGuard.conflictingReservation
@@ -586,6 +597,9 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       lang: metadata?.lang || "EN"
     };
     savedBookingRecord = await updatePendingBookingStatusAsync(sessionId, statusPatch, sb);
+    if (metadata?.offerToken && sb) {
+      await markPrivateOfferRedeemed(String(metadata.offerToken), sessionId, sb);
+    }
   }
 
   const driveBackupRes = savedBookingRecord
