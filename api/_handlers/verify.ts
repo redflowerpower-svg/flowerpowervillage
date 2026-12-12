@@ -11,6 +11,7 @@ import {
 import { backupBookingToGoogleDrive, backupBookingPdfToGoogleDrive } from "../_helpers/booking-drive-backup.js";
 import { resolveOctorateBookingTarget } from "../_helpers/octorate-booking-target.js";
 import { mirrorReservationToStandby } from "../_helpers/octorate-jungle-mirror.js";
+import { mirrorHubitatReservationToStandby } from "../_helpers/octorate-hubitat-mirror.js";
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { verifyLiveAvailabilityForCheckout } from "../_helpers/octorate-availability-guard.js";
 import { clearOctorateGridCache } from "./octorate.js";
@@ -473,7 +474,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
             console.error(`[Verify API] Error registering Octorate payment:`, payErr);
           }
 
-          // 1c. Mirror Jungle reservation to standby structure immediately
+          // 1c. Mirror Jungle or Hubitat reservation to standby structure immediately
           if (target.isJungle) {
             try {
               console.log(`[Verify API] Mirroring Jungle reservation #${octorateReservationId} from ${target.structureId} to standby structure...`);
@@ -498,6 +499,31 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
               });
             } catch (mirrorErr) {
               console.warn("[Verify API] Jungle mirror non-fatal warning:", mirrorErr);
+            }
+          } else if (target.structureId === "366879" || target.structureId === "619403") {
+            try {
+              console.log(`[Verify API] Mirroring Hubitat reservation #${octorateReservationId} from ${target.structureId} to standby structure...`);
+              await mirrorHubitatReservationToStandby({
+                supabaseAdmin: sb,
+                accessToken: currentToken,
+                sourceStructureId: target.structureId,
+                sourceReservationId: octorateReservationId,
+                productId: usedProductId,
+                roomName: target.roomName || accommodationName || "",
+                checkInDate: checkIn,
+                checkOutDate: checkOut,
+                guestName,
+                status: "CONFIRMED",
+                channelId: 233,
+                channelName: isKsher ? "Website Direct (Ksher)" : "Website Direct (Stripe)",
+                totalGross: finalTotalAmt,
+                origPrivateNotes: privateNotes,
+                totalGuest,
+                totalChildren: 0,
+                totalInfants: 0
+              });
+            } catch (hubMirrorErr) {
+              console.warn("[Verify API] Hubitat mirror non-fatal warning:", hubMirrorErr);
             }
           }
 

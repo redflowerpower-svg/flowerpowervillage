@@ -15,6 +15,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { postOctorateCalendarBulkWithRetry } from './octorate-client.js';
 import { octorateFetch } from './octorate-fetch.js';
+import { toThailandDateStr } from './date-formatter.js';
 import {
   HubitatSourceStructureId,
   HubitatTwinRoom,
@@ -258,7 +259,7 @@ export interface HubitatMirrorParams {
  */
 export async function mirrorHubitatReservationToStandby(params: HubitatMirrorParams): Promise<{
   mirrored: boolean;
-  action: 'created' | 'cancelled' | 'skipped';
+  action: 'created' | 'updated' | 'cancelled' | 'skipped';
   targetStructureId?: string;
   targetReservationId?: string;
   reason?: string;
@@ -333,34 +334,7 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
     Accept: 'application/json'
   };
 
-  if (isCancelled) {
-    if (!existingMirrorId) {
-      return { mirrored: false, action: 'skipped', targetStructureId, reason: 'No existing mirror to cancel' };
-    }
-    const delRes = await hubitatMirrorFetch(
-      `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
-      { method: 'DELETE', headers: authHeaders },
-      'hubitat-mirror:cancel',
-      supabaseAdmin
-    ).catch(() => null);
-    if (!delRes || !delRes.ok) {
-      await hubitatMirrorFetch(
-        `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
-        { method: 'PATCH', headers: authHeaders, body: JSON.stringify({ status: 'CANCELLED' }) },
-        'hubitat-mirror:cancel-patch',
-        supabaseAdmin
-      ).catch(() => null);
-    }
-    if (supabaseAdmin) {
-      await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, `hubitat_mirror_target_${existingMirrorId}`]);
-    }
-    return { mirrored: true, action: 'cancelled', targetStructureId, targetReservationId: existingMirrorId };
-  }
-
-  if (existingMirrorId) {
-    return { mirrored: false, action: 'skipped', targetStructureId, targetReservationId: existingMirrorId, reason: 'Already mirrored' };
-  }
-
+  const fallbackMotherId = targetStructureId === '366879' ? twin.fpvMotherId : twin.hubitatMotherId;
   const targetProductId = resolveHubitatMirrorTargetProductId(productId, targetStructureId, twin);
   const targetRatePlanId = resolveHubitatMirrorTargetRatePlanId(targetStructureId, targetProductId, ratePlan);
   const nameParts = String(guestName || 'Guest').trim().split(/\s+/);
@@ -371,11 +345,136 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
   const numericGross = Number(totalGross || 0);
   const rawColor = String(color || rawBooking?.color || '').trim();
   const directColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : undefined;
+  const expectedPrivateNotes = `${MIRROR_TAG} Agency: ${channelName || 'Direct'} | Ref: ${channelRefer || sourceReservationId} | Orig: ${srcStruct} #${sourceReservationId} (${twin.name})${origPrivateNotes ? ` | Notes: ${String(origPrivateNotes).replace(/\r?\n/g, ' / ')}` : ''}`;
+  const expectedGuests = Number(totalGuest) || 2;
+  const expectedChildren = Math.max(0, Number(totalChildren ?? 0));
+  const expectedInfants = Math.max(0, Number(totalInfants ?? 0));
 
-  const payload = {
+  const cancelOldHubitatMirror = async (mirrorIdToCancel: string) => {
+    const delRes = await hubitatMirrorFetch(
+      `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${mirrorIdToCancel}`,
+      { method: 'DELETE', headers: authHeaders },
+      'hubitat-mirror:cancel',
+      supabaseAdmin
+    ).catch(() => null);
+    if (!delRes || !delRes.ok) {
+      await hubitatMirrorFetch(
+        `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${mirrorIdToCancel}`,
+        { method: 'PATCH', headers: authHeaders, body: JSON.stringify({ status: 'CANCELLED' }) },
+        'hubitat-mirror:cancel-patch',
+        supabaseAdmin
+      ).catch(() => null);
+    }
+    if (supabaseAdmin) {
+      await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, `hubitat_mirror_target_${mirrorIdToCancel}`]);
+    }
+  };
+
+  if (isCancelled) {
+    if (!existingMirrorId) {
+      return { mirrored: false, action: 'skipped', targetStructureId, reason: 'No existing mirror to cancel' };
+    }
+    await cancelOldHubitatMirror(existingMirrorId);
+    return { mirrored: true, action: 'cancelled', targetStructureId, targetReservationId: existingMirrorId };
+  }
+
+  let useUniqueSuffixRefer = false;
+  if (existingMirrorId) {
+    const exRes = await hubitatMirrorFetch(
+      `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
+      { headers: authHeaders },
+      'hubitat-mirror:verify-existing',
+      supabaseAdmin
+    ).catch(() => null);
+
+    if (!exRes || !exRes.ok) {
+      if (supabaseAdmin) {
+        await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, `hubitat_mirror_target_${existingMirrorId}`]);
+      }
+      existingMirrorId = null;
+      useUniqueSuffixRefer = true;
+    } else {
+      const ex: any = await exRes.json().catch(() => null);
+      const exStatus = String(ex?.status || '').toUpperCase().trim();
+      const exCancelled = !ex || exStatus === 'CANCELLED' || exStatus === 'CANCELED' || exStatus === 'DELETED';
+      if (exCancelled) {
+        if (supabaseAdmin) {
+          await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, `hubitat_mirror_target_${existingMirrorId}`]);
+        }
+        existingMirrorId = null;
+        useUniqueSuffixRefer = true;
+      } else {
+        const exIn = toThailandDateStr(ex.checkin || ex.checkIn);
+        const exOut = toThailandDateStr(ex.checkout || ex.checkOut);
+        const exProd = Number(ex.product || ex.pmsProduct || 0);
+        const exGross = Number(ex.totalGross ?? ex.roomGross ?? 0);
+        const exGuests = Number(ex.totalGuest ?? 0);
+        const exChildren = Number(ex.totalChildren ?? 0);
+        const exNotes = String(ex.privateNotes || '').trim();
+
+        const sameDates = exIn === checkInDate && exOut === checkOutDate;
+        const sameRoom = exProd === targetProductId || exProd === fallbackMotherId;
+        const sameGross = numericGross <= 0 || exGross === numericGross;
+        const sameGuests = exGuests === expectedGuests && exChildren === expectedChildren;
+        const sameNotes = exNotes === expectedPrivateNotes.trim();
+
+        if (sameDates && sameRoom && sameGross && sameGuests && sameNotes) {
+          return { mirrored: false, action: 'skipped', targetStructureId, targetReservationId: existingMirrorId, reason: 'Already mirrored and up to date' };
+        }
+
+        if (sameRoom) {
+          const patchPayload: any = {
+            checkin: `${checkInDate}T14:00:00Z`,
+            checkout: `${checkOutDate}T12:00:00Z`,
+            updateTime: nowIso,
+            privateNotes: expectedPrivateNotes,
+            totalGuest: expectedGuests,
+            totalChildren: expectedChildren,
+            totalInfants: expectedInfants,
+            ...(directColor ? { color: directColor } : {}),
+            ...(numericGross > 0
+              ? {
+                  roomGross: numericGross,
+                  totalGross: numericGross,
+                  priceBreakdown: [
+                    { type: 'ROOM_NET', price: numericGross, included: true, manual: true, group: false },
+                    { type: 'VAT', price: 0, included: true, manual: true, group: false }
+                  ]
+                }
+              : {})
+          };
+
+          const patchRes = await hubitatMirrorFetch(
+            `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}/${existingMirrorId}`,
+            { method: 'PATCH', headers: authHeaders, body: JSON.stringify(patchPayload) },
+            'hubitat-mirror:update-patch',
+            supabaseAdmin
+          ).catch(() => null);
+
+          if (patchRes && patchRes.ok) {
+            if (supabaseAdmin) {
+              await supabaseAdmin.from('telegram_config').upsert([
+                { id: mapKey, bot_token: existingMirrorId, chat_id: targetStructureId, updated_at: nowIso },
+                { id: `hubitat_mirror_target_${existingMirrorId}`, bot_token: String(sourceReservationId), chat_id: srcStruct, updated_at: nowIso }
+              ]);
+            }
+            return { mirrored: true, action: 'updated', targetStructureId, targetReservationId: existingMirrorId };
+          }
+        }
+
+        // Room changed or PATCH rejected: cancel old mirror and recreate cleanly
+        await cancelOldHubitatMirror(existingMirrorId);
+        existingMirrorId = null;
+        useUniqueSuffixRefer = true;
+      }
+    }
+  }
+
+  const referSuffix = useUniqueSuffixRefer ? `-${Math.random().toString(36).slice(2, 6)}` : '';
+  const buildCreatePayload = (prodId: number, rpId: number) => ({
     status: 'CONFIRMED',
     channelId: numChannelId,
-    refer: `MIRROR-${sourceReservationId}`,
+    refer: `MIRROR-${sourceReservationId}${referSuffix}`,
     ...(directColor ? { color: directColor } : {}),
     ...(numericGross > 0
       ? {
@@ -387,13 +486,13 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
           ]
         }
       : {}),
-    product: targetProductId,
-    ratePlan: targetRatePlanId,
+    product: prodId,
+    ratePlan: rpId,
     checkin: `${checkInDate}T14:00:00Z`,
     checkout: `${checkOutDate}T12:00:00Z`,
     createTime: nowIso,
     updateTime: nowIso,
-    privateNotes: `${MIRROR_TAG} Agency: ${channelName || 'Direct'} | Ref: ${channelRefer || sourceReservationId} | Orig: ${srcStruct} #${sourceReservationId} (${twin.name})${origPrivateNotes ? ` | Notes: ${String(origPrivateNotes).replace(/\r?\n/g, ' / ')}` : ''}`,
+    privateNotes: expectedPrivateNotes,
     guests: [
       {
         type: 'BOOKER',
@@ -403,17 +502,26 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
         checkout: checkOutDate
       }
     ],
-    totalGuest: Number(totalGuest) || 2,
-    totalChildren: Math.max(0, Number(totalChildren ?? 0)),
-    totalInfants: Math.max(0, Number(totalInfants ?? 0))
-  };
+    totalGuest: expectedGuests,
+    totalChildren: expectedChildren,
+    totalInfants: expectedInfants
+  });
 
-  const res = await hubitatMirrorFetch(
+  let res = await hubitatMirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
-    { method: 'POST', headers: authHeaders, body: JSON.stringify(payload) },
+    { method: 'POST', headers: authHeaders, body: JSON.stringify(buildCreatePayload(targetProductId, targetRatePlanId)) },
     'hubitat-mirror:create',
     supabaseAdmin
   );
+  if (!res.ok && targetProductId !== fallbackMotherId) {
+    const motherRpId = resolveHubitatMirrorTargetRatePlanId(targetStructureId, fallbackMotherId, ratePlan);
+    res = await hubitatMirrorFetch(
+      `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
+      { method: 'POST', headers: authHeaders, body: JSON.stringify(buildCreatePayload(fallbackMotherId, motherRpId)) },
+      'hubitat-mirror:create-mother-fallback',
+      supabaseAdmin
+    );
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     return { mirrored: false, action: 'skipped', targetStructureId, reason: `HTTP ${res.status}: ${errText.slice(0, 180)}` };
@@ -537,6 +645,138 @@ export async function switchActiveHubitatStructure(params: {
   };
 }
 
+export async function reconcileHubitatTwinReservations(
+  supabaseAdmin: any,
+  accessToken: string,
+  dateFrom: string,
+  dateTo: string
+): Promise<{ checked: number; created: number; updated: number; skipped: number }> {
+  const fetchActiveForStruct = async (structId: HubitatSourceStructureId): Promise<any[]> => {
+    const all: any[] = [];
+    let page = 0;
+    while (page < 10) {
+      const r = await hubitatMirrorFetch(
+        `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${dateFrom}&endDate=${dateTo}&size=100&page=${page}`,
+        { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
+        'hubitat-mirror:reconcile-list',
+        supabaseAdmin
+      ).catch((err: any) => {
+        console.warn('[HUBITAT MIRROR] reconcile-list error:', err?.message || err);
+        return null;
+      });
+      if (!r || !r.ok) break;
+      const j: any = await r.json().catch(() => null);
+      const rows = Array.isArray(j) ? j : j?.data || [];
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      all.push(...rows);
+      const totalPages = Number(j?.totalPages ?? 0);
+      if (rows.length < 100 || (totalPages > 0 && page + 1 >= totalPages)) break;
+      page++;
+    }
+    return all;
+  };
+
+  const [fpvRows, hubRows] = await Promise.all([
+    fetchActiveForStruct('366879'),
+    fetchActiveForStruct('619403')
+  ]);
+
+  const byStruct: Record<HubitatSourceStructureId, any[]> = {
+    '366879': fpvRows,
+    '619403': hubRows
+  };
+
+  let checked = 0;
+  let created = 0;
+  let updated = 0;
+  let skipped = 0;
+
+  for (const srcStruct of ['366879', '619403'] as HubitatSourceStructureId[]) {
+    const targetStruct: HubitatSourceStructureId = srcStruct === '366879' ? '619403' : '366879';
+    const targetRows = byStruct[targetStruct];
+
+    for (const b of byStruct[srcStruct]) {
+      const st = String(b?.status || '').toUpperCase().trim();
+      if (st === 'CANCELLED' || st === 'CANCELED' || st === 'DELETED') continue;
+      if (isMirrorReservation(b)) continue;
+
+      const prodId = b?.product || b?.pmsProduct || b?.accommodation_id || b?.roomId;
+      const rName = b?.roomName || b?.accommodation_name || '';
+      const twin = resolveHubitatTwinByProductOrName(prodId, rName);
+      if (!twin) continue;
+
+      checked++;
+      const srcId = String(b?.id || '');
+      const checkInDate = toThailandDateStr(b?.checkin || b?.checkIn);
+      const checkOutDate = toThailandDateStr(b?.checkout || b?.checkOut);
+      if (!srcId || !checkInDate || !checkOutDate) {
+        skipped++;
+        continue;
+      }
+
+      // Se esiste già uno specchio non mappato su Supabase nella struttura target, riallinea la mappa prima di sincronizzare
+      const mapKey = `hubitat_mirror_res_${srcId}`;
+      if (supabaseAdmin) {
+        const { data: existingMap } = await supabaseAdmin
+          .from('telegram_config')
+          .select('bot_token')
+          .eq('id', mapKey)
+          .maybeSingle();
+        if (!existingMap?.bot_token) {
+          const orphanMirror = targetRows.find((tr: any) => {
+            const trSt = String(tr?.status || '').toUpperCase().trim();
+            if (trSt === 'CANCELLED' || trSt === 'CANCELED' || trSt === 'DELETED') return false;
+            const trNotes = String(tr?.privateNotes || '');
+            const trRefer = String(tr?.refer || '');
+            return trRefer.startsWith(`MIRROR-${srcId}`) || trNotes.includes(`Orig: ${srcStruct} #${srcId}`);
+          });
+          if (orphanMirror?.id) {
+            const nowIso = new Date().toISOString();
+            await supabaseAdmin.from('telegram_config').upsert([
+              { id: mapKey, bot_token: String(orphanMirror.id), chat_id: targetStruct, updated_at: nowIso },
+              { id: `hubitat_mirror_target_${orphanMirror.id}`, bot_token: srcId, chat_id: srcStruct, updated_at: nowIso }
+            ]);
+          }
+        }
+      }
+
+      const booker = Array.isArray(b?.guests) && b.guests[0] ? b.guests[0] : {};
+      const guestName =
+        String(b?.guestName || b?.customerName || `${b?.firstName || booker?.givenName || ''} ${b?.lastName || booker?.familyName || ''}`.trim() || booker?.customerName || 'Guest').trim();
+
+      const res = await mirrorHubitatReservationToStandby({
+        supabaseAdmin,
+        accessToken,
+        sourceStructureId: srcStruct,
+        sourceReservationId: srcId,
+        productId: prodId,
+        roomName: rName,
+        checkInDate,
+        checkOutDate,
+        guestName,
+        channelName: b?.channelName || b?.source,
+        channelId: b?.channelId,
+        channelRefer: b?.channelRefer || b?.refer,
+        status: st || 'CONFIRMED',
+        rawBooking: b,
+        color: b?.color,
+        totalGross: Number(b?.totalGross ?? b?.roomGross ?? 0) || undefined,
+        origPrivateNotes: b?.privateNotes || undefined,
+        totalGuest: b?.totalGuest !== undefined && b?.totalGuest !== null ? Number(b.totalGuest) : undefined,
+        totalChildren: b?.totalChildren !== undefined && b?.totalChildren !== null ? Number(b.totalChildren) : undefined,
+        totalInfants: b?.totalInfants !== undefined && b?.totalInfants !== null ? Number(b.totalInfants) : undefined,
+        ratePlan: b?.ratePlan !== undefined && b?.ratePlan !== null ? Number(b.ratePlan) : undefined
+      });
+
+      if (res.action === 'created') created++;
+      else if (res.action === 'updated') updated++;
+      else skipped++;
+    }
+  }
+
+  return { checked, created, updated, skipped };
+}
+
 export async function syncActiveToStandbyHubitatCalendar(params: {
   supabaseAdmin: any;
   accessToken: string;
@@ -548,6 +788,7 @@ export async function syncActiveToStandbyHubitatCalendar(params: {
   standby: HubitatSourceStructureId;
   syncedEntries: number;
   verified: boolean;
+  reconciled?: { checked: number; created: number; updated: number; skipped: number };
 }> {
   const { supabaseAdmin, accessToken, daysAhead = 365, allowJulyKeepAlive = false } = params;
   const active = await getActiveHubitatSource(supabaseAdmin);
@@ -648,6 +889,14 @@ export async function syncActiveToStandbyHubitatCalendar(params: {
     console.warn('[HUBITAT MIRROR] Price sync warning (non-blocking):', priceErr);
   }
 
+  let reconciled: { checked: number; created: number; updated: number; skipped: number } | undefined;
+  try {
+    reconciled = await reconcileHubitatTwinReservations(supabaseAdmin, accessToken, today, dateTo);
+    console.log('[HUBITAT MIRROR] Reconciled twin reservations:', reconciled);
+  } catch (recErr) {
+    console.warn('[HUBITAT MIRROR] Reservation reconciliation warning (non-blocking):', recErr);
+  }
+
   if (supabaseAdmin) {
     await supabaseAdmin.from('telegram_config').upsert({
       id: HUBITAT_STANDBY_SYNC_LOCK_ID,
@@ -662,6 +911,7 @@ export async function syncActiveToStandbyHubitatCalendar(params: {
     active,
     standby,
     syncedEntries: lockRes.syncedEntries + priceBlocksSynced,
-    verified: lockRes.ok
+    verified: lockRes.ok,
+    reconciled
   };
 }
