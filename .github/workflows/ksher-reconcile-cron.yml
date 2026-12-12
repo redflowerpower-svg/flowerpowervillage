@@ -1,0 +1,20 @@
+name: Ksher Pending Bookings Auto-Reconcile
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ksher-reconcile-cron
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Ksher Pending Bookings Reconciliation
+        run: |
+          response=$(curl -fsS --max-time 45 "https://www.flowerpowervillage.com/api/payments-admin?action=ksher-reconcile-pending")
+          echo "$response"

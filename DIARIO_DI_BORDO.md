@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [12/12/2026 - ORE 10:42] · SBLOCCO DEPLOY VERCEL HOBBY & SPOSTAMENTO CRON KSHER 15 MIN SU GITHUB ACTIONS
+- **Cosa abbiamo fatto:**
+  1. 🛠️ **Sblocco Deploy su Vercel Hobby ([vercel.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/vercel.json))**: Rimosso il cron `*/15 * * * *` (`/api/payments-admin?action=ksher-reconcile-pending`) da `vercel.json`, mantenendo i 3 cron giornalieri/mensili compatibili con il piano Vercel Hobby.
+  2. ⏱️ **Rete di Sicurezza Ksher ogni 15 Minuti su GitHub Actions ([ksher-reconcile-cron.yml](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/.github/workflows/ksher-reconcile-cron.yml))**: Creato il workflow schedulato gratuito `*/15 * * * *` (con esecuzione manuale `workflow_dispatch` e `concurrency` protetta) che richiama `https://www.flowerpowervillage.com/api/payments-admin?action=ksher-reconcile-pending`.
+- **Verifica:** Validazione sintassi `vercel.json`, `npm run api:check` e controllo `git status`.
+- **Stato:** 🟢 **PRONTO SU `staging`** — Eseguire **`MARKDOWN-STAGING`** o **`MARKDOWN-WEBSITE`** per sbloccare subito il deploy Vercel (e attivare il timer GitHub Actions su `main`).
+
+---
+
 ### 📅 [12/12/2026 - ORE 10:10] · FIX COMPLETO SPLIT HUBITAT (`619403` ↔ `366879`): SBLOCCO `octorate-fetch`, AGGIORNAMENTO CLONI & RICONCILIAZIONE LIVE
 - **Cosa abbiamo fatto:**
   1. 🔓 **Sblocco `hubitat-mirror` dal Circuit Breaker ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts))**: Aggiunti `hubitat-switch` e `hubitat-mirror:*` in `NEVER_BLOCK_CUSTOMER_CALLERS` e `hubitat-mirror` in `CRITICAL_CALLER_PREFIXES` (in simmetria con `jungle-mirror`), così le chiamate di clonazione/aggiornamento specchi Hubitat non vengono più bloccate al raggiungimento del tetto giornaliero automazioni.
