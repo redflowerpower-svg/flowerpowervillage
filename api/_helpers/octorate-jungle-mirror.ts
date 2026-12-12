@@ -2346,6 +2346,7 @@ export async function syncManualMirrorEditToCounterpart(params: {
 
   let origStruct: JungleSourceStructureId = mirrorStruct === '366879' ? '807324' : '366879';
   let origResId = '';
+  let hasActiveReverseMapping = false;
 
   if (supabaseAdmin) {
     try {
@@ -2356,6 +2357,7 @@ export async function syncManualMirrorEditToCounterpart(params: {
         .maybeSingle();
       if (revRow?.chat_id) {
         origResId = String(revRow.chat_id);
+        hasActiveReverseMapping = true;
         if (revRow.bot_token === '807324' || revRow.bot_token === '366879') {
           origStruct = revRow.bot_token;
         }
@@ -2381,6 +2383,31 @@ export async function syncManualMirrorEditToCounterpart(params: {
 
   if (!origResId) {
     return { synced: false, action: 'skipped', reason: 'Unable to resolve counterpart reservation ID' };
+  }
+
+  // Verifica che lo specchio non sia un vecchio clone già sostituito da uno specchio canonico più recente
+  if (supabaseAdmin) {
+    try {
+      const { data: canonicalRow } = await supabaseAdmin
+        .from('telegram_config')
+        .select('bot_token, chat_id')
+        .eq('id', `mirror_res_${origStruct}_${origResId}`)
+        .maybeSingle();
+      if (canonicalRow?.chat_id && String(canonicalRow.chat_id) !== String(mirrorResId)) {
+        console.warn(
+          `[JUNGLE MIRROR] 🛡️ Ignorato vecchio specchio sostituito ${mirrorStruct} #${mirrorResId} per ${origStruct} #${origResId} (canonico: #${canonicalRow.chat_id}).`
+        );
+        return {
+          synced: false,
+          action: 'skipped',
+          counterpartStructureId: origStruct,
+          counterpartReservationId: origResId,
+          reason: `Stale/replaced mirror ignored (canonical mirror is #${canonicalRow.chat_id})`
+        };
+      }
+    } catch (canonErr) {
+      console.warn('[JUNGLE MIRROR] Canonical mirror check warning:', canonErr);
+    }
   }
 
   let mirrorData = mirrorBooking;
@@ -2418,6 +2445,19 @@ export async function syncManualMirrorEditToCounterpart(params: {
     mirrorStatus === 'REJECTED';
 
   if (effectiveCancelled) {
+    if (supabaseAdmin && !hasActiveReverseMapping) {
+      console.warn(
+        `[JUNGLE MIRROR] 🛡️ Blocked zombie cancellation of ${origStruct} #${origResId} from unmapped/replaced mirror ${mirrorStruct} #${mirrorResId}`
+      );
+      return {
+        synced: false,
+        action: 'skipped',
+        counterpartStructureId: origStruct,
+        counterpartReservationId: origResId,
+        reason: 'Blocked zombie cancellation from unmapped/replaced mirror'
+      };
+    }
+
     await cancelExistingMirrorReservation({
       supabaseAdmin,
       accessToken,

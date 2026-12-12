@@ -84,57 +84,57 @@ export const ACCOMMODATION_DETAILS: Record<number, {
   449678: {
     name: "Room 1",
     category: "The Hub Guesthouse",
-    description: "La Room #1 di HUBit@ è pensata per nomadi digitali e famiglie che cercano comfort e connettività a Koh Phayam. Include letto King size, scrivania dedicata, bagno privato con acqua calda e balcone, con accesso a cucina comune e WiFi a 100 Mbps. Un rifugio elegante per lavorare e rilassarsi godendo l'autentico fascino dell'isola.",
-    features: ['Dedicated Desk', 'Private Balcony', 'Hot Shower', '100 Mbps WiFi', 'Shared Kitchen'],
+    description: "La Room #1 di HUBit@ è pensata per famiglie e viaggiatori che cercano comfort e tranquillità a Koh Phayam. Include letto King size, scrivania dedicata, bagno privato con acqua calda e balcone. Un rifugio elegante per rilassarsi godendo l'autentico fascino dell'isola.",
+    features: ['Dedicated Desk', 'Private Balcony', 'Hot Shower'],
     beds: '1 King Size + 1 Extra Single'
   },
   449684: {
     name: "Room 2",
     category: "The Hub Guesthouse",
-    description: "La Room #2 di HUBit@ unisce comfort moderno e produttività con letto King size, postazione di lavoro dedicata, bagno privato e balcone privato. Cucina comune attrezzata e connessione WiFi ultra-rapida a 100 Mbps garantiscono il massimo per lo smart working. Un angolo esclusivo per famiglie e remote worker, con vista sui profili tropicali di Koh Phayam.",
-    features: ['Workstation', 'Private Balcony', 'Hot Shower', '100 Mbps WiFi', 'Shared Kitchen'],
+    description: "La Room #2 di HUBit@ unisce comfort moderno e tranquillità con letto King size, postazione dedicata, bagno privato e balcone privato. Un angolo esclusivo per famiglie e viaggiatori, con vista sui profili tropicali di Koh Phayam.",
+    features: ['Workstation', 'Private Balcony', 'Hot Shower'],
     beds: '1 King Size + 1 Sofa Bed King'
   },
   449699: {
     name: "Room 3",
     category: "The Hub Guesthouse",
-    description: "La Room #3 di HUBit@ offre un ambiente sereno con letto King size, scrivania ergonomica e balcone privato per moments di relax a Koh Phayam. Accesso a cucina comune e area coworking con WiFi a 100 Mbps inclusi. Sistemazione perfetta per remote worker e famiglie in cerca di ispirazione e connettività affidabile.",
-    features: ['Ergonomic Desk', 'Private Balcony', 'Hot Shower', '100 Mbps WiFi', 'Shared Kitchen'],
+    description: "La Room #3 di HUBit@ offre un ambiente sereno con letto King size, scrivania ergonomica e balcone privato per momenti di relax a Koh Phayam. Sistemazione perfetta per famiglie e viaggiatori in cerca di comfort e tranquillità.",
+    features: ['Ergonomic Desk', 'Private Balcony', 'Hot Shower'],
     beds: '1 King Size + 1 Sofa Bed Queen'
   },
   449724: {
     name: "Room 4",
     category: "The Hub Guesthouse",
-    description: "La Room #4 di HUBit@ è la scelta ideale per chi lavora da remoto e vuole vivere Koh Phayam in totale comodità. Letto King size, scrivania privata, bagno con acqua calda e balcone si uniscono all'accesso a cucina comune e WiFi a 100 Mbps. Uno spazio funzionale e accogliente che garantisce produttività e relax in egual misura.",
-    features: ['Private Desk', 'Private Balcony', 'Hot Shower', '100 Mbps WiFi', 'Shared Kitchen'],
+    description: "La Room #4 di HUBit@ è la scelta ideale per vivere Koh Phayam in totale comodità. Letto King size, scrivania privata, bagno con acqua calda e balcone in uno spazio funzionale e accogliente.",
+    features: ['Private Desk', 'Private Balcony', 'Hot Shower'],
     beds: '1 King Size + 1 Sofa Bed King'
   },
   449730: {
     name: "Room 5",
     category: "The Hub Guesthouse",
-    description: "La Room #5 di HUBit@ è il rifugio più intimo e silenzioso, ideale per coppie o nomadi solitari che cercano concentrazione totale. Dispone di letto Queen size, scrivania, bagno con acqua calda e accesso completo all'area coworking con WiFi a 100 Mbps. Senza balcone, è uno spazio compatto ed elegante perfetto per dedicarsi interamente ai propri progetti.",
-    features: ['Desk', 'Hot Shower', '100 Mbps WiFi', 'Coworking Access', 'Compact Design'],
+    description: "La Room #5 di HUBit@ è il rifugio più intimo e silenzioso, ideale per coppie o viaggiatori solitari. Dispone di letto Queen size, scrivania e bagno con acqua calda in uno spazio compatto ed elegante.",
+    features: ['Desk', 'Hot Shower', 'Compact Design'],
     beds: '1 Queen Size'
   },
   449736: {
     name: "Lodge 1",
     category: "The Hub Guesthouse",
-    description: "Il Lodge #1 è un appartamento premium a livelli per famiglie e digital nomad, con cucina e salotto privati ed accesso agli spazi comuni di HUBit@. Il soggiorno su piattaforma rialzata con divano letto si trasforma all'occorrenza in una seconda camera per 4 ospiti. Scendendo 5 gradini nel terrapieno posteriore si scopre la camera principale con letto King, scrivania, bagno caldo e balcone.",
-    features: ['Split-Level Layout', 'Private Kitchen & Living', 'Private Balcony', 'Desk', 'Coworking Access'],
+    description: "Il Lodge #1 è un appartamento premium a livelli per famiglie e viaggiatori, con cucina e salotto privati. Il soggiorno su piattaforma rialzata con divano letto si trasforma all'occorrenza in una seconda camera per 4 ospiti. Scendendo 5 gradini nel terrapieno posteriore si scopre la camera principale con letto King, scrivania, bagno caldo e balcone.",
+    features: ['Split-Level Layout', 'Private Kitchen & Living', 'Private Balcony', 'Desk'],
     beds: '1 King Size + 1 Sofa Bed King'
   },
   923905: {
     name: "Lodge 2",
     category: "The Hub Guesthouse",
-    description: "Il Lodge #2 di HUBit@ offre un raffinato appartamento su più livelli ideale per smart worker e famiglie. Spaziose zone giorno e notte con letto King, balcone privato e postazione PC ergonomica. Accesso condiviso a coworking e cucina attrezzata con WiFi fino a 100 Mbps. Il connubio ottimale per lavoro focalizzato e vacanze rigeneranti a Koh Phayam.",
-    features: ['Workstation', 'Private Balcony', 'Hot Shower', '100 Mbps WiFi', 'Shared Kitchen'],
+    description: "Il Lodge #2 di HUBit@ offre un raffinato appartamento su più livelli ideale per famiglie e soggiorni rilassanti. Spaziose zone giorno e notte con letto King, balcone privato e postazione dedicata per vacanze rigeneranti a Koh Phayam.",
+    features: ['Workstation', 'Private Balcony', 'Hot Shower'],
     beds: '1 King Size + 1 Sofa Bed King'
   },
   449742: {
     name: "Internal Room",
     category: "The Hub Guesthouse",
-    description: "Camera matrimoniale situata nel nucleo principale di HUBit@, dotata di letto King size, bagno privato con doccia ad acqua calda e connessione WiFi super rapida. L'opzione ottimale per coppie e professionisti che desiderano un appoggio riservato con tutti i benefici della struttura di coworking e della cucina condivisa.",
-    features: ['Shared Kitchen', 'Hot Shower', '100 Mbps WiFi', 'Quiet Room'],
+    description: "Camera matrimoniale situata nel nucleo principale di HUBit@, dotata di letto King size e bagno privato con doccia ad acqua calda. L'opzione ottimale per coppie e viaggiatori che desiderano un appoggio riservato e silenzioso.",
+    features: ['Hot Shower', 'Quiet Room'],
     beds: '1 King Size'
   }
 };
@@ -354,6 +354,92 @@ export const LABELS: Record<string, Record<string, string>> = {
   }
 };
 
+export interface CombinedAccommodationItem {
+  accommodationId?: number | string;
+  accommodationName: string;
+  structureName?: string;
+  checkIn?: string;
+  checkOut?: string;
+  guests?: number | string;
+  adults?: number;
+  children?: number;
+  octorateId?: string | null;
+  totalPrice?: number;
+  depositPaid?: number;
+  balanceDue?: number;
+}
+
+function formatGuestsText(
+  lang: string,
+  adults?: number | string,
+  children?: number | string,
+  fallbackTotal?: number | string
+): string {
+  const a = Number(adults ?? fallbackTotal ?? 1);
+  const c = Number(children ?? 0);
+  const adultWord = lang === "IT" ? "Adulti" : lang === "DE" ? "Erwachsene" : lang === "TH" ? "ผู้ใหญ่" : "Adult(s)";
+  const childWord = lang === "IT" ? "Bambini" : lang === "DE" ? "Kinder" : lang === "TH" ? "เด็ก" : "Child(ren)";
+  return c > 0 ? `${a} ${adultWord} + ${c} ${childWord}` : `${a} ${adultWord}`;
+}
+
+function resolveAccommodationInfo(accId?: number | string, rawRoomName?: string) {
+  const numId = Number(accId);
+  const nameStr = String(rawRoomName || "").trim();
+  const info =
+    (!Number.isNaN(numId) && numId > 0 ? ACCOMMODATION_DETAILS[numId] : undefined) ||
+    (nameStr
+      ? Object.values(ACCOMMODATION_DETAILS).find(
+          (r) =>
+            r.name.toLowerCase() === nameStr.toLowerCase() ||
+            nameStr.toLowerCase().includes(r.name.toLowerCase())
+        )
+      : undefined);
+  return {
+    info,
+    name: info?.name || nameStr || (numId ? `Room #${numId}` : "Accommodation"),
+  };
+}
+
+function resolveFinancials(metadata: any) {
+  const items: CombinedAccommodationItem[] = Array.isArray(metadata?.accommodations)
+    ? metadata.accommodations
+    : [];
+  const itemsTotal = items.reduce((sum, item) => sum + Number(item.totalPrice || 0), 0);
+  const rawTotal =
+    metadata?.finalTotal ??
+    metadata?.grandTotal ??
+    metadata?.totalPrice ??
+    metadata?.total ??
+    (itemsTotal > 0 ? itemsTotal : 0);
+  const finalTotal = Number(rawTotal || 0);
+
+  const explicitDeposit =
+    metadata?.depositPaid ?? metadata?.depositAmount ?? metadata?.deposit;
+  const depositPaid =
+    explicitDeposit !== undefined && explicitDeposit !== null && explicitDeposit !== ""
+      ? Number(explicitDeposit)
+      : Math.round(finalTotal * 0.3);
+
+  const explicitBalance = metadata?.balanceDue ?? metadata?.balance;
+  const balanceDue =
+    explicitBalance !== undefined && explicitBalance !== null && explicitBalance !== ""
+      ? Number(explicitBalance)
+      : Math.max(0, finalTotal - depositPaid);
+
+  const discountAmount = Number(
+    metadata?.discountAmount ?? metadata?.promoDiscountAmount ?? metadata?.discount ?? 0
+  );
+  const promoCode = metadata?.promoCode || "";
+  return {
+    finalTotal,
+    depositPaid,
+    balanceDue,
+    discountAmount,
+    promoCode,
+    isZeroDeposit: depositPaid === 0,
+  };
+}
+
 // Helper to calculate nights between check-in and check-out
 export function getNightsCount(checkInStr: string, checkOutStr: string): number {
   const start = new Date(checkInStr);
@@ -383,20 +469,23 @@ export async function generateConfirmationPDF(
       const pdfLang = ["IT", "EN", "DE"].includes(langCode) ? langCode : "EN";
       const t = LABELS[pdfLang];
 
+      const accommodationsList: CombinedAccommodationItem[] = Array.isArray(metadata.accommodations) && metadata.accommodations.length > 0
+        ? metadata.accommodations
+        : [];
+      const isCombined = accommodationsList.length > 1;
+
       const accId = Number(metadata.accommodationId);
       const rawRoomName = String(metadata.accommodationName || metadata.roomName || "").trim();
-      const roomInfo = ACCOMMODATION_DETAILS[accId] ||
-        (rawRoomName
-          ? Object.values(ACCOMMODATION_DETAILS).find(
-              (r) => r.name.toLowerCase() === rawRoomName.toLowerCase() || rawRoomName.toLowerCase().includes(r.name.toLowerCase())
-            )
-          : undefined);
-      const roomName = roomInfo?.name || rawRoomName || `Room #${accId}`;
+      const resolvedSingle = resolveAccommodationInfo(accId, rawRoomName);
+      const roomInfo = resolvedSingle.info;
+      const roomName = isCombined
+        ? accommodationsList.map((a) => resolveAccommodationInfo(a.accommodationId, a.accommodationName).name).join(" + ")
+        : resolvedSingle.name;
       const roomDesc = roomInfo?.description || "";
       const roomFeatures = roomInfo?.features || [];
       
-      const checkInDate = metadata.checkIn;
-      const checkOutDate = metadata.checkOut;
+      const checkInDate = metadata.checkIn || accommodationsList[0]?.checkIn || "";
+      const checkOutDate = metadata.checkOut || accommodationsList[0]?.checkOut || "";
       const nights = getNightsCount(checkInDate, checkOutDate);
 
       // Try loading official logo
@@ -465,8 +554,8 @@ export async function generateConfirmationPDF(
       doc.font("Helvetica").fontSize(9).text(`${t.phone}: `, 50, leftY, { continued: true }).font("Helvetica-Bold").text(metadata.guestPhone || "-");
       leftY = doc.y + 4;
       
-      const guestsLabel = pdfLang === "IT" ? "Adulti" : pdfLang === "DE" ? "Erwachsene" : "Adult(s)";
-      doc.font("Helvetica").fontSize(9).text(`${t.totalGuests}: `, 50, leftY, { continued: true }).font("Helvetica-Bold").text(`${metadata.guests || 1} ${guestsLabel}`);
+      const guestsDisplay = formatGuestsText(pdfLang, metadata.adults, metadata.children, metadata.guests || 1);
+      doc.font("Helvetica").fontSize(9).text(`${t.totalGuests}: `, 50, leftY, { continued: true }).font("Helvetica-Bold").text(guestsDisplay);
       leftY = doc.y + 4;
       
       if (metadata.requests) {
@@ -513,26 +602,62 @@ export async function generateConfirmationPDF(
       doc.fillColor("#111827");
       let currentY = gridTop + gridHeight + 15;
       
-      doc.font("Helvetica-Bold").fontSize(10).text(t.accommodationInfo, 40, currentY);
+      doc.font("Helvetica-Bold").fontSize(10).text(
+        isCombined ? `${t.accommodationInfo} (${accommodationsList.length})` : t.accommodationInfo,
+        40,
+        currentY
+      );
       
       doc.strokeColor("#e5e7eb").lineWidth(1).moveTo(40, currentY + 13).lineTo(555, currentY + 13).stroke();
       
       currentY += 20;
-      doc.font("Helvetica-Bold").fontSize(9).text(`${t.type}: `, 40, currentY, { continued: true }).font("Helvetica").text(roomInfo?.category || "Resort Room");
-      if (roomInfo?.beds) {
-        doc.font("Helvetica-Bold").fontSize(9).text(`  |  ${t.beds}: `, 180, currentY, { continued: true }).font("Helvetica").text(roomInfo.beds);
+      if (isCombined) {
+        accommodationsList.forEach((item, idx) => {
+          const itemResolved = resolveAccommodationInfo(item.accommodationId, item.accommodationName);
+          const itemInfo = itemResolved.info;
+          const itemTitle = `${idx + 1}. ${itemResolved.name}${item.structureName ? ` (${item.structureName})` : ""}`;
+          const itemPriceText = item.totalPrice ? `THB ${Number(item.totalPrice).toLocaleString("en-US")}` : "";
+          const itemRefText = [item.octorateId ? `Ref: ${item.octorateId}` : "", itemPriceText].filter(Boolean).join("  |  ");
+
+          doc.rect(40, currentY, 515, 56).fillAndStroke("#ffffff", "#e5e7eb");
+          doc.fillColor("#047857").font("Helvetica-Bold").fontSize(9.5).text(itemTitle, 50, currentY + 7);
+          if (itemRefText) {
+            doc.fillColor("#111827").font("Helvetica-Bold").fontSize(8.5).text(itemRefText, 310, currentY + 7, { align: "right", width: 235 });
+          }
+          const itemDates = `${item.checkIn || checkInDate} -> ${item.checkOut || checkOutDate}`;
+          const itemGuestsText = (item.adults || item.children || item.guests)
+            ? `   |   ${formatGuestsText(pdfLang, item.adults, item.children, item.guests)}`
+            : "";
+          const itemBeds = itemInfo?.beds ? `   |   ${itemInfo.beds}` : "";
+          doc.fillColor("#111827").font("Helvetica").fontSize(8).text(`${itemDates}${itemGuestsText}${itemBeds}`, 50, currentY + 22, { width: 495 });
+          if (itemInfo?.features?.length) {
+            doc.fillColor("#047857").font("Helvetica").fontSize(7.8).text(`${t.services}: ${itemInfo.features.join(" • ")}`, 50, currentY + 36, { width: 495 });
+          }
+          currentY += 62;
+        });
+        currentY += 4;
+      } else {
+        doc.font("Helvetica-Bold").fontSize(9).text(`${t.type}: `, 40, currentY, { continued: true }).font("Helvetica").text(roomInfo?.category || "Resort Room");
+        if (roomInfo?.beds) {
+          doc.font("Helvetica-Bold").fontSize(9).text(`  |  ${t.beds}: `, 180, currentY, { continued: true }).font("Helvetica").text(roomInfo.beds);
+        }
+        
+        currentY = doc.y + 8;
+        if (roomDesc) {
+          doc.font("Helvetica").fontSize(8.5).fillColor("#4b5563").text(roomDesc, 40, currentY, { width: 515, align: "justify", lineGap: 2 });
+          currentY = doc.y + 10;
+        }
+        
+        if (roomFeatures.length > 0) {
+          doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#111827").text(`${t.services}: `, 40, currentY, { continued: true });
+          doc.font("Helvetica").fillColor("#047857").text(roomFeatures.join(" • "));
+          currentY = doc.y + 15;
+        }
       }
-      
-      currentY = doc.y + 8;
-      if (roomDesc) {
-        doc.font("Helvetica").fontSize(8.5).fillColor("#4b5563").text(roomDesc, 40, currentY, { width: 515, align: "justify", lineGap: 2 });
-        currentY = doc.y + 10;
-      }
-      
-      if (roomFeatures.length > 0) {
-        doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#111827").text(`${t.services}: `, 40, currentY, { continued: true });
-        doc.font("Helvetica").fillColor("#047857").text(roomFeatures.join(" • "));
-        currentY = doc.y + 15;
+
+      if (currentY > 560) {
+        doc.addPage();
+        currentY = 40;
       }
 
       // 5. PAYMENTS & DEPOSIT SECTION
@@ -542,12 +667,8 @@ export async function generateConfirmationPDF(
       
       currentY += 20;
       
-      // Robust financial key mapping (V24)
-      const finalTotal = Number(metadata.finalTotal || metadata.grandTotal || metadata.totalPrice || metadata.total || 0);
-      const depositPaid = Number(metadata.depositPaid || metadata.depositAmount || metadata.deposit || Math.round(finalTotal * 0.3));
-      const balanceDue = Number(metadata.balanceDue || metadata.balance || (finalTotal - depositPaid));
-      const discountAmount = Number(metadata.discountAmount || metadata.promoDiscountAmount || metadata.discount || 0);
-      const promoCode = metadata.promoCode || "";
+      // Robust financial key mapping (V24 + 0-deposit support)
+      const { finalTotal, depositPaid, balanceDue, discountAmount, promoCode, isZeroDeposit } = resolveFinancials(metadata);
       const hasPromo = Boolean(promoCode && discountAmount > 0);
 
       // Draw Price calculation Box
@@ -567,8 +688,11 @@ export async function generateConfirmationPDF(
       }
 
       lineY += 16;
-      doc.font("Helvetica").fontSize(8.5).fillColor("#111827").text(`${t.depositPaid}:`, 48, lineY);
-      doc.font("Helvetica-Bold").fillColor("#047857").text(`THB ${depositPaid.toLocaleString("en-US")}`, 160, lineY, { align: "right", width: 110 });
+      const depositLabelText = isZeroDeposit
+        ? (pdfLang === "IT" ? "Acconto Pagato:" : pdfLang === "DE" ? "Anzahlung:" : "Deposit Paid:")
+        : `${t.depositPaid}:`;
+      doc.font("Helvetica").fontSize(8.5).fillColor("#111827").text(depositLabelText, 48, lineY);
+      doc.font("Helvetica-Bold").fillColor(isZeroDeposit ? "#374151" : "#047857").text(`THB ${depositPaid.toLocaleString("en-US")}`, 160, lineY, { align: "right", width: 110 });
 
       lineY += 14;
       doc.strokeColor("#e5e7eb").lineWidth(0.5).moveTo(48, lineY).lineTo(272, lineY).stroke();
@@ -583,8 +707,23 @@ export async function generateConfirmationPDF(
       doc.font("Helvetica-Bold").fontSize(8.5).text(t.policyTitle, 303, currentY + 10);
       
       doc.font("Helvetica").fontSize(8).fillColor("#374151");
-      doc.text(t.depositInfo, 303, currentY + 24);
-      doc.text(t.balanceInfo, 303, currentY + 36);
+      if (isZeroDeposit) {
+        const payOnArrivalLine1 = pdfLang === "IT"
+          ? "Nessun acconto richiesto: pagamento intero all'arrivo."
+          : pdfLang === "DE"
+          ? "Keine Anzahlung: Gesamtbetrag zahlbar bei Ankunft."
+          : "No deposit paid: full amount payable in Cash on arrival.";
+        const payOnArrivalLine2 = pdfLang === "IT"
+          ? "Importo dovuto al check-in: " + `THB ${balanceDue.toLocaleString("en-US")}`
+          : pdfLang === "DE"
+          ? "Zahlbar beim Check-in: " + `THB ${balanceDue.toLocaleString("en-US")}`
+          : "Total due at check-in: " + `THB ${balanceDue.toLocaleString("en-US")}`;
+        doc.text(payOnArrivalLine1, 303, currentY + 24, { width: 244 });
+        doc.font("Helvetica-Bold").text(payOnArrivalLine2, 303, currentY + 36);
+      } else {
+        doc.text(t.depositInfo, 303, currentY + 24);
+        doc.text(t.balanceInfo, 303, currentY + 36);
+      }
       doc.font("Helvetica-Bold").text(t.acceptedMethods, 303, currentY + 48);
       doc.font("Helvetica").text(t.acceptedMethodsList, 303, currentY + 58, { lineGap: 1 });
       
@@ -622,10 +761,16 @@ export async function generateConfirmationPDF(
         currentY = doc.y + 15;
       }
 
+      if (currentY > 650) {
+        doc.addPage();
+        currentY = 40;
+      }
+
       // 8. OFFICIAL VISA DECLARATION FOOTER (Centered Box at Bottom)
-      doc.rect(40, 735, 515, 60).fillAndStroke("#ecfdf5", "#a7f3d0");
-      doc.fillColor("#065f46").font("Helvetica-Bold").fontSize(8).text(t.proofTitle, 40, 743, { align: "center", width: 515 });
-      doc.fillColor("#047857").font("Helvetica-Oblique").fontSize(8.2).text(t.proofText, 50, 756, { align: "center", width: 495, lineGap: 1 });
+      const boxY = Math.max(currentY + 10, 725);
+      doc.rect(40, boxY, 515, 60).fillAndStroke("#ecfdf5", "#a7f3d0");
+      doc.fillColor("#065f46").font("Helvetica-Bold").fontSize(8).text(t.proofTitle, 40, boxY + 8, { align: "center", width: 515 });
+      doc.fillColor("#047857").font("Helvetica-Oblique").fontSize(8.2).text(t.proofText, 50, boxY + 21, { align: "center", width: 495, lineGap: 1 });
 
       doc.end();
     } catch (err) {
@@ -643,28 +788,27 @@ export function generateConfirmationEmailHTML(
   const emailLang = (metadata.lang || "EN").toUpperCase();
   const t = LABELS[emailLang] || LABELS["EN"];
 
+  const accommodationsList: CombinedAccommodationItem[] = Array.isArray(metadata.accommodations) && metadata.accommodations.length > 0
+    ? metadata.accommodations
+    : [];
+  const isCombined = accommodationsList.length > 1;
+
   const accId = Number(metadata.accommodationId);
   const rawRoomName = String(metadata.accommodationName || metadata.roomName || "").trim();
-  const roomInfo = ACCOMMODATION_DETAILS[accId] ||
-    (rawRoomName
-      ? Object.values(ACCOMMODATION_DETAILS).find(
-          (r) => r.name.toLowerCase() === rawRoomName.toLowerCase() || rawRoomName.toLowerCase().includes(r.name.toLowerCase())
-        )
-      : undefined);
-  const roomName = roomInfo?.name || rawRoomName || `Room #${accId}`;
+  const resolvedSingle = resolveAccommodationInfo(accId, rawRoomName);
+  const roomInfo = resolvedSingle.info;
+  const roomName = isCombined
+    ? accommodationsList.map((a) => resolveAccommodationInfo(a.accommodationId, a.accommodationName).name).join(" + ")
+    : resolvedSingle.name;
   const roomDesc = roomInfo?.description || "";
-  const checkInDate = metadata.checkIn;
-  const checkOutDate = metadata.checkOut;
+  const checkInDate = metadata.checkIn || accommodationsList[0]?.checkIn || "";
+  const checkOutDate = metadata.checkOut || accommodationsList[0]?.checkOut || "";
   const nights = getNightsCount(checkInDate, checkOutDate);
   const isKsher = metadata.gateway === "ksher" || metadata.stripeSessionId?.startsWith("FPBK");
   const bookingRef = octorateId || (isKsher ? `FP-${metadata.stripeSessionId?.substring(0, 12) || "CONFIRMED"}` : `ST-FALLBACK-${metadata.stripeSessionId?.substring(0, 10) || "UNKNOWN"}`);
   
-  // Robust financial key mapping (V24)
-  const finalTotal = Number(metadata.finalTotal || metadata.grandTotal || metadata.totalPrice || metadata.total || 0);
-  const depositPaid = Number(metadata.depositPaid || metadata.depositAmount || metadata.deposit || Math.round(finalTotal * 0.3));
-  const balanceDue = Number(metadata.balanceDue || metadata.balance || (finalTotal - depositPaid));
-  const discountAmount = Number(metadata.discountAmount || metadata.promoDiscountAmount || metadata.discount || 0);
-  const promoCode = metadata.promoCode || "";
+  // Robust financial key mapping (V24 + 0-deposit support)
+  const { finalTotal, depositPaid, balanceDue, discountAmount, promoCode, isZeroDeposit } = resolveFinancials(metadata);
 
   const includedServicesList = roomInfo?.features.map(f => `<li>${f}</li>`).join("") || "";
 
@@ -673,7 +817,9 @@ export function generateConfirmationEmailHTML(
   const emailLead = t.emailLead.replace("{resort}", RESORT_INFO.shortName);
 
   const nightsLabel = emailLang === "IT" ? `${nights} notte/e` : emailLang === "DE" ? `${nights} Nacht/Nächte` : emailLang === "TH" ? `${nights} คืน` : `${nights} night(s)`;
-  const guestsLabel = emailLang === "IT" ? `${metadata.guests || 1} ospite/i` : emailLang === "DE" ? `${metadata.guests || 1} Gast/Gäste` : emailLang === "TH" ? `${metadata.guests || 1} ท่าน` : `${metadata.guests || 1} guest(s)`;
+  const guestsLabel = (metadata.children && Number(metadata.children) > 0)
+    ? formatGuestsText(emailLang, metadata.adults, metadata.children, metadata.guests)
+    : (emailLang === "IT" ? `${metadata.guests || 1} ospite/i` : emailLang === "DE" ? `${metadata.guests || 1} Gast/Gäste` : emailLang === "TH" ? `${metadata.guests || 1} ท่าน` : `${metadata.guests || 1} guest(s)`);
 
   return `
 <!DOCTYPE html>
@@ -920,7 +1066,20 @@ export function generateConfirmationEmailHTML(
         </div>
 
         <!-- ROOM DESCRIPTION & SERVICES -->
-        ${roomInfo ? `
+        ${isCombined ? `
+        <div class="info-section">
+          <h3>${t.accommodationInfo} (${accommodationsList.length})</h3>
+          ${accommodationsList.map((item, idx) => {
+            const r = resolveAccommodationInfo(item.accommodationId, item.accommodationName);
+            const itemInfo = r.info;
+            return `
+            <div style="background:#fafaf9;border:1px solid #e7e5e4;border-radius:10px;padding:14px;margin-bottom:12px;">
+              <div style="font-weight:bold;color:#047857;font-size:14px;margin-bottom:4px;">${idx + 1}. ${r.name}${item.octorateId ? ` <span style="color:#57534e;font-size:12px;">(Ref: ${item.octorateId})</span>` : ''}</div>
+              <div style="font-size:12px;color:#44403c;margin-bottom:4px;">${item.checkIn || checkInDate} → ${item.checkOut || checkOutDate}${(item.adults || item.children || item.guests) ? ` · ${formatGuestsText(emailLang, item.adults, item.children, item.guests)}` : ''}${item.totalPrice ? ` · <strong>THB ${Number(item.totalPrice).toLocaleString("en-US")}</strong>` : ''}</div>
+              ${itemInfo ? `<div style="font-size:12px;color:#57534e;"><strong>${t.beds}:</strong> ${itemInfo.beds} · ${itemInfo.features.join(" • ")}</div>` : ''}
+            </div>`;
+          }).join("")}
+        </div>` : roomInfo ? `
         <div class="info-section">
           <h3>${t.accommodationInfo}</h3>
           <p>${roomDesc}</p>
@@ -945,8 +1104,8 @@ export function generateConfirmationEmailHTML(
               <span>- THB ${discountAmount.toLocaleString("en-US")}</span>
             </div>` : ''}
             <div class="financial-row deposit">
-              <span>${t.depositPaid}:</span>
-              <span>- THB ${depositPaid.toLocaleString("en-US")}</span>
+              <span>${isZeroDeposit ? (emailLang === "IT" ? "Acconto Pagato:" : "Deposit Paid:") : `${t.depositPaid}:`}</span>
+              <span>${isZeroDeposit ? "THB 0" : `- THB ${depositPaid.toLocaleString("en-US")}`}</span>
             </div>
             <div class="financial-row total balance">
               <span>${t.balanceDue}:</span>
@@ -955,8 +1114,9 @@ export function generateConfirmationEmailHTML(
           </div>
 
           <p><strong>${t.policyTitle}:</strong><br>
-            ${t.depositInfo}<br>
-            ${t.balanceInfo}<br><br>
+            ${isZeroDeposit
+              ? (emailLang === "IT" ? "Nessun acconto pagato: l'intero importo è dovuto in contanti all'arrivo." : "No deposit paid: the full amount is payable in Cash upon arrival.")
+              : `${t.depositInfo}<br>${t.balanceInfo}`}<br><br>
             <strong>${t.acceptedMethods}</strong>
             <ul style="margin: 5px 0 0 0; padding-left: 20px; font-size: 13px; color: #4b5563;">
               <li>Cash (Thai Baht)</li>
@@ -1042,10 +1202,15 @@ export async function sendConfirmationEmail(
     },
   });
 
+  const bccList = [RESORT_INFO.email];
+  if (metadata.extraBcc && String(metadata.extraBcc).trim() && String(metadata.extraBcc).trim() !== RESORT_INFO.email) {
+    bccList.push(String(metadata.extraBcc).trim());
+  }
+
   const mailOptions = {
     from: process.env.SMTP_FROM || `"${RESORT_INFO.shortName}" <${smtpUser}>`,
     to: metadata.guestEmail,
-    bcc: RESORT_INFO.email,
+    bcc: bccList,
     subject: `${t.emailSubject.replace("{ref}", bookingRef)}`,
     html: generateConfirmationEmailHTML(metadata, octorateId, websiteUrl),
     attachments: [
