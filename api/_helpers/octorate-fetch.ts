@@ -57,7 +57,13 @@ const NEVER_BLOCK_CUSTOMER_CALLERS = [
   'admin hard-lock',
   'enrich-emails',
   'jungle-switch',
-  'jungle-mirror:sync'
+  'jungle-mirror:sync',
+  'hubitat-switch',
+  'hubitat-mirror:create',
+  'hubitat-mirror:update-patch',
+  'hubitat-mirror:cancel',
+  'hubitat-mirror:verify-existing',
+  'hubitat-mirror:reconcile'
 ];
 
 export function isCustomerOrManualOctorateCaller(caller: string): boolean {
@@ -86,6 +92,7 @@ const CRITICAL_CALLER_PREFIXES = [
   'update-restriction',
   'update-rateplan',
   'jungle-mirror',
+  'hubitat-mirror',
   'auto-shield',
   'cascade-sync',
   'standard-ota-config',
