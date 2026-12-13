@@ -71,6 +71,7 @@ export const PrivateOffersSection: React.FC = () => {
   const [breakfastCount, setBreakfastCount] = useState<number>(0);
   const [breakfastUnitPrice, setBreakfastUnitPrice] = useState<number>(150);
   const [depositPercent, setDepositPercent] = useState<number>(30);
+  const [expiresInDays, setExpiresInDays] = useState<number>(14);
   const [notes, setNotes] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -187,6 +188,7 @@ export const PrivateOffersSection: React.FC = () => {
           breakfastCount,
           breakfastUnitPrice,
           depositPercent,
+          expiresInDays,
           notes: notes.trim(),
           origin: window.location.origin
         })
@@ -491,19 +493,35 @@ export const PrivateOffersSection: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <label htmlFor="po-deposit-pct" className="block text-xs font-bold text-stone-300 uppercase mb-1.5">
-                Deposito Richiesto (%)
-              </label>
-              <input
-                id="po-deposit-pct"
-                type="number"
-                min={1}
-                max={100}
-                value={depositPercent}
-                onChange={e => setDepositPercent(Math.min(100, Math.max(1, Number(e.target.value))))}
-                className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="po-deposit-pct" className="block text-xs font-bold text-stone-300 uppercase mb-1.5">
+                  Deposito (%)
+                </label>
+                <input
+                  id="po-deposit-pct"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={depositPercent}
+                  onChange={e => setDepositPercent(Math.min(100, Math.max(1, Number(e.target.value))))}
+                  className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label htmlFor="po-expires-days" className="block text-xs font-bold text-stone-300 uppercase mb-1.5">
+                  Scadenza Link (giorni)
+                </label>
+                <input
+                  id="po-expires-days"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={expiresInDays}
+                  onChange={e => setExpiresInDays(Math.min(365, Math.max(1, Number(e.target.value))))}
+                  className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
             </div>
 
             <div className="sm:col-span-2">
