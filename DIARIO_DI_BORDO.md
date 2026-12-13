@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [13/12/2026 - ORE 14:05] · PULIZIA OVERBOOKING `Room 3 2` HABITAT & AUTO-CHIUSURA STANDBY SU CANCELLAZIONI/MODIFICHE
+- **Cosa abbiamo fatto:**
+  1. 🧹 **Pulizia Live Octorate su Habitat (`619403`)**: Cancellato esclusivamente il duplicato specchio `#130919081` (`MIRROR-130899817-b1eb`) su `Room 3 2` (`Justine Jacques`, `03–06/01/2027`), mantenendo attivi lo specchio canonico `#130914687` (`MIRROR-130899817`) su `619403` e la prenotazione Master `#130899817` su `366879` (Flower Power Village). Risigillate con `availability: 0` + `stopSells: true` le notti rimaste aperte su `Room 3 2` (`03–17/01/2027`), `Room 2 2` (`25–30/01/2027`) e `Room 1 2` (`06–08/02/2027`): tutte le 7 Madri di `619403` risultano chiuse al 100%.
+  2. 🛡️ **Prevenzione Duplicati & Auto-Sigillo Automatico Habitat ([octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts))**: Aggiunta ricerca live su Octorate (`findExistingHubitatMirrorsOnTarget`) prima di creare nuovi specchi per prevenire doppioni e auto-collisioni, deduplica automatica in `reconcileHubitatTwinReservations` e nuovo helper `sealHubitatRoomStandbyDates` che risigilla subito le 13 tariffe su `619403` ogni volta che uno specchio viene cancellato, accorciato o spostato.
+  3. 🔁 **Anti-Loop Webhook & Audit Sentinel ([octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts), [resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts))**: Incluso `hubitat_mirror_target_*` nel Layer 2 anti-loop del webhook, gestiti correttamente i webhook mirror `619403` con auto-sigillo su cancellazione e aggiunti verifica/sync settimanale delle tariffe standby Hubitat nel Resort Sentinel.
+- **Verifica:** `npm run api:check` (OK), `npm run test:booking` (`108/108` test passati), verifica live Octorate (`1` sola `Justine Jacques` `#130914687` su `619403`, Master `#130899817` confermata su `366879`, tutte le 7 Madri di `619403` chiuse `2026-12-13..2027-05-31`).
+- **Stato:** 🟡 **ATTIVO LIVE SU OCTORATE & PRONTO SU `staging`** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare in produzione le protezioni automatiche su webhook e Sentinel.
+
+---
+
 ### 📅 [13/12/2026 - ORE 12:48] · PULIZIA OVERBOOKING DENNIS KRUPP & LOCK ATOMICO ANTI-RACE-CONDITION CHECKOUT
 - **Cosa abbiamo fatto:**
   1. 🧹 **Pulizia Live Octorate & Allineamento Supabase (`FPBK09861103` — Dennis Krupp `16–19/04/2027`)**: Cancellata la sola copia duplicata `#130925840` su `Room 1` (`366879`) e il relativo specchio duplicato `#130925880` su `Room 1 2` (`619403`), mantenendo attiva unicamente la prenotazione originale `#130925839` (con specchio `#130925878`), e aggiornato `pending_booking_FPBK09861103` su Supabase a `confirmed`.
