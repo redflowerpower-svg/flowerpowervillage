@@ -1,9 +1,39 @@
+import crypto from 'crypto';
+
 /**
  * Helper for Private Booking Offers (/village/offer/:token).
  * Persists in `private_booking_offers` table when migrated, with automatic
  * fallback to `telegram_config` KV store (`private_offer_<token>`) so offers
  * work immediately across Vercel lambdas without manual SQL push.
  */
+
+export interface PrivateOfferRoomOption {
+  id: number;
+  name: string;
+  category: string;
+  defaultAdults: number;
+}
+
+export const PRIVATE_OFFER_ROOMS: PrivateOfferRoomOption[] = [
+  { id: 529784, name: 'Jungle Villa', category: 'VILLE', defaultAdults: 4 },
+  { id: 495807, name: 'Jungle Villa Left', category: 'VILLE', defaultAdults: 2 },
+  { id: 495980, name: 'Jungle Villa Right', category: 'VILLE', defaultAdults: 2 },
+  { id: 495566, name: 'Peace & Love Villa', category: 'VILLE', defaultAdults: 2 },
+  { id: 449348, name: 'Villa Penthouse', category: 'VILLE', defaultAdults: 2 },
+  { id: 449385, name: 'Yellow Bungalow', category: 'BUNGALOW', defaultAdults: 2 },
+  { id: 449422, name: 'Red Bungalow', category: 'BUNGALOW', defaultAdults: 2 },
+  { id: 449668, name: 'Green Bungalow', category: 'BUNGALOW', defaultAdults: 2 },
+  { id: 449675, name: 'Camel Tent Bungalow', category: 'TENDE GLAMPING', defaultAdults: 2 },
+  { id: 449674, name: 'Lagoon Tent Bungalow', category: 'TENDE GLAMPING', defaultAdults: 2 },
+  { id: 449742, name: 'Internal Room', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 449678, name: 'Room 1', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 449684, name: 'Room 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 449699, name: 'Room 3', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 449724, name: 'Room 4', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 449730, name: 'Room 5', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 449736, name: 'Lodge 1', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
+  { id: 923905, name: 'Lodge 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 }
+];
 
 export interface PrivateBookingOffer {
   token: string;
@@ -34,7 +64,238 @@ export interface PrivateBookingOffer {
   createdAt: string;
 }
 
+export interface CreatePrivateOfferInput {
+  guestName: string;
+  guestEmail: string;
+  guestPhone?: string;
+  accommodationId: number;
+  roomName: string;
+  checkIn: string;
+  checkOut: string;
+  adults?: number;
+  children?: number;
+  roomBaseNightly: number;
+  discountPercent?: number;
+  breakfastCount?: number;
+  breakfastUnitPrice?: number;
+  depositPercent?: number;
+  replacesOctorateId?: string | null;
+  notes?: string;
+  expiresInDays?: number;
+}
+
 const KV_PREFIX = 'private_offer_';
+
+export function findPrivateOfferRoom(queryOrId: string | number): PrivateOfferRoomOption | undefined {
+  const num = Number(queryOrId);
+  if (!Number.isNaN(num) && num > 0) {
+    const byId = PRIVATE_OFFER_ROOMS.find(r => r.id === num);
+    if (byId) return byId;
+  }
+  const q = String(queryOrId || '').toLowerCase().trim();
+  if (!q) return undefined;
+  const exact = PRIVATE_OFFER_ROOMS.find(r => r.name.toLowerCase() === q);
+  if (exact) return exact;
+  // Longest-name-first substring match so "Jungle Villa Left" beats "Jungle Villa"
+  return [...PRIVATE_OFFER_ROOMS]
+    .sort((a, b) => b.name.length - a.name.length)
+    .find(r => r.name.toLowerCase().includes(q) || q.includes(r.name.toLowerCase()));
+}
+
+export function normalizeOfferDateStr(raw: string): string | null {
+  const s = String(raw || '').trim();
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    const y = iso[1];
+    const m = iso[2].padStart(2, '0');
+    const d = iso[3].padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const dmy = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+  if (dmy) {
+    const d = dmy[1].padStart(2, '0');
+    const m = dmy[2].padStart(2, '0');
+    const y = dmy[3];
+    return `${y}-${m}-${d}`;
+  }
+  return null;
+}
+
+export function createPrivateOfferRecord(input: CreatePrivateOfferInput): PrivateBookingOffer {
+  const start = new Date(`${input.checkIn.slice(0, 10)}T00:00:00Z`);
+  const end = new Date(`${input.checkOut.slice(0, 10)}T00:00:00Z`);
+  const nights = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+
+  const baseNightly = Number(input.roomBaseNightly);
+  const discPct = Number(input.discountPercent ?? 10);
+  const discountedNightly = Math.round(baseNightly * (1 - discPct / 100));
+  const breakfastCount = Math.max(0, Number(input.breakfastCount ?? 0));
+  const breakfastUnitPrice = Math.max(0, Number(input.breakfastUnitPrice ?? 150));
+  const roomTotal = discountedNightly * nights;
+  const breakfastTotal = breakfastCount * breakfastUnitPrice * nights;
+  const totalAmount = roomTotal + breakfastTotal;
+  const depositPercent = Number(input.depositPercent ?? 30);
+  const depositAmount = Math.round(totalAmount * (depositPercent / 100));
+
+  const token = crypto.randomBytes(12).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(
+    now.getTime() + Number(input.expiresInDays ?? 14) * 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  return {
+    token,
+    guestName: String(input.guestName).trim(),
+    guestEmail: String(input.guestEmail).trim(),
+    guestPhone: String(input.guestPhone || '').trim(),
+    accommodationId: Number(input.accommodationId),
+    roomName: String(input.roomName).trim(),
+    checkIn: input.checkIn.slice(0, 10),
+    checkOut: input.checkOut.slice(0, 10),
+    nights,
+    adults: Math.max(1, Number(input.adults ?? 2)),
+    children: Math.max(0, Number(input.children ?? 0)),
+    roomBaseNightly: baseNightly,
+    discountPercent: discPct,
+    roomDiscountedNightly: discountedNightly,
+    breakfastCount,
+    breakfastUnitPrice,
+    totalAmount,
+    depositPercent,
+    depositAmount,
+    replacesOctorateId: input.replacesOctorateId ? String(input.replacesOctorateId) : null,
+    notes: String(input.notes || ''),
+    status: 'active',
+    expiresAt,
+    createdAt: now.toISOString()
+  };
+}
+
+/**
+ * Parses Telegram `/booking` (or `/offerta`) details either with an explicit room (1-line shortcut)
+ * or with a pre-selected room from the interactive wizard.
+ *
+ * Supported pipe-separated segments (optional segments can be omitted):
+ *   With room:    `Room 4 | 06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Andrea Mittag | andinomine@hotmail.com`
+ *   Without room: `06/01/2027 11/01/2027 | 1690 | Andrea Mittag | andinomine@hotmail.com`
+ */
+export function parseTelegramOfferCommand(
+  rawText: string,
+  roomOverride?: PrivateOfferRoomOption
+): { ok: true; input: CreatePrivateOfferInput } | { ok: false; error: string } {
+  const cleaned = String(rawText || '').trim().replace(/^\/(?:booking|offerta)(@\S+)?\s*/i, '').trim();
+  const parts = cleaned.split('|').map(p => p.trim()).filter(Boolean);
+  if (parts.length < 4) {
+    return {
+      ok: false,
+      error: 'Formato non completo. Servono almeno: Date | Prezzo | Nome Cognome | Email'
+    };
+  }
+
+  let idx = 0;
+  let room = roomOverride;
+  if (!room) {
+    room = findPrivateOfferRoom(parts[0]);
+    if (!room) {
+      return {
+        ok: false,
+        error: `Alloggio "${parts[0]}" non riconosciuto. Usa ad es. Room 4, Villa Penthouse, Green Bungalow.`
+      };
+    }
+    idx = 1;
+  }
+
+  const remaining = parts.slice(idx);
+  if (remaining.length < 4) {
+    return {
+      ok: false,
+      error: 'Servono almeno: Check-in Check-out | Prezzo | Nome Cognome | Email'
+    };
+  }
+
+  // Segment 0: dates (`06/01/2027 11/01/2027` or `06/01/2027 -> 11/01/2027`)
+  const dateMatches = remaining[0].match(/(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4})/g) || [];
+  if (dateMatches.length < 2) {
+    return {
+      ok: false,
+      error: `Date non valide in "${remaining[0]}". Scrivi due date tipo 06/01/2027 11/01/2027.`
+    };
+  }
+  const checkIn = normalizeOfferDateStr(dateMatches[0]);
+  const checkOut = normalizeOfferDateStr(dateMatches[1]);
+  if (!checkIn || !checkOut || checkOut <= checkIn) {
+    return {
+      ok: false,
+      error: 'La data di partenza deve essere successiva alla data di arrivo.'
+    };
+  }
+
+  // Segment 1: price and optional discount (`1690` or `1690 -10%` or `1690 0%`)
+  const priceTokens = remaining[1].match(/(\d+(?:\.\d+)?)\s*(?:-\s*(\d+(?:\.\d+)?)\s*%|\s+(\d+(?:\.\d+)?)\s*%)?/);
+  const roomBaseNightly = priceTokens ? Number(priceTokens[1]) : NaN;
+  if (Number.isNaN(roomBaseNightly) || roomBaseNightly <= 0) {
+    return {
+      ok: false,
+      error: `Prezzo non valido in "${remaining[1]}". Inserisci un importo numerico (es. 1690 o 1690 -10%).`
+    };
+  }
+  const explicitDisc = priceTokens?.[2] ?? priceTokens?.[3];
+  const discountPercent = explicitDisc !== undefined ? Number(explicitDisc) : 10;
+
+  // Tail two segments: Guest Name & Guest Email (plus optional phone in email segment)
+  const emailSeg = remaining[remaining.length - 1];
+  const emailMatch = emailSeg.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  if (!emailMatch) {
+    return {
+      ok: false,
+      error: `Email non valida in "${emailSeg}". L'ultimo blocco deve contenere l'email del cliente.`
+    };
+  }
+  const guestEmail = emailMatch[0].trim();
+  const guestName = remaining[remaining.length - 2].trim();
+  if (guestName.length < 2) {
+    return { ok: false, error: 'Inserisci Nome e Cognome del cliente.' };
+  }
+
+  // Optional middle segments between price (index 1) and guestName (length - 2)
+  let adults = room.defaultAdults;
+  let children = 0;
+  let breakfastCount = 0;
+  let breakfastUnitPrice = 150;
+  const middle = remaining.slice(2, remaining.length - 2);
+  for (const seg of middle) {
+    const bfMatch = seg.match(/^(\d+)\s*[x*]\s*(\d+(?:\.\d+)?)$/i);
+    if (bfMatch) {
+      breakfastCount = Number(bfMatch[1]);
+      breakfastUnitPrice = Number(bfMatch[2]);
+      continue;
+    }
+    const guestsMatch = seg.match(/^(\d+)(?:\s*\+\s*(\d+))?$/);
+    if (guestsMatch) {
+      adults = Number(guestsMatch[1]);
+      children = guestsMatch[2] ? Number(guestsMatch[2]) : 0;
+    }
+  }
+
+  return {
+    ok: true,
+    input: {
+      guestName,
+      guestEmail,
+      accommodationId: room.id,
+      roomName: room.name,
+      checkIn,
+      checkOut,
+      adults,
+      children,
+      roomBaseNightly,
+      discountPercent,
+      breakfastCount,
+      breakfastUnitPrice,
+      depositPercent: 30
+    }
+  };
+}
 
 function mapRowToOffer(row: any): PrivateBookingOffer {
   return {
@@ -65,6 +326,11 @@ function mapRowToOffer(row: any): PrivateBookingOffer {
     expiresAt: row.expires_at,
     createdAt: row.created_at
   };
+}
+
+function applyEffectiveExpiry(offer: PrivateBookingOffer): PrivateBookingOffer {
+  const isExpired = offer.expiresAt && new Date(offer.expiresAt).getTime() < Date.now();
+  return offer.status === 'active' && isExpired ? { ...offer, status: 'expired' } : offer;
 }
 
 export async function getPrivateOffer(
@@ -105,6 +371,54 @@ export async function getPrivateOffer(
   }
 
   return null;
+}
+
+export async function listPrivateOffers(
+  supabase: any,
+  limit = 30
+): Promise<PrivateBookingOffer[]> {
+  if (!supabase) return [];
+
+  // 1. Try dedicated table first
+  try {
+    const { data, error } = await supabase
+      .from('private_booking_offers')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      return data.map(mapRowToOffer).map(applyEffectiveExpiry);
+    }
+  } catch {
+    // Fallback to KV below
+  }
+
+  // 2. Fallback to telegram_config KV store
+  try {
+    const { data, error } = await supabase
+      .from('telegram_config')
+      .select('bot_token')
+      .like('id', `${KV_PREFIX}%`)
+      .order('updated_at', { ascending: false })
+      .limit(limit);
+
+    if (!error && Array.isArray(data)) {
+      const parsed: PrivateBookingOffer[] = [];
+      for (const row of data) {
+        try {
+          if (row?.bot_token) parsed.push(applyEffectiveExpiry(JSON.parse(row.bot_token)));
+        } catch {
+          // ignore malformed row
+        }
+      }
+      return parsed.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+    }
+  } catch (err) {
+    console.warn('[PrivateOffers] KV list error:', err);
+  }
+
+  return [];
 }
 
 export async function savePrivateOffer(
@@ -166,6 +480,21 @@ export async function savePrivateOffer(
   }
 
   return { ok: true, storage: 'kv' };
+}
+
+export async function cancelPrivateOffer(
+  token: string,
+  supabase: any
+): Promise<PrivateBookingOffer | null> {
+  if (!token || !supabase) return null;
+  const existing = await getPrivateOffer(token, supabase);
+  if (!existing) return null;
+  const updated: PrivateBookingOffer = {
+    ...existing,
+    status: 'cancelled'
+  };
+  await savePrivateOffer(updated, supabase);
+  return updated;
 }
 
 export async function markPrivateOfferRedeemed(

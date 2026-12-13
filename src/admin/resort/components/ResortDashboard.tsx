@@ -11,6 +11,7 @@ import { GestioneRestrizioniCanali } from './GestioneRestrizioniCanali';
 import { AccommodationFeaturesEditor } from './AccommodationFeaturesEditor';
 import { TelegramVillageConfigSection } from './TelegramVillageConfigSection';
 import { BookingConciergeStudio } from './BookingConciergeStudio';
+import { PrivateOffersSection } from './PrivateOffersSection';
 import { supabase } from '../../../lib/supabase';
 import { toThailandDateStr } from '../lib/octorateAdmin';
 import { 
@@ -132,10 +133,11 @@ export function ResortDashboard() {
   } = useResortAdminStore();
 
   const [activeOptimizationTab, setActiveOptimizationTab] = useState<OptimizationTab>('cascade');
-  const [activeTab, setActiveTab] = useState<'bookings' | 'calendar_30_days' | 'calendar' | 'rooms' | 'derived_rates' | 'seasonal_rates' | 'messages' | 'octorate' | 'channel_restrictions' | 'telegram' | 'wines' | 'booking_concierge'>(() => {
+  const [activeTab, setActiveTab] = useState<'bookings' | 'calendar_30_days' | 'calendar' | 'rooms' | 'derived_rates' | 'seasonal_rates' | 'messages' | 'octorate' | 'channel_restrictions' | 'telegram' | 'wines' | 'booking_concierge' | 'private_offers'>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'wines') return 'wines';
+      if (tabParam === 'private_offers') return 'private_offers';
       if (tabParam === 'telegram' || tabParam === 'booking_concierge') return 'booking_concierge';
     }
     return 'bookings';
@@ -1453,6 +1455,18 @@ export function ResortDashboard() {
             >
               <WineIcon className="w-3.5 h-3.5 text-amber-400" />
               <span>CARTA DEI VINI</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('private_offers')}
+              className={`px-1.5 py-1.5 sm:px-2 xl:px-2.5 rounded-xl text-[11px] sm:text-[12px] md:text-[12.5px] lg:text-[13px] xl:text-[14px] 2xl:text-[15px] font-black uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap flex-shrink-0 flex items-center gap-1.5 ${
+                activeTab === 'private_offers'
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950/40 ring-1 ring-emerald-400/30'
+                  : 'text-emerald-400 hover:text-white hover:bg-stone-800/50'
+              }`}
+            >
+              <Link className="w-3.5 h-3.5" />
+              <span>LINK PRIVATI</span>
             </button>
 
             <button
@@ -2802,6 +2816,11 @@ export function ResortDashboard() {
       )}
 
       
+      {/* Tab: Link Prenotazioni Private */}
+      {activeTab === 'private_offers' && (
+        <PrivateOffersSection />
+      )}
+
       {/* Tab: AI Booking Concierge & Bot Telegram */}
       {(activeTab === 'booking_concierge' || activeTab === 'telegram') && (
         <BookingConciergeStudio />

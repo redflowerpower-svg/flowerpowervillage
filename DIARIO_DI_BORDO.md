@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [13/12/2026 - ORE 16:05] · GENERATORE LINK PRENOTAZIONI PRIVATE IN ADMIN (`/admin`) & TELEGRAM (`/offerta`)
+- **Cosa abbiamo fatto:**
+  1. 🛠️ **Backend & API Staff ([private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts), [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts))**: Aggiunti `listPrivateOffers`, `cancelPrivateOffer`, parser/factory unificati, autenticazione JWT admin (`supabase.auth.getUser`) e notifica automatica al topic Booking Editor su Telegram alla creazione di ogni offerta.
+  2. 💻 **Nuova Scheda Admin `LINK PRIVATI` ([PrivateOffersSection.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/PrivateOffersSection.tsx), [ResortDashboard.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/ResortDashboard.tsx))**: Creato pannello completo per selezionare sistemazione, date, ospiti, tariffa/sconto, colazioni, nome/email del cliente, ottenere anteprima live dei calcoli, copiare link o messaggio WhatsApp e gestire lo storico con annullamento rapido.
+  3. 🤖 **Comando Telegram `/booking` ([telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts))**: Integrato nel topic Booking Editor sia il wizard guidato con pulsanti per tutte le 18 unità (`po:r:...`) sia il formato rapido su una riga `/booking Room 4 | ...`, aggiornati `/menu` e `/cancel` (con alias `/offerta`).
+- **Verifica:** `npx tsc --noEmit` (`0` errori), test parser/calcoli ([test_private_offer_parser.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/test_private_offer_parser.ts)) superato, `security-audit.mjs` (`0` segreti).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare in produzione.
+
+---
+
 ### 📅 [13/12/2026 - ORE 14:50] · BLINDATURA OVERBOOKING CONTROLLATO & PAYPAL PER OFFERTE PRIVATE (`/village/offer/:token`)
 - **Cosa abbiamo fatto:**
   1. 🛡️ **Bypass Overbooking Esclusivo per Offerte Private**: Aggiornati [checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts) e [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts) affinché qualsiasi offerta privata `active` salti i blocchi di disponibilità anche in presenza di blocchi manuali sulla camera, lasciando la stanza protetta da terzi fino al pagamento avvenuto.
