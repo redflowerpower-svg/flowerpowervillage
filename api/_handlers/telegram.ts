@@ -43,11 +43,85 @@ import {
 } from "../_helpers/octorate-structures.js";
 import {
   PRIVATE_OFFER_ROOMS,
+  EXTRA_GUEST_NIGHTLY_PRICE,
+  PrivateBookingOffer,
   findPrivateOfferRoom,
+  normalizeOfferDateStr,
+  resolveLiveWebsiteNightlyPrice,
   createPrivateOfferRecord,
   parseTelegramOfferCommand,
   savePrivateOffer
 } from "../_helpers/private-offers.js";
+
+function formatOfferSummaryMsg(offer: PrivateBookingOffer): string {
+  const url = `https://www.flowerpowervillage.com/village/offer/${offer.token}`;
+  const extraGuestLine =
+    (offer.extraGuestNightly || 0) > 0
+      ? `\n➕ Ospiti extra: <b>${Number(offer.extraGuestNightly).toLocaleString('en')} THB/notte</b>`
+      : '';
+  const bfLine =
+    offer.breakfastCount > 0
+      ? `\n🍳 Colazioni: <b>${offer.breakfastCount} × ${offer.breakfastUnitPrice} THB</b> (${offer.breakfastCount * offer.breakfastUnitPrice} THB/notte)`
+      : '';
+  const acLine =
+    offer.extraAC && (offer.acNightlyPrice || 0) > 0
+      ? `\n❄️ Aria Condizionata: <b>Inclusa (+${Number(offer.acNightlyPrice).toLocaleString('en')} THB/notte)</b>`
+      : `\n❄️ Aria Condizionata: <b>A consumo (40 THB/kWh · ~20 THB/ora)</b>`;
+  const phoneLine = offer.guestPhone ? ` · 📞 ${escapeHtml(offer.guestPhone)}` : '';
+  const expiryStr = offer.expiresAt ? formatDateDMY(offer.expiresAt.slice(0, 10)) : '';
+  return (
+    `🎟️ <b>Link Prenotazione Privata Pronto!</b>\n\n` +
+    `👤 <b>${escapeHtml(offer.guestName)}</b> (<code>${escapeHtml(offer.guestEmail)}</code>${phoneLine})\n` +
+    `🏡 <b>${escapeHtml(offer.roomName)}</b>\n` +
+    `📅 <b>${formatDateDMY(offer.checkIn)} → ${formatDateDMY(offer.checkOut)}</b> (${offer.nights} notti)\n` +
+    `👥 Ospiti: <b>${offer.adults} Adulti${offer.children > 0 ? ` + ${offer.children} Bambini` : ''}</b>\n` +
+    `🏷️ Stanza: <b>${offer.roomDiscountedNightly.toLocaleString('en')} THB/notte</b>` +
+    (offer.discountPercent > 0 ? ` (<s>${offer.roomBaseNightly}</s> -${offer.discountPercent}%)` : '') +
+    extraGuestLine +
+    bfLine +
+    acLine +
+    `\n💰 <b>Totale: ${offer.totalAmount.toLocaleString('en')} THB</b>\n` +
+    `💳 <b>Deposito (${offer.depositPercent}%): ${offer.depositAmount.toLocaleString('en')} THB</b> (+ fee gateway)\n` +
+    (expiryStr ? `⏳ <b>Valido fino al: ${expiryStr}</b>\n` : '') +
+    `\n🔗 <b>Link da inviare al cliente:</b>\n${url}`
+  );
+}
+
+function buildOfferDiscountPreview(state: any): { text: string; replyMarkup: any } {
+  const room = findPrivateOfferRoom(state.accommodationId);
+  const baseNightly = Number(state.roomBaseNightly || room?.basePriceHigh || 0);
+  const totalGuests = Number(state.adults || 2) + Number(state.children || 0);
+  const extraGuestsCount = room ? Math.max(0, totalGuests - room.baseGuests) : 0;
+  const extraGuestNightly = extraGuestsCount * EXTRA_GUEST_NIGHTLY_PRICE;
+  const acNightly = state.extraAC ? Number(state.acNightlyPrice || room?.acNightlyPrice || 0) : 0;
+  const bfUnit = Number(state.breakfastUnitPrice || 0);
+  const bfCount = Number(state.breakfastCount || 0);
+  const expDays = Number(state.expiresInDays || 14);
+  const phoneDisplay = state.guestPhone ? ` · 📞 ${escapeHtml(state.guestPhone)}` : '';
+
+  return {
+    text:
+      `📋 <b>Riepilogo prima dello sconto:</b>\n` +
+      `🏡 <b>${escapeHtml(state.roomName)}</b> · ${formatDateDMY(state.checkIn)} → ${formatDateDMY(state.checkOut)}\n` +
+      `👤 <b>${escapeHtml(state.guestName)}</b> (<code>${escapeHtml(state.guestEmail)}</code>${phoneDisplay})\n` +
+      `👥 Ospiti: <b>${totalGuests}</b>\n` +
+      `🏷️ Tariffa sito rilevata: <b>${baseNightly.toLocaleString('en')} THB/notte</b>` +
+      (extraGuestNightly > 0 ? `\n➕ Ospiti extra: <b>+${extraGuestNightly.toLocaleString('en')} THB/notte</b>` : '') +
+      (bfCount > 0 ? `\n🍳 Colazioni: <b>${bfCount} × ${bfUnit} THB/giorno</b>` : '') +
+      (acNightly > 0
+        ? `\n❄️ Aria Condizionata: <b>+${acNightly.toLocaleString('en')} THB/notte</b>`
+        : '\n❄️ Aria Condizionata: A consumo (40 THB/kWh)') +
+      `\n⏳ Validità link: <b>${expDays} giorn${expDays === 1 ? 'o' : 'i'}</b>` +
+      `\n\n🏷️ <b>10/10 · Vuoi applicare lo sconto del 10% del sito?</b>`,
+    replyMarkup: {
+      inline_keyboard: [
+        [{ text: '✅ Sì — Applica 10% sconto sito', callback_data: 'po:disc:10' }],
+        [{ text: '❌ No — Prezzo pieno (0%)', callback_data: 'po:disc:0' }],
+        [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+      ]
+    }
+  };
+}
 import {
   sendPizzaOrderEmail,
   extractOrderMetadata
@@ -892,26 +966,6 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
           }
 
           const offerWizardKey = `offer_wizard_${chatId}_${threadId}`;
-          const formatOfferSummaryMsg = (offer: ReturnType<typeof createPrivateOfferRecord>) => {
-            const url = `https://www.flowerpowervillage.com/village/offer/${offer.token}`;
-            const bfLine =
-              offer.breakfastCount > 0
-                ? `\n🍳 Colazioni: <b>${offer.breakfastCount} × ${offer.breakfastUnitPrice} THB</b> (${offer.breakfastCount * offer.breakfastUnitPrice} THB/notte)`
-                : '';
-            return (
-              `🎟️ <b>Link Prenotazione Privata Pronto!</b>\n\n` +
-              `👤 <b>${escapeHtml(offer.guestName)}</b> (<code>${escapeHtml(offer.guestEmail)}</code>)\n` +
-              `🏡 <b>${escapeHtml(offer.roomName)}</b>\n` +
-              `📅 <b>${formatDateDMY(offer.checkIn)} → ${formatDateDMY(offer.checkOut)}</b> (${offer.nights} notti)\n` +
-              `👥 Ospiti: <b>${offer.adults} Adulti${offer.children > 0 ? ` + ${offer.children} Bambini` : ''}</b>\n` +
-              `🏷️ Stanza: <b>${offer.roomDiscountedNightly.toLocaleString('en')} THB/notte</b>` +
-              (offer.discountPercent > 0 ? ` (<s>${offer.roomBaseNightly}</s> -${offer.discountPercent}%)` : '') +
-              bfLine +
-              `\n💰 <b>Totale: ${offer.totalAmount.toLocaleString('en')} THB</b>\n` +
-              `💳 <b>Deposito (${offer.depositPercent}%): ${offer.depositAmount.toLocaleString('en')} THB</b> (+ fee gateway)\n\n` +
-              `🔗 <b>Link da inviare al cliente:</b>\n${url}`
-            );
-          };
 
           if (msgText === '/cancel' || msgText.startsWith('/cancel@')) {
             if (supabase) {
@@ -945,8 +999,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
               roomRows.push([{ text: '❌ Annulla', callback_data: 'po:cancel' }]);
               await sendEditorMsg(
                 `🎟️ <b>Nuova Prenotazione Privata (/booking)</b>\n\n` +
-                `Seleziona la sistemazione per il cliente (oppure invia tutto in una riga:\n` +
-                `<code>/booking Room 4 | 06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Nome Cognome | email@esempio.com</code>):`,
+                `👇 <b>1/10 · Seleziona l'alloggio</b> per iniziare la procedura guidata:`,
                 { inline_keyboard: roomRows }
               );
               return res.status(200).json({ status: 'private_offer_room_picker' });
@@ -989,7 +1042,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
               return res.status(200).json({ status: 'booking_editor_awaiting_query' });
             }
           } else {
-            // Controlla prima se siamo in attesa dei dettagli per /offerta
+            // Wizard guidato passo-passo per /booking
             if (supabase) {
               const { data: owData } = await supabase
                 .from('telegram_config')
@@ -1001,6 +1054,224 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
                 try {
                   wizardState = JSON.parse(owData.bot_token);
                 } catch {}
+
+                const saveWizardState = async (nextState: any) => {
+                  await supabase.from('telegram_config').upsert({
+                    id: offerWizardKey,
+                    bot_token: JSON.stringify(nextState),
+                    chat_id: String(chatId),
+                    updated_at: new Date().toISOString()
+                  });
+                };
+
+                if (wizardState?.step === 'awaiting_checkin') {
+                  const checkIn = normalizeOfferDateStr(msgText);
+                  if (!checkIn) {
+                    await sendEditorMsg(
+                      `⚠️ Data di arrivo non valida. Scrivi nel formato <code>GG/MM/AAAA</code> (es. <code>06/01/2027</code>) oppure <code>/cancel</code>:`,
+                      { force_reply: true, selective: true }
+                    );
+                    return res.status(200).json({ status: 'po_checkin_retry' });
+                  }
+                  await saveWizardState({ ...wizardState, step: 'awaiting_checkout', checkIn });
+                  await sendEditorMsg(
+                    `📅 Arrivo: <b>${formatDateDMY(checkIn)}</b>\n\n` +
+                    `<b>3/10 · Inserisci la data di partenza</b> (es. <code>11/01/2027</code>):`,
+                    { force_reply: true, selective: true }
+                  );
+                  return res.status(200).json({ status: 'po_awaiting_checkout' });
+                }
+
+                if (wizardState?.step === 'awaiting_checkout') {
+                  const checkOut = normalizeOfferDateStr(msgText);
+                  if (!checkOut || checkOut <= wizardState.checkIn) {
+                    await sendEditorMsg(
+                      `⚠️ Data di partenza non valida (deve essere successiva al ${formatDateDMY(wizardState.checkIn)}). Riprova (es. <code>11/01/2027</code>) oppure <code>/cancel</code>:`,
+                      { force_reply: true, selective: true }
+                    );
+                    return res.status(200).json({ status: 'po_checkout_retry' });
+                  }
+                  const room = findPrivateOfferRoom(wizardState.accommodationId);
+                  if (!room) {
+                    await supabase.from('telegram_config').delete().eq('id', offerWizardKey);
+                    await sendEditorMsg('❌ Alloggio non trovato. Scrivi /booking per ricominciare.');
+                    return res.status(200).json({ status: 'po_room_missing' });
+                  }
+                  const priceInfo = await resolveLiveWebsiteNightlyPrice(
+                    room,
+                    wizardState.checkIn,
+                    checkOut,
+                    supabase
+                  );
+                  await saveWizardState({
+                    ...wizardState,
+                    step: 'awaiting_guest_name',
+                    checkOut,
+                    roomBaseNightly: priceInfo.nightlyPrice,
+                    priceSource: priceInfo.source
+                  });
+                  await sendEditorMsg(
+                    `📅 <b>${formatDateDMY(wizardState.checkIn)} → ${formatDateDMY(checkOut)}</b>\n` +
+                    `💡 Tariffa online rilevata per <b>${escapeHtml(room.name)}</b>: <b>${priceInfo.nightlyPrice.toLocaleString('en')} THB/notte</b>\n\n` +
+                    `👤 <b>4/10 · Inserisci Nome e Cognome del cliente</b> (es. <code>Andrea Mittag</code>):`,
+                    { force_reply: true, selective: true }
+                  );
+                  return res.status(200).json({ status: 'po_awaiting_guest_name' });
+                }
+
+                if (wizardState?.step === 'awaiting_guest_name') {
+                  const guestName = msgText.trim();
+                  if (guestName.length < 2) {
+                    await sendEditorMsg(
+                      `⚠️ Inserisci almeno Nome e Cognome del cliente (es. <code>Andrea Mittag</code>):`,
+                      { force_reply: true, selective: true }
+                    );
+                    return res.status(200).json({ status: 'po_guest_name_retry' });
+                  }
+                  await saveWizardState({ ...wizardState, step: 'awaiting_breakfast', guestName });
+                  await sendEditorMsg(
+                    `👤 Cliente: <b>${escapeHtml(guestName)}</b>\n\n` +
+                    `🍳 <b>5/10 · Vuole le colazioni incluse?</b>`,
+                    {
+                      inline_keyboard: [
+                        [{ text: '❌ No colazioni', callback_data: 'po:bf:0' }],
+                        [{ text: '🍳 Sì — 200 THB/cad. (Listino Sito)', callback_data: 'po:bf:200' }],
+                        [{ text: '🍳 Sì — 150 THB/cad. (Speciale)', callback_data: 'po:bf:150' }],
+                        [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+                      ]
+                    }
+                  );
+                  return res.status(200).json({ status: 'po_awaiting_breakfast' });
+                }
+
+                if (wizardState?.step === 'awaiting_guests') {
+                  const gm = msgText.trim().match(/^(\d+)(?:\s*\+\s*(\d+))?$/);
+                  if (!gm || Number(gm[1]) < 1) {
+                    await sendEditorMsg(
+                      `⚠️ Scrivi semplicemente il numero di ospiti (es. <code>2</code>, <code>3</code>, <code>4</code>):`,
+                      { force_reply: true, selective: true }
+                    );
+                    return res.status(200).json({ status: 'po_guests_retry' });
+                  }
+                  const adults = Number(gm[1]);
+                  const children = gm[2] ? Number(gm[2]) : 0;
+                  const totalGuests = adults + children;
+                  const breakfastCount = Number(wizardState.breakfastUnitPrice || 0) > 0 ? totalGuests : 0;
+                  await saveWizardState({
+                    ...wizardState,
+                    step: 'awaiting_email',
+                    adults,
+                    children,
+                    breakfastCount
+                  });
+                  await sendEditorMsg(
+                    `👥 Ospiti: <b>${totalGuests}</b>\n\n` +
+                    `📧 <b>8/10 · Inserisci l'email del cliente</b> (dove riceverà la conferma PDF):`,
+                    { force_reply: true, selective: true }
+                  );
+                  return res.status(200).json({ status: 'po_awaiting_email' });
+                }
+
+                if (wizardState?.step === 'awaiting_email') {
+                  const emailMatch = msgText.trim().match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+                  if (!emailMatch) {
+                    await sendEditorMsg(
+                      `⚠️ Email non valida. Scrivi un indirizzo email corretto (es. <code>cliente@email.com</code>):`,
+                      { force_reply: true, selective: true }
+                    );
+                    return res.status(200).json({ status: 'po_email_retry' });
+                  }
+                  const guestEmail = emailMatch[0].trim();
+                  await saveWizardState({
+                    ...wizardState,
+                    step: 'awaiting_phone',
+                    guestEmail
+                  });
+                  await sendEditorMsg(
+                    `📧 Email: <code>${escapeHtml(guestEmail)}</code>\n\n` +
+                    `📞 <b>9/10 · Inserisci il numero di telefono / WhatsApp del cliente</b> (es. <code>+4915736606402</code>), oppure clicca <b>Salta</b>:`,
+                    {
+                      inline_keyboard: [
+                        [{ text: '⏭️ Salta (lo inserisce il cliente)', callback_data: 'po:phone:skip' }],
+                        [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+                      ]
+                    }
+                  );
+                  return res.status(200).json({ status: 'po_awaiting_phone' });
+                }
+
+                if (wizardState?.step === 'awaiting_phone') {
+                  const guestPhone = msgText.trim();
+                  if (guestPhone.length < 5) {
+                    await sendEditorMsg(
+                      `⚠️ Numero troppo corto. Scrivi il telefono completo (es. <code>+393331234567</code>) oppure clicca <b>Salta</b>:`,
+                      {
+                        inline_keyboard: [
+                          [{ text: '⏭️ Salta (lo inserisce il cliente)', callback_data: 'po:phone:skip' }],
+                          [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+                        ]
+                      }
+                    );
+                    return res.status(200).json({ status: 'po_phone_retry' });
+                  }
+                  await saveWizardState({
+                    ...wizardState,
+                    step: 'awaiting_expiry',
+                    guestPhone
+                  });
+                  await sendEditorMsg(
+                    `📞 Telefono: <b>${escapeHtml(guestPhone)}</b>\n\n` +
+                    `⏳ <b>Scadenza · Quanti giorni di validità deve avere il link?</b>\nScegli un pulsante oppure scrivi un numero di giorni (es. <code>2</code>, <code>5</code>, <code>10</code>):`,
+                    {
+                      inline_keyboard: [
+                        [
+                          { text: '1 giorno', callback_data: 'po:exp:1' },
+                          { text: '3 giorni', callback_data: 'po:exp:3' }
+                        ],
+                        [
+                          { text: '7 giorni', callback_data: 'po:exp:7' },
+                          { text: '14 giorni', callback_data: 'po:exp:14' }
+                        ],
+                        [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+                      ]
+                    }
+                  );
+                  return res.status(200).json({ status: 'po_awaiting_expiry' });
+                }
+
+                if (wizardState?.step === 'awaiting_expiry') {
+                  const daysMatch = msgText.trim().match(/^(\d{1,3})$/);
+                  const expiresInDays = daysMatch ? Number(daysMatch[1]) : NaN;
+                  if (Number.isNaN(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
+                    await sendEditorMsg(
+                      `⚠️ Scrivi un numero intero tra <code>1</code> e <code>365</code> giorni (es. <code>3</code>) oppure usa i pulsanti:`,
+                      {
+                        inline_keyboard: [
+                          [
+                            { text: '1 giorno', callback_data: 'po:exp:1' },
+                            { text: '3 giorni', callback_data: 'po:exp:3' }
+                          ],
+                          [
+                            { text: '7 giorni', callback_data: 'po:exp:7' },
+                            { text: '14 giorni', callback_data: 'po:exp:14' }
+                          ],
+                          [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+                        ]
+                      }
+                    );
+                    return res.status(200).json({ status: 'po_expiry_retry' });
+                  }
+                  const nextState = {
+                    ...wizardState,
+                    step: 'awaiting_discount',
+                    expiresInDays
+                  };
+                  await saveWizardState(nextState);
+                  const preview = buildOfferDiscountPreview(nextState);
+                  await sendEditorMsg(preview.text, preview.replyMarkup);
+                  return res.status(200).json({ status: 'po_awaiting_discount' });
+                }
+
                 if (wizardState?.step === 'awaiting_details' && wizardState?.accommodationId) {
                   const room = findPrivateOfferRoom(wizardState.accommodationId);
                   if (room) {
@@ -1948,7 +2219,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
         await supabase.from('telegram_config').upsert({
           id: offerWizardKey,
           bot_token: JSON.stringify({
-            step: 'awaiting_details',
+            step: 'awaiting_checkin',
             accommodationId: room.id,
             roomName: room.name
           }),
@@ -1958,15 +2229,192 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
       }
       await answerCb(`Selezionato: ${room.name}`);
       await editOfferMsg(
-        `🎟️ <b>Alloggio selezionato: ${escapeHtml(room.name)}</b>\n\n` +
-        `Rispondi ora in questo topic con i dati separati da <code>|</code>:\n` +
-        `<code>Arrivo Partenza | Prezzo/notte | Nome Cognome | Email</code>\n\n` +
-        `<b>Esempio completo</b> (con sconto, ospiti 2+2 e 4 colazioni da 150 THB):\n` +
-        `<code>06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Andrea Mittag | andinomine@hotmail.com</code>\n\n` +
-        `<b>Esempio rapido</b> (sconto 10% automatico, senza colazioni):\n` +
-        `<code>06/01/2027 11/01/2027 | 1690 | Mario Rossi | mario@email.com</code>`
+        `🏡 <b>Alloggio selezionato: ${escapeHtml(room.name)}</b>\n\n` +
+        `📅 <b>2/10 · Inserisci la data di arrivo</b> (es. <code>06/01/2027</code>):`
       );
-      return res.status(200).json({ status: 'po_awaiting_details', roomId: room.id });
+      return res.status(200).json({ status: 'po_awaiting_checkin', roomId: room.id });
+    }
+
+    const loadWizard = async () => {
+      if (!supabase) return null;
+      const { data } = await supabase
+        .from('telegram_config')
+        .select('bot_token')
+        .eq('id', offerWizardKey)
+        .maybeSingle();
+      if (!data?.bot_token) return null;
+      try {
+        return JSON.parse(data.bot_token);
+      } catch {
+        return null;
+      }
+    };
+
+    const saveWizard = async (nextState: any) => {
+      if (!supabase) return;
+      await supabase.from('telegram_config').upsert({
+        id: offerWizardKey,
+        bot_token: JSON.stringify(nextState),
+        chat_id: String(messageChatId),
+        updated_at: new Date().toISOString()
+      });
+    };
+
+    if (callbackData.startsWith('po:bf:')) {
+      const unitPrice = Number(callbackData.split(':')[2] || 0);
+      const state = await loadWizard();
+      const room = state?.accommodationId ? findPrivateOfferRoom(state.accommodationId) : undefined;
+      if (!state || !room) {
+        await answerCb('Sessione scaduta');
+        await editOfferMsg('⚠️ Sessione scaduta. Scrivi /booking per ricominciare.');
+        return res.status(200).json({ status: 'po_session_expired' });
+      }
+      await answerCb(unitPrice > 0 ? `Colazioni ${unitPrice} THB` : 'No colazioni');
+
+      if (room.acNightlyPrice > 0) {
+        await saveWizard({ ...state, step: 'awaiting_ac', breakfastUnitPrice: unitPrice });
+        await editOfferMsg(
+          `🍳 Colazioni: <b>${unitPrice > 0 ? `${unitPrice} THB/persona` : 'Non incluse'}</b>\n\n` +
+          `❄️ <b>6/10 · Vuole l'Aria Condizionata inclusa?</b>`,
+          {
+            inline_keyboard: [
+              [{ text: '❌ No (a consumo 40 THB/unità)', callback_data: 'po:ac:0' }],
+              [{ text: `❄️ Sì (+${room.acNightlyPrice} THB/notte)`, callback_data: 'po:ac:1' }],
+              [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+            ]
+          }
+        );
+        return res.status(200).json({ status: 'po_awaiting_ac' });
+      }
+
+      await saveWizard({
+        ...state,
+        step: 'awaiting_guests',
+        breakfastUnitPrice: unitPrice,
+        extraAC: false,
+        acNightlyPrice: 0
+      });
+      await editOfferMsg(
+        `🍳 Colazioni: <b>${unitPrice > 0 ? `${unitPrice} THB/persona` : 'Non incluse'}</b>\n` +
+        `❄️ Aria Condizionata: non disponibile in questo alloggio\n\n` +
+        `👥 <b>7/10 · Quanti ospiti?</b>\nScrivi semplicemente un numero (es. <code>2</code>, <code>3</code>, <code>4</code>):`
+      );
+      return res.status(200).json({ status: 'po_awaiting_guests' });
+    }
+
+    if (callbackData.startsWith('po:ac:')) {
+      const includeAc = callbackData.split(':')[2] === '1';
+      const state = await loadWizard();
+      const room = state?.accommodationId ? findPrivateOfferRoom(state.accommodationId) : undefined;
+      if (!state || !room) {
+        await answerCb('Sessione scaduta');
+        await editOfferMsg('⚠️ Sessione scaduta. Scrivi /booking per ricominciare.');
+        return res.status(200).json({ status: 'po_session_expired' });
+      }
+      const acNightlyPrice = includeAc ? room.acNightlyPrice : 0;
+      await saveWizard({
+        ...state,
+        step: 'awaiting_guests',
+        extraAC: includeAc,
+        acNightlyPrice
+      });
+      await answerCb(includeAc ? `AC inclusa (+${acNightlyPrice} THB)` : 'AC a consumo');
+      await editOfferMsg(
+        `❄️ Aria Condizionata: <b>${includeAc ? `Inclusa (+${acNightlyPrice} THB/notte)` : 'A consumo (40 THB/unità)'}</b>\n\n` +
+        `👥 <b>7/10 · Quanti ospiti?</b>\nScrivi semplicemente un numero (es. <code>2</code>, <code>3</code>, <code>4</code>):`
+      );
+      return res.status(200).json({ status: 'po_awaiting_guests' });
+    }
+
+    if (callbackData === 'po:phone:skip') {
+      const state = await loadWizard();
+      if (!state) {
+        await answerCb('Sessione scaduta');
+        await editOfferMsg('⚠️ Sessione scaduta. Scrivi /booking per ricominciare.');
+        return res.status(200).json({ status: 'po_session_expired' });
+      }
+      await saveWizard({
+        ...state,
+        step: 'awaiting_expiry',
+        guestPhone: ''
+      });
+      await answerCb('Telefono saltato');
+      await editOfferMsg(
+        `📞 Telefono: <i>lo inserirà il cliente al pagamento</i>\n\n` +
+        `⏳ <b>Scadenza · Quanti giorni di validità deve avere il link?</b>\nScegli un pulsante oppure scrivi un numero di giorni (es. <code>2</code>, <code>5</code>, <code>10</code>):`,
+        {
+          inline_keyboard: [
+            [
+              { text: '1 giorno', callback_data: 'po:exp:1' },
+              { text: '3 giorni', callback_data: 'po:exp:3' }
+            ],
+            [
+              { text: '7 giorni', callback_data: 'po:exp:7' },
+              { text: '14 giorni', callback_data: 'po:exp:14' }
+            ],
+            [{ text: '❌ Annulla', callback_data: 'po:cancel' }]
+          ]
+        }
+      );
+      return res.status(200).json({ status: 'po_awaiting_expiry' });
+    }
+
+    if (callbackData.startsWith('po:exp:')) {
+      const expiresInDays = Math.max(1, Number(callbackData.split(':')[2] || 14));
+      const state = await loadWizard();
+      if (!state) {
+        await answerCb('Sessione scaduta');
+        await editOfferMsg('⚠️ Sessione scaduta. Scrivi /booking per ricominciare.');
+        return res.status(200).json({ status: 'po_session_expired' });
+      }
+      const nextState = {
+        ...state,
+        step: 'awaiting_discount',
+        expiresInDays
+      };
+      await saveWizard(nextState);
+      await answerCb(`Validità: ${expiresInDays} giorni`);
+      const preview = buildOfferDiscountPreview(nextState);
+      await editOfferMsg(preview.text, preview.replyMarkup);
+      return res.status(200).json({ status: 'po_awaiting_discount' });
+    }
+
+    if (callbackData.startsWith('po:disc:')) {
+      const discountPercent = Number(callbackData.split(':')[2] || 0);
+      const state = await loadWizard();
+      const room = state?.accommodationId ? findPrivateOfferRoom(state.accommodationId) : undefined;
+      if (!state || !room || !state.checkIn || !state.checkOut || !state.guestName || !state.guestEmail) {
+        await answerCb('Sessione scaduta');
+        await editOfferMsg('⚠️ Sessione scaduta. Scrivi /booking per ricominciare.');
+        return res.status(200).json({ status: 'po_session_expired' });
+      }
+      const offer = createPrivateOfferRecord({
+        guestName: state.guestName,
+        guestEmail: state.guestEmail,
+        guestPhone: state.guestPhone || '',
+        accommodationId: room.id,
+        roomName: room.name,
+        checkIn: state.checkIn,
+        checkOut: state.checkOut,
+        adults: Number(state.adults || 2),
+        children: Number(state.children || 0),
+        roomBaseNightly: Number(state.roomBaseNightly),
+        discountPercent,
+        useWebsiteExtraGuestFee: true,
+        extraAC: Boolean(state.extraAC),
+        acNightlyPrice: Number(state.acNightlyPrice || 0),
+        breakfastCount: Number(state.breakfastCount || 0),
+        breakfastUnitPrice: Number(state.breakfastUnitPrice || 0),
+        depositPercent: 30,
+        expiresInDays: Number(state.expiresInDays || 14)
+      });
+      await savePrivateOffer(offer, supabase);
+      if (supabase) {
+        await supabase.from('telegram_config').delete().eq('id', offerWizardKey);
+      }
+      await answerCb(`Offerta creata (-${discountPercent}%)`);
+      await editOfferMsg(formatOfferSummaryMsg(offer));
+      return res.status(200).json({ status: 'po_wizard_completed', token: offer.token });
     }
   }
 

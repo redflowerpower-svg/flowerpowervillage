@@ -16,7 +16,8 @@ import {
   Building2,
   Phone,
   Mail,
-  User
+  User,
+  Wind
 } from "lucide-react";
 import { fetchAccommodations, Accommodation } from "../data/accommodationsService";
 
@@ -35,6 +36,9 @@ interface PrivateOfferData {
   roomBaseNightly: number;
   discountPercent: number;
   roomDiscountedNightly: number;
+  extraGuestNightly?: number;
+  extraAC?: boolean;
+  acNightlyPrice?: number;
   breakfastCount: number;
   breakfastUnitPrice: number;
   totalAmount: number;
@@ -175,6 +179,10 @@ export default function PrivateOfferPage() {
   }
 
   const roomTotal = offer.roomDiscountedNightly * offer.nights;
+  const extraGuestNightly = Number(offer.extraGuestNightly || 0);
+  const extraGuestTotal = extraGuestNightly * offer.nights;
+  const acNightly = offer.extraAC ? Number(offer.acNightlyPrice || 0) : 0;
+  const acTotal = acNightly * offer.nights;
   const breakfastNightly = offer.breakfastCount * offer.breakfastUnitPrice;
   const breakfastTotal = breakfastNightly * offer.nights;
   const balanceDue = offer.totalAmount - offer.depositAmount;
@@ -210,7 +218,7 @@ export default function PrivateOfferPage() {
           guestEmail: guestEmail.trim(),
           guestPhone: guestPhone.trim(),
           extraBreakfast: offer.breakfastCount > 0,
-          extraAC: false,
+          extraAC: Boolean(offer.extraAC),
           paymentMethod,
           paymentChannel: paymentMethod === "ksher" ? "card" : undefined,
           lang: "EN",
@@ -383,6 +391,36 @@ export default function PrivateOfferPage() {
                 </div>
                 <p className="font-bold text-stone-900 whitespace-nowrap">{roomTotal.toLocaleString()} THB</p>
               </div>
+
+              {extraGuestTotal > 0 && (
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="font-semibold text-stone-900 flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-[#2d4a3e]" />
+                      Extra Guests ({offer.nights} nights)
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      {extraGuestNightly.toLocaleString()} THB/night
+                    </p>
+                  </div>
+                  <p className="font-bold text-stone-900 whitespace-nowrap">{extraGuestTotal.toLocaleString()} THB</p>
+                </div>
+              )}
+
+              {offer.extraAC && acTotal > 0 && (
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="font-semibold text-stone-900 flex items-center gap-1.5">
+                      <Wind className="w-4 h-4 text-sky-600" />
+                      Air Conditioning Included ({offer.nights} nights)
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      {acNightly.toLocaleString()} THB/night
+                    </p>
+                  </div>
+                  <p className="font-bold text-stone-900 whitespace-nowrap">{acTotal.toLocaleString()} THB</p>
+                </div>
+              )}
 
               {offer.breakfastCount > 0 && (
                 <div className="flex items-start justify-between gap-4">

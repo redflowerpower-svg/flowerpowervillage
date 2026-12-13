@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [13/12/2026 - ORE 16:45] · WIZARD `/booking` STEP-BY-STEP SU TELEGRAM CON TARIFFE LIVE WEBSITE & AC
+- **Cosa abbiamo fatto:**
+  1. 🤖 **Procedura Guidata 1 Domanda alla Volta (`/booking` in [telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts))**: Trasformato `/booking` nel topic *Booking Editor* in un percorso guidato in 10 passaggi: Alloggio → Arrivo → Partenza (recuperando in automatico la tariffa live online del website/Octorate via `resolveLiveWebsiteNightlyPrice`) → Nome e Cognome → Colazioni (No / 200 THB / 150 THB) → Aria Condizionata (No a consumo / Sì tariffa sito) → Ospiti (numero libero) → Email → Telefono/WhatsApp (con *Salta*) → Scadenza link (giorni) → Sconto 10% Sito (Sì / No). Aggiornata anche [PrivateOffersSection.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/PrivateOffersSection.tsx) con campo scadenza link in giorni.
+  2. ❄️ **Supporto AC & Ospiti Extra su Offerta & Checkout ([private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts), [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts), [checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts), [PrivateOfferPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/booking/pages/PrivateOfferPage.tsx))**: Mostrate chiaramente eventuali voci extra ospiti e aria condizionata nella pagina pubblica del cliente e trasmesse a `pending_bookings` al pagamento.
+- **Verifica:** `npx tsc --noEmit` (`0` errori), [test_private_offer_parser.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/test_private_offer_parser.ts) superato (incluso test AC + extra ospiti), `security-audit.mjs` (`0` segreti).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare in produzione.
+
+---
+
 ### 📅 [13/12/2026 - ORE 16:05] · GENERATORE LINK PRENOTAZIONI PRIVATE IN ADMIN (`/admin`) & TELEGRAM (`/offerta`)
 - **Cosa abbiamo fatto:**
   1. 🛠️ **Backend & API Staff ([private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts), [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts))**: Aggiunti `listPrivateOffers`, `cancelPrivateOffer`, parser/factory unificati, autenticazione JWT admin (`supabase.auth.getUser`) e notifica automatica al topic Booking Editor su Telegram alla creazione di ogni offerta.

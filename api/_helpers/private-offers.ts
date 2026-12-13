@@ -12,27 +12,33 @@ export interface PrivateOfferRoomOption {
   name: string;
   category: string;
   defaultAdults: number;
+  baseGuests: number;
+  basePriceHigh: number;
+  basePriceLow: number;
+  acNightlyPrice: number;
 }
 
+export const EXTRA_GUEST_NIGHTLY_PRICE = 200;
+
 export const PRIVATE_OFFER_ROOMS: PrivateOfferRoomOption[] = [
-  { id: 529784, name: 'Jungle Villa', category: 'VILLE', defaultAdults: 4 },
-  { id: 495807, name: 'Jungle Villa Left', category: 'VILLE', defaultAdults: 2 },
-  { id: 495980, name: 'Jungle Villa Right', category: 'VILLE', defaultAdults: 2 },
-  { id: 495566, name: 'Peace & Love Villa', category: 'VILLE', defaultAdults: 2 },
-  { id: 449348, name: 'Villa Penthouse', category: 'VILLE', defaultAdults: 2 },
-  { id: 449385, name: 'Yellow Bungalow', category: 'BUNGALOW', defaultAdults: 2 },
-  { id: 449422, name: 'Red Bungalow', category: 'BUNGALOW', defaultAdults: 2 },
-  { id: 449668, name: 'Green Bungalow', category: 'BUNGALOW', defaultAdults: 2 },
-  { id: 449675, name: 'Camel Tent Bungalow', category: 'TENDE GLAMPING', defaultAdults: 2 },
-  { id: 449674, name: 'Lagoon Tent Bungalow', category: 'TENDE GLAMPING', defaultAdults: 2 },
-  { id: 449742, name: 'Internal Room', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 449678, name: 'Room 1', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 449684, name: 'Room 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 449699, name: 'Room 3', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 449724, name: 'Room 4', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 449730, name: 'Room 5', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 449736, name: 'Lodge 1', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 },
-  { id: 923905, name: 'Lodge 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2 }
+  { id: 529784, name: 'Jungle Villa', category: 'VILLE', defaultAdults: 4, baseGuests: 8, basePriceHigh: 4800, basePriceLow: 1200, acNightlyPrice: 800 },
+  { id: 495807, name: 'Jungle Villa Left', category: 'VILLE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 2400, basePriceLow: 600, acNightlyPrice: 400 },
+  { id: 495980, name: 'Jungle Villa Right', category: 'VILLE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 2400, basePriceLow: 600, acNightlyPrice: 400 },
+  { id: 495566, name: 'Peace & Love Villa', category: 'VILLE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 2400, basePriceLow: 600, acNightlyPrice: 400 },
+  { id: 449348, name: 'Villa Penthouse', category: 'VILLE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 2400, basePriceLow: 600, acNightlyPrice: 800 },
+  { id: 449385, name: 'Yellow Bungalow', category: 'BUNGALOW', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1800, basePriceLow: 750, acNightlyPrice: 500 },
+  { id: 449422, name: 'Red Bungalow', category: 'BUNGALOW', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1800, basePriceLow: 750, acNightlyPrice: 500 },
+  { id: 449668, name: 'Green Bungalow', category: 'BUNGALOW', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1800, basePriceLow: 790, acNightlyPrice: 500 },
+  { id: 449675, name: 'Camel Tent Bungalow', category: 'TENDE GLAMPING', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1400, basePriceLow: 350, acNightlyPrice: 0 },
+  { id: 449674, name: 'Lagoon Tent Bungalow', category: 'TENDE GLAMPING', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1400, basePriceLow: 350, acNightlyPrice: 0 },
+  { id: 449742, name: 'Internal Room', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1000, basePriceLow: 250, acNightlyPrice: 0 },
+  { id: 449678, name: 'Room 1', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1000, basePriceLow: 250, acNightlyPrice: 500 },
+  { id: 449684, name: 'Room 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1000, basePriceLow: 250, acNightlyPrice: 500 },
+  { id: 449699, name: 'Room 3', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1000, basePriceLow: 250, acNightlyPrice: 500 },
+  { id: 449724, name: 'Room 4', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1000, basePriceLow: 250, acNightlyPrice: 500 },
+  { id: 449730, name: 'Room 5', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 2, basePriceHigh: 1000, basePriceLow: 250, acNightlyPrice: 500 },
+  { id: 449736, name: 'Lodge 1', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 1600, basePriceLow: 400, acNightlyPrice: 500 },
+  { id: 923905, name: 'Lodge 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 1600, basePriceLow: 400, acNightlyPrice: 500 }
 ];
 
 export interface PrivateBookingOffer {
@@ -50,6 +56,9 @@ export interface PrivateBookingOffer {
   roomBaseNightly: number;
   discountPercent: number;
   roomDiscountedNightly: number;
+  extraGuestNightly?: number;
+  extraAC?: boolean;
+  acNightlyPrice?: number;
   breakfastCount: number;
   breakfastUnitPrice: number;
   totalAmount: number;
@@ -76,6 +85,10 @@ export interface CreatePrivateOfferInput {
   children?: number;
   roomBaseNightly: number;
   discountPercent?: number;
+  extraGuestNightly?: number;
+  useWebsiteExtraGuestFee?: boolean;
+  extraAC?: boolean;
+  acNightlyPrice?: number;
   breakfastCount?: number;
   breakfastUnitPrice?: number;
   depositPercent?: number;
@@ -121,19 +134,77 @@ export function normalizeOfferDateStr(raw: string): string | null {
   return null;
 }
 
+export async function resolveLiveWebsiteNightlyPrice(
+  room: PrivateOfferRoomOption,
+  checkIn: string,
+  checkOut: string,
+  supabase: any
+): Promise<{ nightlyPrice: number; source: 'octorate_live' | 'website_fallback' }> {
+  try {
+    const { verifyLiveAvailabilityForCheckout } = await import('./octorate-availability-guard.js');
+    const guard = await verifyLiveAvailabilityForCheckout({
+      accommodationId: room.id,
+      roomNameHint: room.name,
+      checkIn,
+      checkOut,
+      lang: 'EN',
+      supabaseAdmin: supabase,
+      skipSoftHoldCheck: true
+    });
+    if (guard.averageNightlyPrice && guard.averageNightlyPrice > 0) {
+      return {
+        nightlyPrice: Math.round(guard.averageNightlyPrice),
+        source: 'octorate_live'
+      };
+    }
+  } catch (err) {
+    console.warn(`[PrivateOffers] Live Octorate price lookup fallback for ${room.name}:`, err);
+  }
+
+  const startMonth = new Date(`${checkIn.slice(0, 10)}T00:00:00Z`).getUTCMonth();
+  const endMonth = new Date(`${checkOut.slice(0, 10)}T00:00:00Z`).getUTCMonth();
+  const lowMonths = [4, 5, 6, 7, 8, 9];
+  const isLow = lowMonths.includes(startMonth) || lowMonths.includes(endMonth);
+  return {
+    nightlyPrice: isLow ? room.basePriceLow : room.basePriceHigh,
+    source: 'website_fallback'
+  };
+}
+
 export function createPrivateOfferRecord(input: CreatePrivateOfferInput): PrivateBookingOffer {
   const start = new Date(`${input.checkIn.slice(0, 10)}T00:00:00Z`);
   const end = new Date(`${input.checkOut.slice(0, 10)}T00:00:00Z`);
   const nights = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
 
+  const roomCfg = findPrivateOfferRoom(input.accommodationId) || findPrivateOfferRoom(input.roomName);
+  const adults = Math.max(1, Number(input.adults ?? 2));
+  const children = Math.max(0, Number(input.children ?? 0));
+  const totalGuests = adults + children;
+
   const baseNightly = Number(input.roomBaseNightly);
   const discPct = Number(input.discountPercent ?? 10);
   const discountedNightly = Math.round(baseNightly * (1 - discPct / 100));
+
+  const computedExtraGuestNightly =
+    input.extraGuestNightly !== undefined
+      ? Math.max(0, Number(input.extraGuestNightly))
+      : input.useWebsiteExtraGuestFee && roomCfg
+      ? Math.max(0, totalGuests - roomCfg.baseGuests) * EXTRA_GUEST_NIGHTLY_PRICE
+      : 0;
+
+  const extraAC = Boolean(input.extraAC);
+  const acNightlyPrice = extraAC
+    ? Math.max(0, Number(input.acNightlyPrice ?? roomCfg?.acNightlyPrice ?? 0))
+    : 0;
+
   const breakfastCount = Math.max(0, Number(input.breakfastCount ?? 0));
   const breakfastUnitPrice = Math.max(0, Number(input.breakfastUnitPrice ?? 150));
+
   const roomTotal = discountedNightly * nights;
+  const extraGuestTotal = computedExtraGuestNightly * nights;
   const breakfastTotal = breakfastCount * breakfastUnitPrice * nights;
-  const totalAmount = roomTotal + breakfastTotal;
+  const acTotal = extraAC ? acNightlyPrice * nights : 0;
+  const totalAmount = roomTotal + extraGuestTotal + breakfastTotal + acTotal;
   const depositPercent = Number(input.depositPercent ?? 30);
   const depositAmount = Math.round(totalAmount * (depositPercent / 100));
 
@@ -153,11 +224,14 @@ export function createPrivateOfferRecord(input: CreatePrivateOfferInput): Privat
     checkIn: input.checkIn.slice(0, 10),
     checkOut: input.checkOut.slice(0, 10),
     nights,
-    adults: Math.max(1, Number(input.adults ?? 2)),
-    children: Math.max(0, Number(input.children ?? 0)),
+    adults,
+    children,
     roomBaseNightly: baseNightly,
     discountPercent: discPct,
     roomDiscountedNightly: discountedNightly,
+    extraGuestNightly: computedExtraGuestNightly,
+    extraAC,
+    acNightlyPrice,
     breakfastCount,
     breakfastUnitPrice,
     totalAmount,
@@ -213,7 +287,6 @@ export function parseTelegramOfferCommand(
     };
   }
 
-  // Segment 0: dates (`06/01/2027 11/01/2027` or `06/01/2027 -> 11/01/2027`)
   const dateMatches = remaining[0].match(/(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4})/g) || [];
   if (dateMatches.length < 2) {
     return {
@@ -230,7 +303,6 @@ export function parseTelegramOfferCommand(
     };
   }
 
-  // Segment 1: price and optional discount (`1690` or `1690 -10%` or `1690 0%`)
   const priceTokens = remaining[1].match(/(\d+(?:\.\d+)?)\s*(?:-\s*(\d+(?:\.\d+)?)\s*%|\s+(\d+(?:\.\d+)?)\s*%)?/);
   const roomBaseNightly = priceTokens ? Number(priceTokens[1]) : NaN;
   if (Number.isNaN(roomBaseNightly) || roomBaseNightly <= 0) {
@@ -242,7 +314,6 @@ export function parseTelegramOfferCommand(
   const explicitDisc = priceTokens?.[2] ?? priceTokens?.[3];
   const discountPercent = explicitDisc !== undefined ? Number(explicitDisc) : 10;
 
-  // Tail two segments: Guest Name & Guest Email (plus optional phone in email segment)
   const emailSeg = remaining[remaining.length - 1];
   const emailMatch = emailSeg.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   if (!emailMatch) {
@@ -257,7 +328,6 @@ export function parseTelegramOfferCommand(
     return { ok: false, error: 'Inserisci Nome e Cognome del cliente.' };
   }
 
-  // Optional middle segments between price (index 1) and guestName (length - 2)
   let adults = room.defaultAdults;
   let children = 0;
   let breakfastCount = 0;
@@ -313,6 +383,9 @@ function mapRowToOffer(row: any): PrivateBookingOffer {
     roomBaseNightly: Number(row.room_base_nightly),
     discountPercent: Number(row.discount_percent),
     roomDiscountedNightly: Number(row.room_discounted_nightly),
+    extraGuestNightly: Number(row.extra_guest_nightly || 0),
+    extraAC: Boolean(row.extra_ac),
+    acNightlyPrice: Number(row.ac_nightly_price || 0),
     breakfastCount: Number(row.breakfast_count),
     breakfastUnitPrice: Number(row.breakfast_unit_price),
     totalAmount: Number(row.total_amount),
@@ -340,7 +413,6 @@ export async function getPrivateOffer(
   if (!token || !supabase) return null;
   const cleanToken = String(token).trim();
 
-  // 1. Try dedicated table first
   try {
     const { data, error } = await supabase
       .from('private_booking_offers')
@@ -355,7 +427,6 @@ export async function getPrivateOffer(
     // Fallback to KV below
   }
 
-  // 2. Fallback to telegram_config KV store
   try {
     const { data, error } = await supabase
       .from('telegram_config')
@@ -364,7 +435,13 @@ export async function getPrivateOffer(
       .maybeSingle();
 
     if (!error && data?.bot_token) {
-      return JSON.parse(data.bot_token) as PrivateBookingOffer;
+      const parsed = JSON.parse(data.bot_token) as PrivateBookingOffer;
+      return {
+        ...parsed,
+        extraGuestNightly: Number(parsed.extraGuestNightly || 0),
+        extraAC: Boolean(parsed.extraAC),
+        acNightlyPrice: Number(parsed.acNightlyPrice || 0)
+      };
     }
   } catch (err) {
     console.warn('[PrivateOffers] KV read error:', err);
@@ -379,7 +456,6 @@ export async function listPrivateOffers(
 ): Promise<PrivateBookingOffer[]> {
   if (!supabase) return [];
 
-  // 1. Try dedicated table first
   try {
     const { data, error } = await supabase
       .from('private_booking_offers')
@@ -394,7 +470,6 @@ export async function listPrivateOffers(
     // Fallback to KV below
   }
 
-  // 2. Fallback to telegram_config KV store
   try {
     const { data, error } = await supabase
       .from('telegram_config')
