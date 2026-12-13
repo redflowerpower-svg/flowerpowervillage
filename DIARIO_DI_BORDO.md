@@ -3,6 +3,19 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [13/12/2026 - ORE 12:48] · PULIZIA OVERBOOKING DENNIS KRUPP & LOCK ATOMICO ANTI-RACE-CONDITION CHECKOUT
+- **Cosa abbiamo fatto:**
+  1. 🧹 **Pulizia Live Octorate & Allineamento Supabase (`FPBK09861103` — Dennis Krupp `16–19/04/2027`)**: Cancellata la sola copia duplicata `#130925840` su `Room 1` (`366879`) e il relativo specchio duplicato `#130925880` su `Room 1 2` (`619403`), mantenendo attiva unicamente la prenotazione originale `#130925839` (con specchio `#130925878`), e aggiornato `pending_booking_FPBK09861103` su Supabase a `confirmed`.
+  2. ✉️ **Bozza Gmail per l'Ospite**: Creata in Gmail la bozza di risposta (`r-7415011348245826162`) sul thread `Booking 16.-19.04.` per `krupp.dennis1@gmail.com` con conferma di `#130925839`, caparra `937 THB`, totale `3.003 THB` e saldo all'arrivo `2.066 THB`.
+  3. 🔒 **Lock Atomico Su Supabase & Persistenza Immediata `confirmed`**:
+     - Aggiunti `claimPendingBookingForProcessingAsync` (TTL `90s`, optimistic concurrency control su `telegram_config`) e `waitForPendingBookingResolutionAsync` in [pending-bookings.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/pending-bookings.ts).
+     - Aggiornato [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts) per acquisire il lock prima di contattare Octorate, salvare `status: "confirmed"` **subito dopo** la creazione della prenotazione (prima di mirroring, Auto-Shield, Drive ed email) ed evitare che la Barriera 3 sovrascriva una prenotazione già confermata.
+     - Aggiornato `handleKsherWebhook` in [payments-admin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/payments-admin.ts) per ignorare i ritentativi su sessioni già `overbooking_blocked` o `processing` evitando falsi allarmi Telegram ripetuti.
+- **Verifica:** `npx tsc --noEmit` (`0` errori), `npm run api:check` (OK), `npm run test:booking` (`108/108` test passati), test unitario di concorrenza sul lock atomico superato e verifica live Octorate (`1` prenotazione su `366879` + `1` mirror su `619403`).
+- **Stato:** 🟡 **PRONTO SU `staging`** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare la blindatura anti-race-condition in produzione.
+
+---
+
 ### 📅 [12/12/2026 - ORE 22:15] · SISTEMA LINK PRENOTAZIONE PRIVATA (`/village/offer/:token`) & OFFERTA ANDREA MITTAG
 - **Cosa abbiamo fatto:**
   1. 🎟️ **Infrastruttura Offerte Private Monouso**: Creata la migrazione [20261212000000_create_private_booking_offers.sql](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/supabase/migrations/20261212000000_create_private_booking_offers.sql), il helper [private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts) e l'endpoint [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts) registrato in [[...route].ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/%5B...route%5D.ts).

@@ -249,3 +249,177 @@ export async function findConflictingPendingBookingsAsync(params: {
 
   return null;
 }
+
+const PROCESSING_LOCK_TTL_MS = 90 * 1000;
+
+function buildFallbackPendingRecord(
+  sessionId: string,
+  seed?: Partial<PendingBookingRecord>
+): PendingBookingRecord {
+  return {
+    sessionId,
+    gateway: seed?.gateway || 'ksher',
+    accommodationId: Number(seed?.accommodationId || 0),
+    accommodationName: seed?.accommodationName || '',
+    checkIn: seed?.checkIn || '',
+    checkOut: seed?.checkOut || '',
+    nights: Number(seed?.nights || 1),
+    guests: Number(seed?.guests || 1),
+    guestName: seed?.guestName || '',
+    guestEmail: seed?.guestEmail || '',
+    guestPhone: seed?.guestPhone || '',
+    extraBreakfast: Boolean(seed?.extraBreakfast),
+    extraAC: Boolean(seed?.extraAC),
+    grandTotal: Number(seed?.grandTotal || 0),
+    depositAmount: Number(seed?.depositAmount || 0),
+    balanceDue: Number(seed?.balanceDue || 0),
+    promoCode: seed?.promoCode ?? null,
+    discountType: seed?.discountType ?? null,
+    discountValue: seed?.discountValue ?? null,
+    discountAmount: seed?.discountAmount ?? 0,
+    lang: seed?.lang || 'EN',
+    origin: seed?.origin,
+    createdAt: seed?.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    status: 'processing'
+  };
+}
+
+/**
+ * Atomically claims a pending booking session for Octorate finalization (`status = 'processing'`)
+ * using optimistic locking in Postgres (`telegram_config`) so concurrent `/api/verify` and
+ * `/api/ksher-webhook` requests cannot create duplicate reservations.
+ */
+export async function claimPendingBookingForProcessingAsync(
+  sessionId: string,
+  supabaseAdmin?: any,
+  seedRecord?: Partial<PendingBookingRecord>
+): Promise<{ acquired: boolean; existing: PendingBookingRecord | null }> {
+  if (!sessionId) return { acquired: false, existing: null };
+
+  const client = supabaseAdmin || getDefaultSupabaseAdmin();
+  if (!client) {
+    return { acquired: true, existing: getPendingBooking(sessionId) };
+  }
+
+  const rowId = `${PENDING_KEY_PREFIX}${sessionId}`;
+
+  try {
+    const { data: row, error: readErr } = await client
+      .from("telegram_config")
+      .select("id, bot_token, chat_id, updated_at")
+      .eq("id", rowId)
+      .maybeSingle();
+
+    if (readErr) {
+      console.warn(`[PendingBookings] Lock read error for ${sessionId}:`, readErr.message);
+      return { acquired: false, existing: getPendingBooking(sessionId) };
+    }
+
+    if (!row) {
+      const initialRecord = buildFallbackPendingRecord(sessionId, seedRecord);
+      const { error: insErr } = await client
+        .from("telegram_config")
+        .insert({
+          id: rowId,
+          bot_token: JSON.stringify(initialRecord),
+          chat_id: 'processing',
+          updated_at: new Date().toISOString()
+        })
+        .select("id");
+
+      if (!insErr) {
+        savePendingBooking(initialRecord);
+        return { acquired: true, existing: initialRecord };
+      }
+
+      const latest = await getPendingBookingAsync(sessionId, client);
+      return { acquired: false, existing: latest };
+    }
+
+    let existing: PendingBookingRecord | null = null;
+    try {
+      if (row.bot_token) existing = JSON.parse(row.bot_token) as PendingBookingRecord;
+    } catch {
+      existing = null;
+    }
+
+    const rowStatus = String(row.chat_id || existing?.status || 'pending');
+    if ((rowStatus === 'confirmed' || existing?.status === 'confirmed') && existing?.octorateReservationId) {
+      savePendingBooking(existing);
+      return { acquired: false, existing };
+    }
+    if (rowStatus === 'overbooking_blocked' || existing?.status === 'overbooking_blocked') {
+      if (existing) savePendingBooking(existing);
+      return { acquired: false, existing };
+    }
+
+    const updatedMs = row.updated_at ? Date.parse(row.updated_at) : Number(existing?.updatedAt || 0);
+    const isFreshProcessing =
+      (rowStatus === 'processing' || existing?.status === 'processing') &&
+      Number.isFinite(updatedMs) &&
+      updatedMs > 0 &&
+      (Date.now() - updatedMs) < PROCESSING_LOCK_TTL_MS;
+
+    if (isFreshProcessing) {
+      if (existing) savePendingBooking(existing);
+      return { acquired: false, existing };
+    }
+
+    const nextRecord: PendingBookingRecord = {
+      ...buildFallbackPendingRecord(sessionId, seedRecord),
+      ...(existing || {}),
+      status: 'processing',
+      updatedAt: Date.now()
+    };
+
+    let updateQuery = client
+      .from("telegram_config")
+      .update({
+        bot_token: JSON.stringify(nextRecord),
+        chat_id: 'processing',
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", rowId)
+      .eq("chat_id", row.chat_id);
+
+    if (row.updated_at) {
+      updateQuery = updateQuery.eq("updated_at", row.updated_at);
+    }
+
+    const { data: updatedRows, error: updErr } = await updateQuery.select("id");
+    if (!updErr && Array.isArray(updatedRows) && updatedRows.length === 1) {
+      savePendingBooking(nextRecord);
+      return { acquired: true, existing: nextRecord };
+    }
+
+    const latest = await getPendingBookingAsync(sessionId, client);
+    return { acquired: false, existing: latest };
+  } catch (err) {
+    console.warn(`[PendingBookings] Claim lock exception for ${sessionId}:`, err);
+    const latest = await getPendingBookingAsync(sessionId, client);
+    return { acquired: false, existing: latest };
+  }
+}
+
+/**
+ * Waits briefly for a concurrent processor to finish finalizing `sessionId`.
+ */
+export async function waitForPendingBookingResolutionAsync(
+  sessionId: string,
+  supabaseAdmin?: any,
+  timeoutMs = 15000
+): Promise<PendingBookingRecord | null> {
+  if (!sessionId) return null;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const rec = await getPendingBookingAsync(sessionId, supabaseAdmin);
+    if (rec && rec.status !== 'processing') {
+      return rec;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+
+  return getPendingBookingAsync(sessionId, supabaseAdmin);
+}
