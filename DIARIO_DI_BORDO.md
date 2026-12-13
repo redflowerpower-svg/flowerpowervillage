@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [13/12/2026 - ORE 14:50] · BLINDATURA OVERBOOKING CONTROLLATO & PAYPAL PER OFFERTE PRIVATE (`/village/offer/:token`)
+- **Cosa abbiamo fatto:**
+  1. 🛡️ **Bypass Overbooking Esclusivo per Offerte Private**: Aggiornati [checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts) e [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts) affinché qualsiasi offerta privata `active` salti i blocchi di disponibilità anche in presenza di blocchi manuali sulla camera, lasciando la stanza protetta da terzi fino al pagamento avvenuto.
+  2. 💳 **Supporto `pending_bookings` su PayPal & Alert Telegram Sblocco**: Salvato `pendingRecord` anche su PayPal e aggiunto alert Telegram automatico alla conferma del pagamento per avvisare lo staff di rimuovere il blocco manuale precedente.
+  3. 🖥️ **Gestione Ritorno Gateway**: Aggiornato [PrivateOfferPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/booking/pages/PrivateOfferPage.tsx) per mostrare messaggi chiari su `?booking=failed` / `?booking=cancelled`.
+- **Verifica:** `npx tsc --noEmit` (`0` errori) + audit anti-leak + deploy in produzione su `main`.
+
+---
+
 ### 📅 [13/12/2026 - ORE 14:05] · PULIZIA OVERBOOKING `Room 3 2` HABITAT & AUTO-CHIUSURA STANDBY SU CANCELLAZIONI/MODIFICHE
 - **Cosa abbiamo fatto:**
   1. 🧹 **Pulizia Live Octorate su Habitat (`619403`)**: Cancellato esclusivamente il duplicato specchio `#130919081` (`MIRROR-130899817-b1eb`) su `Room 3 2` (`Justine Jacques`, `03–06/01/2027`), mantenendo attivi lo specchio canonico `#130914687` (`MIRROR-130899817`) su `619403` e la prenotazione Master `#130899817` su `366879` (Flower Power Village). Risigillate con `availability: 0` + `stopSells: true` le notti rimaste aperte su `Room 3 2` (`03–17/01/2027`), `Room 2 2` (`25–30/01/2027`) e `Room 1 2` (`06–08/02/2027`): tutte le 7 Madri di `619403` risultano chiuse al 100%.

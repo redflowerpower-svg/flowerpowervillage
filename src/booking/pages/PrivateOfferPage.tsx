@@ -64,7 +64,13 @@ export default function PrivateOfferPage() {
   const [guestPhone, setGuestPhone] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"ksher" | "paypal" | "bank_transfer">("ksher");
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("booking");
+    if (status === "failed") return "Payment was not completed. Please try again or choose another payment method.";
+    if (status === "cancelled") return "Payment was cancelled. You can retry whenever you are ready.";
+    return null;
+  });
   const [bankTransferInfo, setBankTransferInfo] = useState<any | null>(null);
 
   useEffect(() => {
