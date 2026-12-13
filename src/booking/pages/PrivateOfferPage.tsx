@@ -196,7 +196,7 @@ export default function PrivateOfferPage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/checkout", {
+      const res = await fetch("/api/create-checkout-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -212,6 +212,7 @@ export default function PrivateOfferPage() {
           extraBreakfast: offer.breakfastCount > 0,
           extraAC: false,
           paymentMethod,
+          paymentChannel: paymentMethod === "ksher" ? "card" : undefined,
           lang: "EN",
           origin: window.location.origin
         })
