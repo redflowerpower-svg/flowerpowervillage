@@ -250,7 +250,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
       }
     }
 
-    if (!isSimulatedTest && !activePrivateOffer?.replacesOctorateId) {
+    if (!isSimulatedTest && !activePrivateOffer) {
       const guard = await verifyLiveAvailabilityForCheckout({
         accommodationId,
         roomNameHint: room.name,
@@ -543,6 +543,39 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
       if (!orderRes.ok || !approveLink) {
         throw new Error(`Errore creazione ordine PayPal: ${orderData.message || JSON.stringify(orderData)}`);
       }
+
+      const pendingPaypalRecord: PendingBookingRecord = {
+        sessionId: orderData.id,
+        gateway: 'paypal',
+        accommodationId: Number(accommodationId),
+        accommodationName: room.name,
+        checkIn,
+        checkOut,
+        nights,
+        guests: Number(guests),
+        guestName,
+        guestEmail,
+        guestPhone,
+        extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
+        extraAC: isAcRequested && acConfig.available,
+        acType: acConfig.type,
+        acPricePerNight: acConfig.pricePerNightTotal,
+        acTotal: totalACPrice,
+        grandTotal,
+        depositAmount: payableDepositAmount,
+        balanceDue,
+        promoCode: promoCode || null,
+        discountType: discountType || null,
+        discountValue: discountValue || null,
+        discountAmount: promoDiscountAmount || directDiscountAmount || 0,
+        offerToken: activePrivateOffer?.token || null,
+        replacesOctorateId: activePrivateOffer?.replacesOctorateId || null,
+        lang: lang || 'EN',
+        origin: cleanOrigin,
+        status: 'pending',
+        createdAt: Date.now()
+      };
+      await savePendingBookingAsync(pendingPaypalRecord, supabase);
 
       return res.status(200).json({
         sessionId: orderData.id,

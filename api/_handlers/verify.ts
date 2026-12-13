@@ -268,9 +268,9 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
   let skipPreInsertForPrivateOffer = false;
   if (metadata?.offerToken && sb) {
     const offer = await getPrivateOffer(String(metadata.offerToken), sb).catch(() => null);
-    if (offer && offer.status === "active" && offer.replacesOctorateId) {
+    if (offer && offer.status === "active") {
       skipPreInsertForPrivateOffer = true;
-      console.log(`[Verify API] 🎟️ Controlled availability bypass for private offer ${offer.token} (replacing #${offer.replacesOctorateId})`);
+      console.log(`[Verify API] 🎟️ Controlled overbooking bypass for private offer ${offer.token} (replacing #${offer.replacesOctorateId || 'manual_block'})`);
     }
   }
 
@@ -692,6 +692,15 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
     savedBookingRecord = await updatePendingBookingStatusAsync(sessionId, statusPatch, sb);
     if (metadata?.offerToken && sb) {
       await markPrivateOfferRedeemed(String(metadata.offerToken), sessionId, sb);
+      await sendDepartmentTelegramMessage(
+        "village",
+        `🎟️ <b>Offerta Privata Pagata & Confermata!</b>\n` +
+          `👤 ${guestName || "-"} (${guestEmail || "-"})\n` +
+          `🏡 ${target.roomName || accommodationName || `#${accommodationId}`} (${checkIn} → ${checkOut})\n` +
+          `🆕 <b>Nuova Prenotazione Octorate:</b> #${octorateReservationId}\n` +
+          `💰 <b>Caparra Incassata:</b> ${depositPaidAmt.toLocaleString("en")} THB\n` +
+          `✅ <i>Ora puoi rimuovere in sicurezza il blocco manuale precedente su questa camera.</i>`
+      ).catch(() => null);
     }
   }
 
