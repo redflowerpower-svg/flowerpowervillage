@@ -44,7 +44,8 @@ import {
   getActiveHubitatSource,
   getHubitatCompanionRateId,
   getHubitatTwinPairByRateId,
-  HUBITAT_RATE_PAIRS
+  HUBITAT_RATE_PAIRS,
+  syncActiveToStandbyHubitatCalendar
 } from "../_helpers/octorate-hubitat-mirror.js";
 import {
   PEAK_MIN_STAY_END_DATE,
@@ -643,6 +644,11 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     } catch (mirrorSyncErr) {
       console.warn('[Resort Sentinel] Standby calendar auto-sync warning (non-blocking):', mirrorSyncErr);
     }
+    try {
+      await syncActiveToStandbyHubitatCalendar({ supabaseAdmin, accessToken: token, daysAhead: 90, allowJulyKeepAlive: false });
+    } catch (hubSyncErr) {
+      console.warn('[Resort Sentinel] Hubitat standby calendar auto-sync warning (non-blocking):', hubSyncErr);
+    }
   }
 
   // Blindatura perpetua post-stagione (solo la Domenica o fullAudit: la chiusura dal 01/11/2027 è già in vigore)
@@ -787,6 +793,31 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
                   values: buildAcHardCloseValues()
                 });
               }
+            }
+            continue;
+          }
+
+          const hubPair = getHubitatTwinPairByRateId(idNum);
+          const isStandbyHub = Boolean(
+            hubPair &&
+            ((activeHubitatSource === '366879' && hubPair.hubitatId === idNum) ||
+              (activeHubitatSource === '619403' && hubPair.fpvId === idNum))
+          );
+          if (isStandbyHub) {
+            const hubAvail = Number(day.availability ?? 0);
+            if ((!isStopSell || (hubPair!.isMother && hubAvail > 0)) && !fullyClosedIds.has(idNum)) {
+              anomalies.push({
+                id: idNum,
+                name,
+                issue: `Tariffa gemella Hubitat/FPV in standby risultava APERTA (stopSells=${String(isStopSell)}, avail=${hubAvail})`,
+                date: ad.from
+              });
+              healPayload.push({
+                room: idNum,
+                dateFrom: todayStr,
+                dateTo: '2027-10-31',
+                values: hubPair!.isMother ? { availability: 0, ...buildAcHardCloseValues() } : buildAcHardCloseValues()
+              });
             }
             continue;
           }

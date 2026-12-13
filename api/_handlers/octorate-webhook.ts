@@ -57,11 +57,14 @@ import {
   syncManualMirrorEditToCounterpart
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
+  addDaysToIsoDate,
   expandHubitatMinStayEntryWithStandbyKeepAlive,
   getActiveHubitatSource,
   getHubitatCompanionRateId,
   getHubitatTwinPairByRateId,
-  mirrorHubitatReservationToStandby
+  mirrorHubitatReservationToStandby,
+  resolveHubitatTwinByProductOrName,
+  sealHubitatRoomStandbyDates
 } from "../_helpers/octorate-hubitat-mirror.js";
 import {
   getOctorateAccessTokenLazy,
@@ -217,7 +220,10 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
       // 🔄 LAYER 2 ANTI-LOOP (0 chiamate Octorate): se l'ID prenotazione è stato creato/toccato dal server < 45s fa, esci subito; se modificato dopo > 45s propaga alla gemella
       if (earlyTargetResId) {
         try {
-          const mirrorKeys = ALL_OCTORATE_STRUCTURE_IDS.map(s => `mirror_target_${s}_${earlyTargetResId}`);
+          const mirrorKeys = [
+            ...ALL_OCTORATE_STRUCTURE_IDS.map(s => `mirror_target_${s}_${earlyTargetResId}`),
+            `hubitat_mirror_target_${earlyTargetResId}`
+          ];
           const { data: mirrorRowData } = await supabaseAdmin
             .from('telegram_config')
             .select('id, updated_at, bot_token, chat_id')
@@ -515,6 +521,42 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
           const mStructRaw = preResolvedTargetBooking.accommodation?.id
             ? String(preResolvedTargetBooking.accommodation.id)
             : getOctorateStructureByRoomId(mRoomRaw).id;
+
+          if (mStructRaw === '619403' || Boolean(getHubitatTwinPairByRateId(mRoomRaw))) {
+            if (isMirrorCancelled) {
+              const activeHub = await getActiveHubitatSource(supabaseAdmin);
+              const hubStruct: '619403' | '366879' = mStructRaw === '366879' ? '366879' : '619403';
+              if (hubStruct !== activeHub) {
+                const mIn = toThailandDateStr(preResolvedTargetBooking.checkin || preResolvedTargetBooking.checkIn);
+                const mOut = toThailandDateStr(preResolvedTargetBooking.checkout || preResolvedTargetBooking.checkOut);
+                const hubTwin = resolveHubitatTwinByProductOrName(
+                  mRoomRaw,
+                  preResolvedTargetBooking.roomName || preResolvedTargetBooking.accommodation_name
+                );
+                if (hubTwin && mIn.length === 10 && mOut.length === 10) {
+                  const lastNight = addDaysToIsoDate(mOut, -1);
+                  if (mIn <= lastNight) {
+                    await sealHubitatRoomStandbyDates({
+                      accessToken,
+                      standbyStructureId: hubStruct,
+                      twinKey: hubTwin.key,
+                      dateFrom: mIn,
+                      dateTo: lastNight,
+                      supabaseAdmin
+                    }).catch(err => console.warn('[OCTORATE WEBHOOK] Hubitat mirror cancel auto-seal warning:', err));
+                  }
+                }
+              }
+            }
+            return res.status(200).json({
+              received: true,
+              skipped: 'hubitat_mirror_webhook_handled',
+              reservationId: String(preResolvedTargetBooking.id || earlyTargetResId),
+              eventType,
+              timestamp: new Date().toISOString()
+            });
+          }
+
           const mirrorStruct: JungleSourceStructureId = mStructRaw === '366879' ? '366879' : '807324';
 
           try {
