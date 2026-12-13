@@ -202,7 +202,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
 
   if (sb) {
     const claim = await claimPendingBookingForProcessingAsync(sessionId, sb, {
-      gateway: gateway || (isKsher ? "ksher" : "stripe"),
+      gateway: input.gateway || (isKsher ? "ksher" : "stripe"),
       accommodationId: Number(accommodationId || 0),
       accommodationName: accommodationName || metadata?.roomName || "",
       checkIn,
@@ -541,7 +541,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
             await updatePendingBookingStatusAsync(
               sessionId,
               {
-                gateway: gateway || (isKsher ? "ksher" : "stripe"),
+                gateway: input.gateway || (isKsher ? "ksher" : "stripe"),
                 status: "confirmed",
                 octorateReservationId,
                 octorateStructureId: target.structureId,
@@ -666,7 +666,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
   let savedBookingRecord: PendingBookingRecord | null = null;
   if (sb) {
     const statusPatch: Partial<PendingBookingRecord> = {
-      gateway: gateway || (isKsher ? "ksher" : "stripe"),
+      gateway: input.gateway || (isKsher ? "ksher" : "stripe"),
       status: octorateReservationId ? "confirmed" : "octorate_failed",
       octorateReservationId,
       octorateStructureId: target.structureId,
@@ -758,7 +758,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       const pdfBuffer = await generateConfirmationPDF(fullMetadata, octorateReservationId, websiteUrl);
       const pdfBackupRecord: PendingBookingRecord = savedBookingRecord || {
         sessionId,
-        gateway: gateway || (isKsher ? "ksher" : "stripe"),
+        gateway: input.gateway || (isKsher ? "ksher" : "stripe"),
         accommodationId: Number(accommodationId),
         accommodationName: target.roomName || accommodationName || "",
         checkIn,
@@ -913,6 +913,8 @@ export async function handleVerifyCheckoutSession(req: VercelRequest, res: Verce
         discountType: String(discountType || ""),
         discountValue: String(discountValue || ""),
         discountAmount: String(discountAmount),
+        offerToken: String(clientData.offerToken || cached?.offerToken || ""),
+        replacesOctorateId: String(clientData.replacesOctorateId || cached?.replacesOctorateId || ""),
         lang,
         gateway: "ksher"
       };
