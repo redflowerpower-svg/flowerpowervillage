@@ -1118,10 +1118,18 @@ export async function handleKsherWebhook(req: VercelRequest, res: VercelResponse
       return res.status(200).json({ result: "SUCCESS", msg: "Already processed" });
     }
 
+    if (pending.status === "overbooking_blocked") {
+      console.log(`[Ksher Webhook] Order ${mchOrderNo} already marked overbooking_blocked. Skipping retry alert.`);
+      return res.status(200).json({ result: "SUCCESS", msg: "Already processed (overbooking_blocked)" });
+    }
+
     console.log(`[Ksher Webhook] Finalizing paid order ${mchOrderNo} server-to-server...`);
     const result = await finalizePendingKsherBooking(pending);
 
-    if (!result?.octorateReservationId) {
+    const isOverbookingBlocked = Boolean((result as any)?.overbookingBlocked || (result as any)?.octorateStatus === "overbooking_blocked");
+    const isStillProcessing = (result as any)?.octorateStatus === "processing" || Boolean((result as any)?.processing);
+
+    if (!result?.octorateReservationId && !isOverbookingBlocked && !isStillProcessing) {
       const driveBackup = await backupBookingToGoogleDrive(
         {
           ...pending,

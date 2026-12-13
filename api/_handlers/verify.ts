@@ -4,8 +4,10 @@ import { createClient } from "@supabase/supabase-js";
 import { generateConfirmationPDF, sendConfirmationEmail } from "../_helpers/booking-confirmation.js";
 import { executeAutoShieldForReservation } from "../_helpers/octorate-auto-shield.js";
 import {
+  claimPendingBookingForProcessingAsync,
   getPendingBookingAsync,
   updatePendingBookingStatusAsync,
+  waitForPendingBookingResolutionAsync,
   PendingBookingRecord
 } from "../_helpers/pending-bookings.js";
 import { backupBookingToGoogleDrive, backupBookingPdfToGoogleDrive } from "../_helpers/booking-drive-backup.js";
@@ -162,19 +164,86 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
     };
   }
 
+  const buildResolvedResult = (rec: PendingBookingRecord) => {
+    const isBlocked = rec.status === "overbooking_blocked";
+    const isProcessing = rec.status === "processing";
+    return {
+      paid: true,
+      alreadyProcessed: !isProcessing,
+      ...(isBlocked ? { overbookingBlocked: true } : {}),
+      ...(isProcessing ? { processing: true } : {}),
+      stripeSessionId: sessionId,
+      paymentIntentId,
+      octorateReservationId: rec.octorateReservationId || null,
+      octorateStructureId: rec.octorateStructureId || null,
+      octorateProductId: Number(accommodationId) || null,
+      octorateStatus: rec.status || (rec.octorateReservationId ? "confirmed" : "processing"),
+      octorateError: rec.octorateError || null,
+      finalTotal: finalTotalAmt,
+      depositPaid: depositPaidAmt,
+      balanceDue: balanceDueAmt,
+      promoCode: promoCodeVal,
+      discountAmount: discountAmountVal,
+      bookingData: buildBookingData()
+    };
+  };
+
   if (isKsher && sb) {
     const existingRecord = await getPendingBookingAsync(sessionId, sb);
     if (existingRecord?.status === "confirmed" && existingRecord.octorateReservationId) {
       console.log(`[Verify API] Ksher session ${sessionId} already finalized on Octorate (#${existingRecord.octorateReservationId}). Returning cached result.`);
+      return buildResolvedResult(existingRecord);
+    }
+    if (existingRecord?.status === "overbooking_blocked") {
+      console.log(`[Verify API] Ksher session ${sessionId} already marked overbooking_blocked. Returning cached result.`);
+      return buildResolvedResult(existingRecord);
+    }
+  }
+
+  if (sb) {
+    const claim = await claimPendingBookingForProcessingAsync(sessionId, sb, {
+      gateway: gateway || (isKsher ? "ksher" : "stripe"),
+      accommodationId: Number(accommodationId || 0),
+      accommodationName: accommodationName || metadata?.roomName || "",
+      checkIn,
+      checkOut,
+      nights: Number(nights || metadata?.nights || 1),
+      guests: Number(guests || 1),
+      guestName,
+      guestEmail,
+      guestPhone,
+      extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
+      extraAC: extraAC === true || extraAC === "true",
+      grandTotal: finalTotalAmt,
+      depositAmount: depositPaidAmt,
+      balanceDue: balanceDueAmt,
+      promoCode: promoCodeVal,
+      discountAmount: discountAmountVal,
+      lang: metadata?.lang || "EN",
+      origin: input.websiteUrl
+    });
+
+    if (!claim.acquired) {
+      const existing = claim.existing;
+      if (existing && (existing.status === "confirmed" && existing.octorateReservationId || existing.status === "overbooking_blocked")) {
+        console.log(`[Verify API] Lock skipped for ${sessionId}; already resolved as ${existing.status}.`);
+        return buildResolvedResult(existing);
+      }
+
+      console.log(`[Verify API] Concurrent request detected for ${sessionId}; waiting for active processor...`);
+      const resolved = await waitForPendingBookingResolutionAsync(sessionId, sb, 15000);
+      if (resolved) {
+        return buildResolvedResult(resolved);
+      }
       return {
         paid: true,
-        alreadyProcessed: true,
+        processing: true,
         stripeSessionId: sessionId,
         paymentIntentId,
-        octorateReservationId: existingRecord.octorateReservationId,
-        octorateStructureId: existingRecord.octorateStructureId || null,
+        octorateReservationId: null,
+        octorateStructureId: null,
         octorateProductId: Number(accommodationId) || null,
-        octorateStatus: "confirmed",
+        octorateStatus: "processing",
         octorateError: null,
         finalTotal: finalTotalAmt,
         depositPaid: depositPaidAmt,
@@ -219,6 +288,12 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       });
 
   if (!preInsertGuard.ok && preInsertGuard.statusCode === 409) {
+    const latestRec = sb ? await getPendingBookingAsync(sessionId, sb) : null;
+    if (latestRec?.status === "confirmed" && latestRec.octorateReservationId) {
+      console.log(`[Verify API] Session ${sessionId} already confirmed (#${latestRec.octorateReservationId}) before 409 guard check.`);
+      return buildResolvedResult(latestRec);
+    }
+
     const conflictDetail = preInsertGuard.conflictingReservation
       ? `Conflitto con prenotazione #${preInsertGuard.conflictingReservation.id} (${preInsertGuard.conflictingReservation.channelName}, ${preInsertGuard.conflictingReservation.roomName}, ${preInsertGuard.conflictingReservation.checkIn} → ${preInsertGuard.conflictingReservation.checkOut} su struttura ${preInsertGuard.conflictingReservation.structureId})`
       : (preInsertGuard.reason || "Date risultate occupate su Octorate durante il pagamento");
@@ -246,7 +321,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       console.error("[Verify API] Failed to send overbooking-blocked Telegram alert:", tgErr);
     }
 
-    if (isKsher && sb) {
+    if (sb) {
       const blockedRecord = await updatePendingBookingStatusAsync(
         sessionId,
         {
@@ -460,6 +535,24 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         console.log(`[Verify API] Octorate reservation created: #${octorateReservationId} on structure ${target.structureId} (product ${usedProductId})`);
 
         if (octorateReservationId) {
+          // Persist confirmed status IMMEDIATELY before payment registration, mirroring, Auto-Shield, and email
+          // so concurrent or timed-out requests never re-insert or overwrite as failed/overbooking.
+          if (sb) {
+            await updatePendingBookingStatusAsync(
+              sessionId,
+              {
+                gateway: gateway || (isKsher ? "ksher" : "stripe"),
+                status: "confirmed",
+                octorateReservationId,
+                octorateStructureId: target.structureId,
+                octorateError: null
+              },
+              sb
+            ).catch((persistErr: any) => {
+              console.warn("[Verify API] Immediate confirmed status persist warning:", persistErr);
+            });
+          }
+
           // 1b. Register deposit payment on the SAME target structure
           const paymentBody = {
             paymentMode: "CREDITCARD",
