@@ -42,6 +42,13 @@ import {
   OCTORATE_STRUCTURES
 } from "../_helpers/octorate-structures.js";
 import {
+  PRIVATE_OFFER_ROOMS,
+  findPrivateOfferRoom,
+  createPrivateOfferRecord,
+  parseTelegramOfferCommand,
+  savePrivateOffer
+} from "../_helpers/private-offers.js";
+import {
   sendPizzaOrderEmail,
   extractOrderMetadata
 } from "../_helpers/pizza-order-email.js";
@@ -744,6 +751,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
               `• <b>/sposta</b> — Sposta una prenotazione su un altro alloggio (anche tra strutture diverse)\n` +
               `• <b>/sposta Nome o ID</b> — Cerca subito la prenotazione\n` +
               `• <b>/price</b> — Modifica al volo il prezzo base (con Last-Minute a cascata automatico e protezione date manuali)\n` +
+              `• <b>/booking</b> — Genera un link di prenotazione privata con pagamento deposito per il cliente\n` +
               `• <b>/switchvillas</b> — Verifica quale struttura è attiva e passa le 4 ville tra Jungle Villas (807324) e Flower Power Village (366879)\n` +
               `• <b>/cancel</b> — Annulla l'operazione in corso\n` +
               `• <b>/menu</b> — Mostra questo elenco di comandi`
@@ -883,13 +891,79 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
             });
           }
 
+          const offerWizardKey = `offer_wizard_${chatId}_${threadId}`;
+          const formatOfferSummaryMsg = (offer: ReturnType<typeof createPrivateOfferRecord>) => {
+            const url = `https://www.flowerpowervillage.com/village/offer/${offer.token}`;
+            const bfLine =
+              offer.breakfastCount > 0
+                ? `\n🍳 Colazioni: <b>${offer.breakfastCount} × ${offer.breakfastUnitPrice} THB</b> (${offer.breakfastCount * offer.breakfastUnitPrice} THB/notte)`
+                : '';
+            return (
+              `🎟️ <b>Link Prenotazione Privata Pronto!</b>\n\n` +
+              `👤 <b>${escapeHtml(offer.guestName)}</b> (<code>${escapeHtml(offer.guestEmail)}</code>)\n` +
+              `🏡 <b>${escapeHtml(offer.roomName)}</b>\n` +
+              `📅 <b>${formatDateDMY(offer.checkIn)} → ${formatDateDMY(offer.checkOut)}</b> (${offer.nights} notti)\n` +
+              `👥 Ospiti: <b>${offer.adults} Adulti${offer.children > 0 ? ` + ${offer.children} Bambini` : ''}</b>\n` +
+              `🏷️ Stanza: <b>${offer.roomDiscountedNightly.toLocaleString('en')} THB/notte</b>` +
+              (offer.discountPercent > 0 ? ` (<s>${offer.roomBaseNightly}</s> -${offer.discountPercent}%)` : '') +
+              bfLine +
+              `\n💰 <b>Totale: ${offer.totalAmount.toLocaleString('en')} THB</b>\n` +
+              `💳 <b>Deposito (${offer.depositPercent}%): ${offer.depositAmount.toLocaleString('en')} THB</b> (+ fee gateway)\n\n` +
+              `🔗 <b>Link da inviare al cliente:</b>\n${url}`
+            );
+          };
+
           if (msgText === '/cancel' || msgText.startsWith('/cancel@')) {
             if (supabase) {
               await supabase.from('telegram_config').delete().eq('id', editorStateKey);
+              await supabase.from('telegram_config').delete().eq('id', offerWizardKey);
               await clearPriceSessionState(supabase, chatId, threadId);
             }
-            await sendEditorMsg('❌ Operazione annullata. Scrivi /sposta o /price quando vuoi iniziare.');
+            await sendEditorMsg('❌ Operazione annullata. Scrivi /sposta, /price o /booking quando vuoi iniziare.');
             return res.status(200).json({ status: 'booking_editor_cancelled' });
+          }
+
+          const isOffertaCmd =
+            cmdLower === '/booking' ||
+            cmdLower.startsWith('/booking ') ||
+            cmdLower.startsWith('/booking@') ||
+            cmdLower === '/offerta' ||
+            cmdLower.startsWith('/offerta ') ||
+            cmdLower.startsWith('/offerta@');
+          if (isOffertaCmd) {
+            const inlineArgs = msgText.replace(/^\/(?:booking|offerta)(@\S+)?\s*/i, '').trim();
+            if (!inlineArgs) {
+              const roomRows: any[][] = [];
+              for (let i = 0; i < PRIVATE_OFFER_ROOMS.length; i += 2) {
+                roomRows.push(
+                  PRIVATE_OFFER_ROOMS.slice(i, i + 2).map(rm => ({
+                    text: rm.name,
+                    callback_data: `po:r:${rm.id}`
+                  }))
+                );
+              }
+              roomRows.push([{ text: '❌ Annulla', callback_data: 'po:cancel' }]);
+              await sendEditorMsg(
+                `🎟️ <b>Nuova Prenotazione Privata (/booking)</b>\n\n` +
+                `Seleziona la sistemazione per il cliente (oppure invia tutto in una riga:\n` +
+                `<code>/booking Room 4 | 06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Nome Cognome | email@esempio.com</code>):`,
+                { inline_keyboard: roomRows }
+              );
+              return res.status(200).json({ status: 'private_offer_room_picker' });
+            }
+
+            const parsed = parseTelegramOfferCommand(msgText);
+            if (!parsed.ok) {
+              await sendEditorMsg(
+                `⚠️ ${escapeHtml(parsed.error)}\n\n` +
+                `Esempio:\n<code>/booking Room 4 | 06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Andrea Mittag | andinomine@hotmail.com</code>`
+              );
+              return res.status(200).json({ status: 'private_offer_parse_error' });
+            }
+            const offer = createPrivateOfferRecord(parsed.input);
+            await savePrivateOffer(offer, supabase);
+            await sendEditorMsg(formatOfferSummaryMsg(offer));
+            return res.status(200).json({ status: 'private_offer_created', token: offer.token });
           }
 
           const isSpostaCmd = msgText === '/sposta' || msgText.startsWith('/sposta ') || msgText.startsWith('/sposta@');
@@ -915,6 +989,41 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
               return res.status(200).json({ status: 'booking_editor_awaiting_query' });
             }
           } else {
+            // Controlla prima se siamo in attesa dei dettagli per /offerta
+            if (supabase) {
+              const { data: owData } = await supabase
+                .from('telegram_config')
+                .select('bot_token')
+                .eq('id', offerWizardKey)
+                .maybeSingle();
+              if (owData?.bot_token) {
+                let wizardState: any = null;
+                try {
+                  wizardState = JSON.parse(owData.bot_token);
+                } catch {}
+                if (wizardState?.step === 'awaiting_details' && wizardState?.accommodationId) {
+                  const room = findPrivateOfferRoom(wizardState.accommodationId);
+                  if (room) {
+                    const parsed = parseTelegramOfferCommand(msgText, room);
+                    if (!parsed.ok) {
+                      await sendEditorMsg(
+                        `⚠️ ${escapeHtml(parsed.error)}\n\n` +
+                        `Riprova scrivendo ad es.:\n` +
+                        `<code>06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Nome Cognome | email@esempio.com</code>\n` +
+                        `Oppure scrivi <code>/cancel</code> per annullare.`
+                      );
+                      return res.status(200).json({ status: 'private_offer_wizard_retry' });
+                    }
+                    const offer = createPrivateOfferRecord(parsed.input);
+                    await savePrivateOffer(offer, supabase);
+                    await supabase.from('telegram_config').delete().eq('id', offerWizardKey);
+                    await sendEditorMsg(formatOfferSummaryMsg(offer));
+                    return res.status(200).json({ status: 'private_offer_wizard_created', token: offer.token });
+                  }
+                }
+              }
+            }
+
             // Controlla se siamo in attesa di risposta per /sposta
             let awaiting = false;
             if (supabase) {
@@ -1792,6 +1901,74 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
   const messageChatId = message.chat.id;
   const messageId = message.message_id;
   const callbackData = callbackQuery.data;
+
+  // ── Booking Editor Private Offer Inline Actions (po:...) ──
+  if (callbackData && callbackData.startsWith('po:')) {
+    const { botToken: vBotToken } = await getTelegramCredentials('village');
+    const targetToken = vBotToken || botToken;
+    const messageThreadId = message.message_thread_id || 0;
+    const offerWizardKey = `offer_wizard_${messageChatId}_${messageThreadId}`;
+    const answerCb = (text?: string) =>
+      fetch(`https://api.telegram.org/bot${targetToken}/answerCallbackQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) })
+      }).catch(() => { });
+
+    const editOfferMsg = (text: string, replyMarkup?: any) =>
+      fetch(`https://api.telegram.org/bot${targetToken}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: messageChatId,
+          message_id: messageId,
+          text,
+          parse_mode: 'HTML',
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+        })
+      });
+
+    if (callbackData === 'po:cancel') {
+      if (supabase) {
+        await supabase.from('telegram_config').delete().eq('id', offerWizardKey);
+      }
+      await answerCb('Annullato');
+      await editOfferMsg('❌ Creazione prenotazione privata annullata. Scrivi /booking per ricominciare.');
+      return res.status(200).json({ status: 'po_cancelled' });
+    }
+
+    if (callbackData.startsWith('po:r:')) {
+      const roomId = callbackData.split(':')[2];
+      const room = findPrivateOfferRoom(roomId);
+      if (!room) {
+        await answerCb('Alloggio non trovato');
+        return res.status(200).json({ status: 'po_room_not_found' });
+      }
+      if (supabase) {
+        await supabase.from('telegram_config').upsert({
+          id: offerWizardKey,
+          bot_token: JSON.stringify({
+            step: 'awaiting_details',
+            accommodationId: room.id,
+            roomName: room.name
+          }),
+          chat_id: String(messageChatId),
+          updated_at: new Date().toISOString()
+        });
+      }
+      await answerCb(`Selezionato: ${room.name}`);
+      await editOfferMsg(
+        `🎟️ <b>Alloggio selezionato: ${escapeHtml(room.name)}</b>\n\n` +
+        `Rispondi ora in questo topic con i dati separati da <code>|</code>:\n` +
+        `<code>Arrivo Partenza | Prezzo/notte | Nome Cognome | Email</code>\n\n` +
+        `<b>Esempio completo</b> (con sconto, ospiti 2+2 e 4 colazioni da 150 THB):\n` +
+        `<code>06/01/2027 11/01/2027 | 1690 -10% | 2+2 | 4x150 | Andrea Mittag | andinomine@hotmail.com</code>\n\n` +
+        `<b>Esempio rapido</b> (sconto 10% automatico, senza colazioni):\n` +
+        `<code>06/01/2027 11/01/2027 | 1690 | Mario Rossi | mario@email.com</code>`
+      );
+      return res.status(200).json({ status: 'po_awaiting_details', roomId: room.id });
+    }
+  }
 
   // ── Booking Editor Topic Inline Actions (mv:...) ──
   if (callbackData && callbackData.startsWith('mv:')) {

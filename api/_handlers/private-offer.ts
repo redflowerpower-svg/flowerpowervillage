@@ -1,16 +1,37 @@
-import crypto from "crypto";
 import { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import {
   getPrivateOffer,
   savePrivateOffer,
-  PrivateBookingOffer
+  listPrivateOffers,
+  cancelPrivateOffer,
+  createPrivateOfferRecord
 } from "../_helpers/private-offers.js";
+import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 
 function getSupabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
   return url && key ? createClient(url, key) : null;
+}
+
+async function isAuthorizedStaff(req: VercelRequest, supabase: any): Promise<boolean> {
+  const authHeader = String(req.headers.authorization || "");
+  const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (!bearer) return false;
+
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const adminSecret = process.env.ADMIN_API_SECRET || "";
+  if ((serviceKey && bearer === serviceKey) || (adminSecret && bearer === adminSecret)) {
+    return true;
+  }
+
+  try {
+    const { data, error } = await supabase.auth.getUser(bearer);
+    return !error && Boolean(data?.user);
+  } catch {
+    return false;
+  }
 }
 
 export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse) {
@@ -28,8 +49,16 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
     return res.status(500).json({ error: "Database configuration missing" });
   }
 
-  // GET: Public read by token for PrivateOfferPage
+  // GET: List offers (staff) or read single offer by token (public)
   if (req.method === "GET") {
+    if (req.query.action === "list") {
+      if (!(await isAuthorizedStaff(req, supabase))) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
+      const offers = await listPrivateOffers(supabase, 30);
+      return res.status(200).json({ success: true, offers });
+    }
+
     const token = String(req.query.token || "").trim();
     if (!token) {
       return res.status(400).json({ error: "Missing offer token" });
@@ -72,14 +101,9 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
     });
   }
 
-  // POST: Protected creation of a new private offer
+  // POST: Protected creation or cancellation of a private offer
   if (req.method === "POST") {
-    const authHeader = String(req.headers.authorization || "");
-    const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-    const adminSecret = process.env.ADMIN_API_SECRET || "";
-
-    if (!bearer || (bearer !== serviceKey && (!adminSecret || bearer !== adminSecret))) {
+    if (!(await isAuthorizedStaff(req, supabase))) {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
@@ -90,6 +114,14 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
       } catch {
         return res.status(400).json({ error: "Invalid JSON body" });
       }
+    }
+
+    if (body?.action === "cancel" && body?.token) {
+      const updated = await cancelPrivateOffer(String(body.token), supabase);
+      if (!updated) {
+        return res.status(404).json({ error: "Private offer not found" });
+      }
+      return res.status(200).json({ success: true, offer: updated });
     }
 
     const {
@@ -109,64 +141,55 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
       depositPercent = 30,
       replacesOctorateId = null,
       notes = "",
-      expiresInDays = 14
+      expiresInDays = 14,
+      notifyTelegram = true
     } = body || {};
 
     if (!guestName || !guestEmail || !accommodationId || !roomName || !checkIn || !checkOut || !roomBaseNightly) {
       return res.status(400).json({ error: "Missing required fields for private offer" });
     }
 
-    const start = new Date(checkIn);
-    const end = new Date(checkOut);
-    const nights = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-
-    const baseNightly = Number(roomBaseNightly);
-    const discPct = Number(discountPercent);
-    const discountedNightly = Math.round(baseNightly * (1 - discPct / 100));
-    const roomTotal = discountedNightly * nights;
-    const breakfastTotal = Number(breakfastCount) * Number(breakfastUnitPrice) * nights;
-    const totalAmount = roomTotal + breakfastTotal;
-    const depPct = Number(depositPercent);
-    const depositAmount = Math.round(totalAmount * (depPct / 100));
-
-    const token = crypto.randomBytes(12).toString("hex");
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + Number(expiresInDays) * 24 * 60 * 60 * 1000).toISOString();
-
-    const offer: PrivateBookingOffer = {
-      token,
-      guestName: String(guestName).trim(),
-      guestEmail: String(guestEmail).trim(),
-      guestPhone: String(guestPhone || "").trim(),
+    const offer = createPrivateOfferRecord({
+      guestName,
+      guestEmail,
+      guestPhone,
       accommodationId: Number(accommodationId),
-      roomName: String(roomName).trim(),
-      checkIn: String(checkIn).slice(0, 10),
-      checkOut: String(checkOut).slice(0, 10),
-      nights,
+      roomName,
+      checkIn,
+      checkOut,
       adults: Number(adults),
       children: Number(children),
-      roomBaseNightly: baseNightly,
-      discountPercent: discPct,
-      roomDiscountedNightly: discountedNightly,
+      roomBaseNightly: Number(roomBaseNightly),
+      discountPercent: Number(discountPercent),
       breakfastCount: Number(breakfastCount),
       breakfastUnitPrice: Number(breakfastUnitPrice),
-      totalAmount,
-      depositPercent: depPct,
-      depositAmount,
+      depositPercent: Number(depositPercent),
       replacesOctorateId: replacesOctorateId ? String(replacesOctorateId) : null,
       notes: String(notes || ""),
-      status: "active",
-      expiresAt,
-      createdAt: now.toISOString()
-    };
+      expiresInDays: Number(expiresInDays)
+    });
 
     await savePrivateOffer(offer, supabase);
 
-    const origin = String(body.origin || "https://flowerpower-phayam.com").replace(/\/$/, "");
+    const origin = String(body?.origin || "https://www.flowerpowervillage.com").replace(/\/$/, "");
+    const url = `${origin}/village/offer/${offer.token}`;
+
+    if (notifyTelegram !== false) {
+      await sendDepartmentTelegramMessage(
+        "village",
+        `🎟️ <b>Nuovo Link Prenotazione Privata Creato</b>\n` +
+          `👤 <b>${offer.guestName}</b> (${offer.guestEmail})\n` +
+          `🏡 <b>${offer.roomName}</b> · ${offer.checkIn} → ${offer.checkOut} (${offer.nights} notti)\n` +
+          `💰 Totale: <b>${offer.totalAmount.toLocaleString("en")} THB</b> · Deposito ${offer.depositPercent}%: <b>${offer.depositAmount.toLocaleString("en")} THB</b>\n` +
+          `🔗 <a href="${url}">${url}</a>`,
+        { topic: "BOOKING_EDITOR" }
+      ).catch(() => null);
+    }
+
     return res.status(200).json({
       success: true,
       offer,
-      url: `${origin}/village/offer/${token}`
+      url
     });
   }
 
