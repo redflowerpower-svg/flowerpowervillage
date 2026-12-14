@@ -1117,7 +1117,10 @@ function buildKsherEtaxCheckSummary(
   const diffNet = round2(ksherTotals.netToBank - etaxFetch.totals.net);
 
   let congruenceStatus: KsherEtaxCheckSummary["congruenceStatus"] = "not_configured";
-  let message = "Download automatico e-Tax Gmail non attivo.";
+  let message =
+    etaxFetch.warnings?.[0] ||
+    warnings[0] ||
+    "Download automatico e-Tax Gmail non attivo.";
   if (includeKsherReceipts && etaxFetch.configured) {
     if (etaxFetch.receipts.length === 0 && ksherTotals.gross > 0) {
       congruenceStatus = "no_receipts";
