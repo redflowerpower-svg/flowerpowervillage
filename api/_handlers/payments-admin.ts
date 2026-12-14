@@ -824,9 +824,10 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       const dateFrom = (req.body?.dateFrom || req.query.dateFrom || "").toString().trim() || undefined;
       const dateTo = (req.body?.dateTo || req.query.dateTo || "").toString().trim() || undefined;
       const mode = (req.body?.mode || req.query.mode || "drive").toString().trim() === "download" ? "download" : "drive";
+      const includeKsherReceipts = req.body?.includeKsherReceipts !== false && req.query.includeKsherReceipts !== "false";
 
       const result = await exportMonthlyAccountingToDrive(
-        { period: requestedPeriod, dateFrom, dateTo, mode },
+        { period: requestedPeriod, dateFrom, dateTo, mode, includeKsherReceipts },
         supabase
       );
       return res.status(200).json(result);
@@ -854,13 +855,19 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       const result = await exportMonthlyAccountingToDrive(period, supabase);
 
       try {
+        const etaxLine = result.ksherEtax
+          ? `\n📄 <b>Fatture e-Tax Ksher:</b> ${result.ksherEtax.receipts.length} PDF (${result.ksherEtax.congruenceStatus === "matched" ? "✅ Congruo" : "⚠️ " + result.ksherEtax.message})` +
+            (result.ksherEtax.driveFolderPath ? `\n📁 Cartella Commercialista: <code>${result.ksherEtax.driveFolderPath}</code>` : "")
+          : "";
+
         await sendDepartmentTelegramMessage(
           "resort",
           `📊 <b>Chiusura Contabile Automatica (${period})</b>\n` +
             `Cartella Drive: <code>${result.folderPath}</code>\n` +
             `Ksher Lordo: <b>${result.payload.ksher.totals.gross.toFixed(2)} THB</b> | Netto: <b>${result.payload.ksher.totals.netToBank.toFixed(2)} THB</b> (${result.payload.ksher.items.length} transazioni)\n` +
             `Omise Lordo: <b>${result.payload.omise.totals.gross.toFixed(2)} THB</b> | Netto: <b>${result.payload.omise.totals.net.toFixed(2)} THB</b>\n` +
-            `File salvati: ${result.files.map((f) => f.name).join(", ")}`
+            `File salvati: ${result.files.map((f) => f.name).join(", ")}` +
+            etaxLine
         );
       } catch (tgErr) {
         console.warn("[AccountingCron] Telegram notify skipped:", tgErr);

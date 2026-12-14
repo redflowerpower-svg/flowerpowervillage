@@ -98,6 +98,7 @@ export const AccountingReportsTab: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(true);
   const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise' | 'paypal'>('ksher');
+  const [includeKsherReceipts, setIncludeKsherReceipts] = useState<boolean>(true);
   const [driveExportLoading, setDriveExportLoading] = useState<boolean>(false);
   const [localDownloadLoading, setLocalDownloadLoading] = useState<boolean>(false);
   const [driveExportError, setDriveExportError] = useState<string | null>(null);
@@ -109,6 +110,31 @@ export const AccountingReportsTab: React.FC = () => {
     folderPath?: string;
     folderUrl?: string;
     files: Array<{ id: string; name: string; mimeType: string; webViewLink?: string }>;
+    ksherEtax?: {
+      configured: boolean;
+      congruenceStatus: 'matched' | 'mismatch' | 'not_configured' | 'no_receipts';
+      message: string;
+      statementTotals: { gross: number; feeWithVat: number; net: number };
+      pdfTotals: { gross: number; feeWithVat: number; net: number; withholdingTax: number };
+      diffGross: number;
+      diffFeeVat: number;
+      diffNet: number;
+      driveFolderId?: string;
+      driveFolderPath?: string;
+      driveFolderUrl?: string;
+      receipts: Array<{
+        fileName: string;
+        documentNo: string;
+        documentType: 'tax_invoice' | 'credit_note';
+        issueDateISO: string;
+        transAmount: number;
+        feeWithVat: number;
+        creditAmount: number;
+        withholdingTax: number;
+        driveFileId?: string;
+        webViewLink?: string;
+      }>;
+    };
     warnings?: string[];
     payload?: {
       ksher?: { totals?: { gross: number; feeWithVat: number; netToBank: number }; items?: any[] };
@@ -306,7 +332,8 @@ export const AccountingReportsTab: React.FC = () => {
         period: selectedMonth,
         dateFrom,
         dateTo,
-        mode
+        mode,
+        includeKsherReceipts
       })
     });
     const data = await res.json();
@@ -356,6 +383,16 @@ export const AccountingReportsTab: React.FC = () => {
         for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
         triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), `Ksher_Statement_${label}_ONLY_PON.pdf`);
         await pause();
+      }
+      // 1b. PDF ufficiali e-Tax Ksher (da Gmail)
+      if (Array.isArray(dl.ksherEtaxPdfs)) {
+        for (const kpdf of dl.ksherEtaxPdfs) {
+          const byteChars = atob(kpdf.base64);
+          const byteNums = new Uint8Array(byteChars.length);
+          for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+          triggerBrowserDownload(new Blob([byteNums], { type: 'application/pdf' }), kpdf.fileName);
+          await pause();
+        }
       }
       // 2. PDF A4 Omise (senza firma)
       if (dl.omisePdfBase64) {
@@ -429,6 +466,20 @@ export const AccountingReportsTab: React.FC = () => {
                   : 'Scarica Locale (PDF A4 + CSV Ksher/Omise + JSON)'}
               </span>
             </button>
+
+            <label
+              htmlFor="chk-include-ksher-etax"
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-stone-950 border border-stone-800 text-xs text-stone-200 cursor-pointer select-none hover:border-amber-500/40 transition-colors"
+            >
+              <input
+                id="chk-include-ksher-etax"
+                type="checkbox"
+                checked={includeKsherReceipts}
+                onChange={(e) => setIncludeKsherReceipts(e.target.checked)}
+                className="accent-amber-500 w-3.5 h-3.5 rounded"
+              />
+              <span>Includi PDF e-Tax Ksher (Montly Accounting Pon)</span>
+            </label>
 
             <button
               type="button"
@@ -507,6 +558,54 @@ export const AccountingReportsTab: React.FC = () => {
                 </a>
               ))}
             </div>
+
+            {driveExportResult.ksherEtax && (
+              <div
+                className={`p-3 rounded-xl border space-y-2 ${
+                  driveExportResult.ksherEtax.congruenceStatus === 'matched'
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                    : driveExportResult.ksherEtax.congruenceStatus === 'mismatch' ||
+                      driveExportResult.ksherEtax.congruenceStatus === 'no_receipts'
+                    ? 'bg-amber-950/40 border-amber-500/50 text-amber-200'
+                    : 'bg-stone-950/60 border-stone-700 text-stone-300'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-[11px]">
+                    {driveExportResult.ksherEtax.congruenceStatus === 'matched' ? '✅ ' : '⚠️ '}
+                    Verifica Congruità PDF e-Tax Ksher: {driveExportResult.ksherEtax.message}
+                  </div>
+                  {driveExportResult.ksherEtax.driveFolderUrl && (
+                    <a
+                      href={driveExportResult.ksherEtax.driveFolderUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400 text-stone-950 font-black text-[11px] hover:bg-amber-300 transition-colors"
+                    >
+                      <span>Apri {driveExportResult.ksherEtax.driveFolderPath?.split('/').pop()?.trim() || 'Cartella Pon'}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+
+                {driveExportResult.ksherEtax.receipts.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {driveExportResult.ksherEtax.receipts.map((r) => (
+                      <a
+                        key={r.documentNo}
+                        href={r.webViewLink || (r.driveFileId ? `https://drive.google.com/file/d/${r.driveFileId}/view` : '#')}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-950/80 border border-stone-700 hover:border-amber-400 text-stone-200 hover:text-amber-300 font-mono text-[10px] transition-colors"
+                      >
+                        <span>{r.fileName} (฿{r.transAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })})</span>
+                        {r.driveFileId && <ExternalLink className="w-3 h-3" />}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {driveExportResult.warnings && driveExportResult.warnings.length > 0 && (
               <div className="text-[11px] text-amber-300/90">
