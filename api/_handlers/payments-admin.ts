@@ -10,6 +10,7 @@ import { getPendingBookingAsync, updatePendingBookingStatusAsync, PendingBooking
 import { backupBookingToGoogleDrive } from "../_helpers/booking-drive-backup.js";
 import {
   exportMonthlyAccountingToDrive,
+  previewKsherEtaxForRange,
   getCurrentMonthBangkok,
   getPreviousMonthBangkok,
   VERIFIED_RECONCILED_KSHER_BY_MONTH
@@ -800,6 +801,32 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
           error: err.message || "Errore durante lo storno su Omise"
         });
       }
+    }
+
+    // 9b. KSHER E-TAX LIVE GMAIL PREVIEW (Read-only check without uploading to Drive)
+    if (action === "ksher-etax-preview" || req.query.action === "ksher-etax-preview") {
+      const authHeader = String(req.headers.authorization || "");
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!token || !supabase) {
+        return res.status(401).json({ success: false, error: "Autenticazione Admin richiesta." });
+      }
+      const { data: userData, error: authErr } = await supabase.auth.getUser(token);
+      if (authErr || !userData?.user) {
+        return res.status(401).json({ success: false, error: "Sessione Admin non valida o scaduta." });
+      }
+
+      const requestedPeriod = (
+        req.body?.period ||
+        req.body?.month ||
+        req.query.period ||
+        req.query.month ||
+        getCurrentMonthBangkok()
+      ).toString().trim();
+      const dateFrom = (req.body?.dateFrom || req.query.dateFrom || "").toString().trim() || undefined;
+      const dateTo = (req.body?.dateTo || req.query.dateTo || "").toString().trim() || undefined;
+
+      const result = await previewKsherEtaxForRange({ period: requestedPeriod, dateFrom, dateTo }, supabase);
+      return res.status(200).json(result);
     }
 
     // 10. ACCOUNTING EXPORT TO GOOGLE DRIVE (PDF A4 + CSV Ksher/Omise + JSON)
