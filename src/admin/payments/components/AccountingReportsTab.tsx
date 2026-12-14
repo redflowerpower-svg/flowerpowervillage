@@ -99,6 +99,28 @@ export const AccountingReportsTab: React.FC = () => {
   const [showPreview, setShowPreview] = useState<boolean>(true);
   const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise' | 'paypal'>('ksher');
   const [includeKsherReceipts, setIncludeKsherReceipts] = useState<boolean>(true);
+  const [etaxPreviewLoading, setEtaxPreviewLoading] = useState<boolean>(false);
+  const [etaxPreviewError, setEtaxPreviewError] = useState<string | null>(null);
+  const [etaxPreview, setEtaxPreview] = useState<{
+    configured: boolean;
+    congruenceStatus: 'matched' | 'mismatch' | 'not_configured' | 'no_receipts';
+    message: string;
+    statementTotals: { gross: number; feeWithVat: number; net: number };
+    pdfTotals: { gross: number; feeWithVat: number; net: number; withholdingTax: number };
+    diffGross: number;
+    diffFeeVat: number;
+    diffNet: number;
+    receipts: Array<{
+      fileName: string;
+      documentNo: string;
+      documentType: 'tax_invoice' | 'credit_note';
+      issueDateISO: string;
+      transAmount: number;
+      feeWithVat: number;
+      creditAmount: number;
+      withholdingTax: number;
+    }>;
+  } | null>(null);
   const [driveExportLoading, setDriveExportLoading] = useState<boolean>(false);
   const [localDownloadLoading, setLocalDownloadLoading] = useState<boolean>(false);
   const [driveExportError, setDriveExportError] = useState<string | null>(null);
@@ -191,6 +213,41 @@ export const AccountingReportsTab: React.FC = () => {
       isMounted = false;
     };
   }, []);
+
+  const fetchKsherEtaxPreview = async () => {
+    if (!dateFrom || !dateTo) return;
+    setEtaxPreviewLoading(true);
+    setEtaxPreviewError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) {
+        setEtaxPreviewError('Sessione Admin non attiva per il controllo Gmail Ksher.');
+        return;
+      }
+      const res = await fetch('/api/payments-admin?action=ksher-etax-preview', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({ period: selectedMonth, dateFrom, dateTo })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Errore controllo Gmail e-Tax Ksher.');
+      }
+      setEtaxPreview(data.ksherEtax || null);
+    } catch (err: any) {
+      setEtaxPreviewError(err?.message || 'Errore di rete durante il controllo Gmail Ksher.');
+    } finally {
+      setEtaxPreviewLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchKsherEtaxPreview();
+  }, [selectedMonth, dateFrom, dateTo]);
 
   const handleMonthChange = (newMonth: string) => {
     setSelectedMonth(newMonth);
@@ -500,6 +557,67 @@ export const AccountingReportsTab: React.FC = () => {
               </span>
             </button>
           </div>
+        </div>
+
+        {/* Live Gmail Ksher e-Tax Detection Status */}
+        <div className="mt-4 p-3.5 rounded-2xl bg-stone-950/70 border border-stone-800 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              {etaxPreviewLoading ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin" />
+                  <span className="text-stone-300">Verifica email fatture Ksher su Gmail (redflowerpower@gmail.com)...</span>
+                </>
+              ) : etaxPreviewError ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
+                  <span className="text-red-300">{etaxPreviewError}</span>
+                </>
+              ) : etaxPreview ? (
+                <span
+                  className={
+                    etaxPreview.congruenceStatus === 'matched'
+                      ? 'text-emerald-300'
+                      : etaxPreview.congruenceStatus === 'mismatch' || etaxPreview.congruenceStatus === 'no_receipts'
+                      ? 'text-amber-300'
+                      : 'text-stone-400'
+                  }
+                >
+                  {etaxPreview.congruenceStatus === 'matched' ? '✅ ' : '⚠️ '}
+                  Gmail Ksher e-Tax ({selectedMonth}): {etaxPreview.message}
+                </span>
+              ) : (
+                <span className="text-stone-400">Controllo Gmail Ksher non ancora eseguito.</span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              id="btn-refresh-ksher-etax-preview"
+              disabled={etaxPreviewLoading}
+              onClick={fetchKsherEtaxPreview}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-900 border border-stone-700 hover:border-amber-400 text-stone-300 hover:text-amber-300 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${etaxPreviewLoading ? 'animate-spin' : ''}`} />
+              <span>Ricontrolla Gmail</span>
+            </button>
+          </div>
+
+          {etaxPreview && etaxPreview.receipts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {etaxPreview.receipts.map((r) => (
+                <span
+                  key={r.documentNo}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-900 border border-stone-700 text-stone-200 font-mono text-[10px]"
+                >
+                  <span>{r.fileName}</span>
+                  <span className="text-emerald-400 font-bold">
+                    (฿{r.transAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })})
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Google Drive Export Feedback */}

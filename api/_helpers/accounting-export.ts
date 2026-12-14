@@ -1104,6 +1104,109 @@ export function formatMonthlyAccountingFolderName(periodOrDate: string): string 
   return `${year} ${m[2]} ${abbr}`;
 }
 
+function buildKsherEtaxCheckSummary(
+  ksherTotals: { gross: number; feeWithVat: number; netToBank: number },
+  etaxFetch: Awaited<ReturnType<typeof fetchKsherEtaxPdfsForRange>>,
+  dateFrom: string,
+  dateTo: string,
+  includeKsherReceipts: boolean,
+  warnings: string[]
+): KsherEtaxCheckSummary {
+  const diffGross = round2(ksherTotals.gross - etaxFetch.totals.gross);
+  const diffFeeVat = round2(ksherTotals.feeWithVat - etaxFetch.totals.feeWithVat);
+  const diffNet = round2(ksherTotals.netToBank - etaxFetch.totals.net);
+
+  let congruenceStatus: KsherEtaxCheckSummary["congruenceStatus"] = "not_configured";
+  let message = "Download automatico e-Tax Gmail non attivo.";
+  if (includeKsherReceipts && etaxFetch.configured) {
+    if (etaxFetch.receipts.length === 0 && ksherTotals.gross > 0) {
+      congruenceStatus = "no_receipts";
+      message = `Nessuna fattura e-Tax Ksher trovata su Gmail per ${dateFrom} → ${dateTo} (Statement: ${ksherTotals.gross.toFixed(2)} THB).`;
+      warnings.push(message);
+    } else if (Math.abs(diffGross) <= 0.05 && Math.abs(diffFeeVat) <= 0.05 && Math.abs(diffNet) <= 0.05) {
+      congruenceStatus = "matched";
+      message = `Congruo al 100%: ${etaxFetch.receipts.length} PDF Ksher corrispondono esattamente allo Statement (${etaxFetch.totals.gross.toFixed(2)} THB lordi / ${etaxFetch.totals.net.toFixed(2)} THB netti).`;
+    } else {
+      congruenceStatus = "mismatch";
+      message = `Differenza rilevata: Statement ${ksherTotals.gross.toFixed(2)} THB vs PDF Ksher ${etaxFetch.totals.gross.toFixed(2)} THB (scarto ${diffGross > 0 ? "+" : ""}${diffGross.toFixed(2)} THB).`;
+      warnings.push(message);
+    }
+  }
+
+  return {
+    configured: etaxFetch.configured,
+    congruenceStatus,
+    message,
+    statementTotals: {
+      gross: ksherTotals.gross,
+      feeWithVat: ksherTotals.feeWithVat,
+      net: ksherTotals.netToBank
+    },
+    pdfTotals: {
+      gross: etaxFetch.totals.gross,
+      feeWithVat: etaxFetch.totals.feeWithVat,
+      net: etaxFetch.totals.net,
+      withholdingTax: etaxFetch.totals.withholdingTax
+    },
+    diffGross,
+    diffFeeVat,
+    diffNet,
+    receipts: etaxFetch.receipts.map((r) => ({
+      fileName: r.fileName,
+      documentNo: r.documentNo,
+      documentType: r.documentType,
+      issueDateISO: r.issueDateISO,
+      transAmount: r.transAmount,
+      feeWithVat: r.feeWithVat,
+      creditAmount: r.creditAmount,
+      withholdingTax: r.withholdingTax
+    }))
+  };
+}
+
+/**
+ * Live preview (without uploading to Google Drive) of Ksher e-Tax PDFs found in Gmail for the selected range.
+ */
+export async function previewKsherEtaxForRange(
+  periodOrOptions: string | { period?: string; dateFrom?: string; dateTo?: string },
+  supabaseAdmin: any
+): Promise<{
+  success: boolean;
+  period: string;
+  dateFrom: string;
+  dateTo: string;
+  ksherEtax: KsherEtaxCheckSummary;
+  warnings: string[];
+}> {
+  const opts = typeof periodOrOptions === "string" ? { period: periodOrOptions } : periodOrOptions;
+  const { periodLabel, dateFrom, dateTo } = resolveDateRange(opts);
+  const warnings: string[] = [];
+
+  const [ksherItems, etaxFetch] = await Promise.all([
+    collectKsherItemsForRange(dateFrom, dateTo, supabaseAdmin, warnings),
+    fetchKsherEtaxPdfsForRange(dateFrom, dateTo, supabaseAdmin).catch((err: any) => {
+      warnings.push(`Errore lettura Gmail Ksher: ${err?.message || String(err)}`);
+      return {
+        configured: false,
+        receipts: [],
+        totals: { gross: 0, commission: 0, vat: 0, feeWithVat: 0, net: 0, withholdingTax: 0 },
+        warnings: [] as string[]
+      };
+    })
+  ]);
+
+  if (etaxFetch.warnings?.length) warnings.push(...etaxFetch.warnings);
+
+  const ksherTotals = {
+    gross: round2(ksherItems.reduce((acc, i) => acc + i.grossPay, 0)),
+    feeWithVat: round2(ksherItems.reduce((acc, i) => acc + i.fee, 0)),
+    netToBank: round2(ksherItems.reduce((acc, i) => acc + i.netToBank, 0))
+  };
+
+  const ksherEtax = buildKsherEtaxCheckSummary(ksherTotals, etaxFetch, dateFrom, dateTo, true, warnings);
+  return { success: true, period: periodLabel, dateFrom, dateTo, ksherEtax, warnings };
+}
+
 /**
  * Runs the full monthly accounting aggregation and uploads PDF + CSV (Ksher & Omise) + JSON
  * to Google Drive inside `Red-Utilities-Apps / Tickets Flower Power Village / YYYY-MM /`,
@@ -1150,56 +1253,14 @@ export async function exportMonthlyAccountingToDrive(
     netToBank: round2(ksherItems.reduce((acc, i) => acc + i.netToBank, 0))
   };
 
-  const diffGross = round2(ksherTotals.gross - etaxFetch.totals.gross);
-  const diffFeeVat = round2(ksherTotals.feeWithVat - etaxFetch.totals.feeWithVat);
-  const diffNet = round2(ksherTotals.netToBank - etaxFetch.totals.net);
-
-  let congruenceStatus: KsherEtaxCheckSummary["congruenceStatus"] = "not_configured";
-  let congruenceMessage = "Download automatico e-Tax Gmail non attivo.";
-  if (includeKsherReceipts && etaxFetch.configured) {
-    if (etaxFetch.receipts.length === 0 && ksherTotals.gross > 0) {
-      congruenceStatus = "no_receipts";
-      congruenceMessage = `Nessuna fattura e-Tax Ksher trovata su Gmail per ${dateFrom} → ${dateTo} (Statement: ${ksherTotals.gross.toFixed(2)} THB).`;
-      warnings.push(congruenceMessage);
-    } else if (Math.abs(diffGross) <= 0.05 && Math.abs(diffFeeVat) <= 0.05 && Math.abs(diffNet) <= 0.05) {
-      congruenceStatus = "matched";
-      congruenceMessage = `Congruo al 100%: ${etaxFetch.receipts.length} PDF Ksher corrispondono esattamente allo Statement (${etaxFetch.totals.gross.toFixed(2)} THB lordi / ${etaxFetch.totals.net.toFixed(2)} THB netti).`;
-    } else {
-      congruenceStatus = "mismatch";
-      congruenceMessage = `Differenza rilevata: Statement ${ksherTotals.gross.toFixed(2)} THB vs PDF Ksher ${etaxFetch.totals.gross.toFixed(2)} THB (scarto ${diffGross > 0 ? "+" : ""}${diffGross.toFixed(2)} THB).`;
-      warnings.push(congruenceMessage);
-    }
-  }
-
-  const ksherEtax: KsherEtaxCheckSummary = {
-    configured: etaxFetch.configured,
-    congruenceStatus,
-    message: congruenceMessage,
-    statementTotals: {
-      gross: ksherTotals.gross,
-      feeWithVat: ksherTotals.feeWithVat,
-      net: ksherTotals.netToBank
-    },
-    pdfTotals: {
-      gross: etaxFetch.totals.gross,
-      feeWithVat: etaxFetch.totals.feeWithVat,
-      net: etaxFetch.totals.net,
-      withholdingTax: etaxFetch.totals.withholdingTax
-    },
-    diffGross,
-    diffFeeVat,
-    diffNet,
-    receipts: etaxFetch.receipts.map((r) => ({
-      fileName: r.fileName,
-      documentNo: r.documentNo,
-      documentType: r.documentType,
-      issueDateISO: r.issueDateISO,
-      transAmount: r.transAmount,
-      feeWithVat: r.feeWithVat,
-      creditAmount: r.creditAmount,
-      withholdingTax: r.withholdingTax
-    }))
-  };
+  const ksherEtax = buildKsherEtaxCheckSummary(
+    ksherTotals,
+    etaxFetch,
+    dateFrom,
+    dateTo,
+    includeKsherReceipts,
+    warnings
+  );
 
   const sameMonth = dateFrom.slice(0, 7) === dateTo.slice(0, 7);
   const isBankReconciled = sameMonth && Boolean(VERIFIED_RECONCILED_KSHER_BY_MONTH[dateFrom.slice(0, 7)]);
