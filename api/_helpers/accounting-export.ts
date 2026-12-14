@@ -1,5 +1,10 @@
 import PDFDocument from "pdfkit";
-import { ensureGoogleDriveFolderPath, upsertFileToGoogleDrive, UploadResult } from "./google-drive.js";
+import {
+  ensureGoogleDriveFolderPath,
+  getGoogleDriveFolderInfo,
+  upsertFileToGoogleDrive,
+  UploadResult
+} from "./google-drive.js";
 import { fetchKsherEtaxPdfsForRange } from "./ksher-etax-gmail.js";
 import { getOmiseAuthHeader, getOmiseCredentials } from "./omise.js";
 
@@ -1316,9 +1321,49 @@ export async function exportMonthlyAccountingToDrive(
     };
   }
 
+const DEFAULT_RED_UTILITIES_FOLDER_ID =
+  process.env.GOOGLE_DRIVE_RED_UTILITIES_FOLDER_ID || "1sc0DW5aiUYIoX_HIPqPNjzDe5Z7_UIkE";
+
+async function resolveDriveAccountingRoots(warnings: string[]): Promise<{
+  ticketsParentId: string;
+  ticketsPathParts: string[];
+  ponParentId: string;
+  ponPathParts: string[];
+}> {
+  const info = await getGoogleDriveFolderInfo(DEFAULT_RED_UTILITIES_FOLDER_ID);
+  if (info) {
+    if (info.name.toLowerCase().includes("montly accounting")) {
+      return {
+        ticketsParentId: "root",
+        ticketsPathParts: ["Red-Utilities-Apps", "Tickets Flower Power Village"],
+        ponParentId: info.id,
+        ponPathParts: []
+      };
+    }
+    return {
+      ticketsParentId: info.id,
+      ticketsPathParts: ["Tickets Flower Power Village"],
+      ponParentId: info.id,
+      ponPathParts: ["Montly Accounting Pon"]
+    };
+  }
+
+  warnings.push(
+    `Cartella Drive fissa (${DEFAULT_RED_UTILITIES_FOLDER_ID}) non accessibile dal token Drive corrente: uso ricerca da root.`
+  );
+  return {
+    ticketsParentId: "root",
+    ticketsPathParts: ["Red-Utilities-Apps", "Tickets Flower Power Village"],
+    ponParentId: "root",
+    ponPathParts: ["Red-Utilities-Apps", "Montly Accounting Pon"]
+  };
+}
+
+  const roots = await resolveDriveAccountingRoots(warnings);
+
   const folderId = await ensureGoogleDriveFolderPath(
-    ["Red-Utilities-Apps", "Tickets Flower Power Village", periodLabel],
-    "root"
+    [...roots.ticketsPathParts, periodLabel],
+    roots.ticketsParentId
   );
 
   const files = await Promise.all([
@@ -1357,8 +1402,8 @@ export async function exportMonthlyAccountingToDrive(
   if (includeKsherReceipts && etaxFetch.receipts.length > 0) {
     const ponMonthFolder = formatMonthlyAccountingFolderName(dateFrom);
     const ponFolderId = await ensureGoogleDriveFolderPath(
-      ["Red-Utilities-Apps", "Montly Accounting Pon", ponMonthFolder],
-      "root"
+      [...roots.ponPathParts, ponMonthFolder],
+      roots.ponParentId
     );
     ksherEtax.driveFolderId = ponFolderId;
     ksherEtax.driveFolderPath = `Red-Utilities-Apps / Montly Accounting Pon / ${ponMonthFolder}`;

@@ -230,6 +230,24 @@ export async function getCapCutVideos(): Promise<{
   };
 }
 
+export async function getGoogleDriveFolderInfo(
+  folderId: string
+): Promise<{ id: string; name: string } | null> {
+  try {
+    const accessToken = await getGoogleDriveAccessToken();
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?fields=id,name,trashed&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.id || data?.trashed) return null;
+    return { id: String(data.id), name: String(data.name || "") };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Finds a Google Drive folder by exact name inside parentFolderId (defaults to My Drive 'root')
  * or creates it only if it genuinely does not exist.
