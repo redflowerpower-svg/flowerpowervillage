@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import { ensureGoogleDriveFolderPath, upsertFileToGoogleDrive, UploadResult } from "./google-drive.js";
+import { fetchKsherEtaxPdfsForRange } from "./ksher-etax-gmail.js";
 import { getOmiseAuthHeader, getOmiseCredentials } from "./omise.js";
 
 export const ACCOUNTING_COMPANY_INFO = {
@@ -57,6 +58,41 @@ export interface AccountingMonthlyPayload {
   };
 }
 
+export interface KsherEtaxCheckSummary {
+  configured: boolean;
+  congruenceStatus: "matched" | "mismatch" | "not_configured" | "no_receipts";
+  message: string;
+  statementTotals: {
+    gross: number;
+    feeWithVat: number;
+    net: number;
+  };
+  pdfTotals: {
+    gross: number;
+    feeWithVat: number;
+    net: number;
+    withholdingTax: number;
+  };
+  diffGross: number;
+  diffFeeVat: number;
+  diffNet: number;
+  driveFolderId?: string;
+  driveFolderPath?: string;
+  driveFolderUrl?: string;
+  receipts: Array<{
+    fileName: string;
+    documentNo: string;
+    documentType: "tax_invoice" | "credit_note";
+    issueDateISO: string;
+    transAmount: number;
+    feeWithVat: number;
+    creditAmount: number;
+    withholdingTax: number;
+    driveFileId?: string;
+    webViewLink?: string;
+  }>;
+}
+
 export interface AccountingExportResult {
   success: boolean;
   period: string;
@@ -67,6 +103,7 @@ export interface AccountingExportResult {
   folderUrl?: string;
   payload: AccountingMonthlyPayload;
   files: UploadResult[];
+  ksherEtax?: KsherEtaxCheckSummary;
   downloads?: {
     jsonContent: string;
     ksherCsvContent: string;
@@ -74,6 +111,7 @@ export interface AccountingExportResult {
     htmlContent: string;
     pdfBase64: string;
     omisePdfBase64: string;
+    ksherEtaxPdfs?: Array<{ fileName: string; base64: string }>;
   };
   warnings: string[];
 }
@@ -1051,28 +1089,116 @@ export function buildOmisePdfBuffer(
   });
 }
 
+const DRIVE_MONTH_ABBR = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/**
+ * Formats a YYYY-MM or YYYY-MM-DD period into `YYYY MM MMM` (e.g. `2026 11 NOV`)
+ * matching `Il mio Drive / Red-Utilities-Apps / Montly Accounting Pon`.
+ */
+export function formatMonthlyAccountingFolderName(periodOrDate: string): string {
+  const m = String(periodOrDate || "").match(/^(\d{4})-(\d{2})/);
+  if (!m) return periodOrDate;
+  const year = m[1];
+  const monthNum = Number(m[2]);
+  const abbr = DRIVE_MONTH_ABBR[monthNum - 1] || "UNK";
+  return `${year} ${m[2]} ${abbr}`;
+}
+
 /**
  * Runs the full monthly accounting aggregation and uploads PDF + CSV (Ksher & Omise) + JSON
- * to Google Drive inside `Red-Utilities-Apps / Tickets Flower Power Village / YYYY-MM /`.
+ * to Google Drive inside `Red-Utilities-Apps / Tickets Flower Power Village / YYYY-MM /`,
+ * plus verifies & uploads Ksher e-Tax PDFs into `Red-Utilities-Apps / Montly Accounting Pon / YYYY MM MMM /`.
  */
 export async function exportMonthlyAccountingToDrive(
-  periodOrOptions: string | { period?: string; dateFrom?: string; dateTo?: string; mode?: "drive" | "download" },
+  periodOrOptions: string | { period?: string; dateFrom?: string; dateTo?: string; mode?: "drive" | "download"; includeKsherReceipts?: boolean },
   supabaseAdmin: any
 ): Promise<AccountingExportResult> {
   const opts = typeof periodOrOptions === "string" ? { period: periodOrOptions } : periodOrOptions;
   const { periodLabel, dateFrom, dateTo } = resolveDateRange(opts);
   const mode = opts.mode === "download" ? "download" : "drive";
+  const includeKsherReceipts = opts.includeKsherReceipts !== false;
 
   const warnings: string[] = [];
-  const [ksherItems, omiseData] = await Promise.all([
+  const [ksherItems, omiseData, etaxFetch] = await Promise.all([
     collectKsherItemsForRange(dateFrom, dateTo, supabaseAdmin, warnings),
-    collectOmiseDataForRange(dateFrom, dateTo, warnings)
+    collectOmiseDataForRange(dateFrom, dateTo, warnings),
+    includeKsherReceipts
+      ? fetchKsherEtaxPdfsForRange(dateFrom, dateTo, supabaseAdmin).catch((err: any) => {
+          warnings.push(`Errore recupero PDF e-Tax Ksher da Gmail: ${err?.message || String(err)}`);
+          return {
+            configured: false,
+            receipts: [],
+            totals: { gross: 0, commission: 0, vat: 0, feeWithVat: 0, net: 0, withholdingTax: 0 },
+            warnings: [] as string[]
+          };
+        })
+      : Promise.resolve({
+          configured: false,
+          receipts: [],
+          totals: { gross: 0, commission: 0, vat: 0, feeWithVat: 0, net: 0, withholdingTax: 0 },
+          warnings: [] as string[]
+        })
   ]);
+
+  if (etaxFetch.warnings?.length) {
+    warnings.push(...etaxFetch.warnings);
+  }
 
   const ksherTotals = {
     gross: round2(ksherItems.reduce((acc, i) => acc + i.grossPay, 0)),
     feeWithVat: round2(ksherItems.reduce((acc, i) => acc + i.fee, 0)),
     netToBank: round2(ksherItems.reduce((acc, i) => acc + i.netToBank, 0))
+  };
+
+  const diffGross = round2(ksherTotals.gross - etaxFetch.totals.gross);
+  const diffFeeVat = round2(ksherTotals.feeWithVat - etaxFetch.totals.feeWithVat);
+  const diffNet = round2(ksherTotals.netToBank - etaxFetch.totals.net);
+
+  let congruenceStatus: KsherEtaxCheckSummary["congruenceStatus"] = "not_configured";
+  let congruenceMessage = "Download automatico e-Tax Gmail non attivo.";
+  if (includeKsherReceipts && etaxFetch.configured) {
+    if (etaxFetch.receipts.length === 0 && ksherTotals.gross > 0) {
+      congruenceStatus = "no_receipts";
+      congruenceMessage = `Nessuna fattura e-Tax Ksher trovata su Gmail per ${dateFrom} → ${dateTo} (Statement: ${ksherTotals.gross.toFixed(2)} THB).`;
+      warnings.push(congruenceMessage);
+    } else if (Math.abs(diffGross) <= 0.05 && Math.abs(diffFeeVat) <= 0.05 && Math.abs(diffNet) <= 0.05) {
+      congruenceStatus = "matched";
+      congruenceMessage = `Congruo al 100%: ${etaxFetch.receipts.length} PDF Ksher corrispondono esattamente allo Statement (${etaxFetch.totals.gross.toFixed(2)} THB lordi / ${etaxFetch.totals.net.toFixed(2)} THB netti).`;
+    } else {
+      congruenceStatus = "mismatch";
+      congruenceMessage = `Differenza rilevata: Statement ${ksherTotals.gross.toFixed(2)} THB vs PDF Ksher ${etaxFetch.totals.gross.toFixed(2)} THB (scarto ${diffGross > 0 ? "+" : ""}${diffGross.toFixed(2)} THB).`;
+      warnings.push(congruenceMessage);
+    }
+  }
+
+  const ksherEtax: KsherEtaxCheckSummary = {
+    configured: etaxFetch.configured,
+    congruenceStatus,
+    message: congruenceMessage,
+    statementTotals: {
+      gross: ksherTotals.gross,
+      feeWithVat: ksherTotals.feeWithVat,
+      net: ksherTotals.netToBank
+    },
+    pdfTotals: {
+      gross: etaxFetch.totals.gross,
+      feeWithVat: etaxFetch.totals.feeWithVat,
+      net: etaxFetch.totals.net,
+      withholdingTax: etaxFetch.totals.withholdingTax
+    },
+    diffGross,
+    diffFeeVat,
+    diffNet,
+    receipts: etaxFetch.receipts.map((r) => ({
+      fileName: r.fileName,
+      documentNo: r.documentNo,
+      documentType: r.documentType,
+      issueDateISO: r.issueDateISO,
+      transAmount: r.transAmount,
+      feeWithVat: r.feeWithVat,
+      creditAmount: r.creditAmount,
+      withholdingTax: r.withholdingTax
+    }))
   };
 
   const sameMonth = dateFrom.slice(0, 7) === dateTo.slice(0, 7);
@@ -1109,13 +1235,18 @@ export async function exportMonthlyAccountingToDrive(
       dateTo,
       payload,
       files: [],
+      ksherEtax,
       downloads: {
         jsonContent: jsonStr,
         ksherCsvContent: csvBuffer.toString("utf8"),
         omiseCsvContent: omiseCsvBuffer.toString("utf8"),
         htmlContent: htmlBuffer.toString("utf8"),
         pdfBase64: pdfBuffer.toString("base64"),
-        omisePdfBase64: omisePdfBuffer.toString("base64")
+        omisePdfBase64: omisePdfBuffer.toString("base64"),
+        ksherEtaxPdfs: etaxFetch.receipts.map((r) => ({
+          fileName: r.fileName,
+          base64: r.buffer.toString("base64")
+        }))
       },
       warnings
     };
@@ -1159,6 +1290,32 @@ export async function exportMonthlyAccountingToDrive(
     })
   ]);
 
+  if (includeKsherReceipts && etaxFetch.receipts.length > 0) {
+    const ponMonthFolder = formatMonthlyAccountingFolderName(dateFrom);
+    const ponFolderId = await ensureGoogleDriveFolderPath(
+      ["Red-Utilities-Apps", "Montly Accounting Pon", ponMonthFolder],
+      "root"
+    );
+    ksherEtax.driveFolderId = ponFolderId;
+    ksherEtax.driveFolderPath = `Red-Utilities-Apps / Montly Accounting Pon / ${ponMonthFolder}`;
+    ksherEtax.driveFolderUrl = `https://drive.google.com/drive/folders/${ponFolderId}`;
+
+    const uploadedReceipts = await Promise.all(
+      etaxFetch.receipts.map((r) =>
+        upsertFileToGoogleDrive({
+          folderId: ponFolderId,
+          fileName: r.fileName,
+          mimeType: "application/pdf",
+          buffer: r.buffer
+        })
+      )
+    );
+    for (let i = 0; i < uploadedReceipts.length; i++) {
+      ksherEtax.receipts[i].driveFileId = uploadedReceipts[i].id;
+      ksherEtax.receipts[i].webViewLink = uploadedReceipts[i].webViewLink;
+    }
+  }
+
   return {
     success: true,
     period: periodLabel,
@@ -1169,6 +1326,7 @@ export async function exportMonthlyAccountingToDrive(
     folderUrl: `https://drive.google.com/drive/folders/${folderId}`,
     payload,
     files,
+    ksherEtax,
     warnings
   };
 }

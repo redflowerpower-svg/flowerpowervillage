@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [14/12/2026 - ORE 18:20] · EXPORT AUTOMATICO FATTURE E-TAX KSHER DA GMAIL + CONGRUITÀ SU `Montly Accounting Pon`
+- **Cosa abbiamo fatto:**
+  1. 📥 **Lettura Gmail API & Parser PDF e-Tax ([ksher-etax-gmail.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/ksher-etax-gmail.ts))**: Integrato recupero automatico dei PDF ufficiali `ksher-etax@ksher.com` da `redflowerpower@gmail.com` tramite OAuth (`GMAIL_KSHER_*`) con estrazione automatica dei totali (`GrandTotal`, IVA e WHT 3%) via `pdfjs-dist`.
+  2. 📁 **Salvataggio su Google Drive & Controllo Congruità ([accounting-export.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/accounting-export.ts))**: Aggiunta creazione automatica delle cartelle mensili `Red-Utilities-Apps / Montly Accounting Pon / YYYY MM MMM` (es. `2026 11 NOV`), upload idempotente dei PDF Ksher e confronto automatico al centesimo tra somma dei PDF e Statement Ksher generato.
+  3. 📊 **Dashboard & Cron Telegram ([AccountingReportsTab.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/payments/components/AccountingReportsTab.tsx), [payments-admin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/payments-admin.ts))**: Aggiunto selettore inclusione PDF e-Tax Ksher, badge di congruità e link diretto alla cartella Drive nel tab `📊 Fatture & Commercialista`, oltre all'esito congruità nel report Telegram del 1° del mese.
+- **Verifica:** `npm run build` (`api:check` + `vite build`, exit code `0`), test live Gmail OAuth su novembre 2026 (`3 PDF`, `13,618.00 THB` congruo al 100%), `security-audit.mjs` (`0` segreti).
+- **Stato:** 🟢 **PUBBLICATO IN PRODUZIONE (`main`)** tramite `MARKDOWN-WEBSITE`.
+
+---
+
 ### 📅 [13/12/2026 - ORE 16:45] · WIZARD `/booking` STEP-BY-STEP SU TELEGRAM CON TARIFFE LIVE WEBSITE & AC
 - **Cosa abbiamo fatto:**
   1. 🤖 **Procedura Guidata 1 Domanda alla Volta (`/booking` in [telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts))**: Trasformato `/booking` nel topic *Booking Editor* in un percorso guidato in 10 passaggi: Alloggio → Arrivo → Partenza (recuperando in automatico la tariffa live online del website/Octorate via `resolveLiveWebsiteNightlyPrice`) → Nome e Cognome → Colazioni (No / 200 THB / 150 THB) → Aria Condizionata (No a consumo / Sì tariffa sito) → Ospiti (numero libero) → Email → Telefono/WhatsApp (con *Salta*) → Scadenza link (giorni) → Sconto 10% Sito (Sì / No). Aggiornata anche [PrivateOffersSection.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/PrivateOffersSection.tsx) con campo scadenza link in giorni.
