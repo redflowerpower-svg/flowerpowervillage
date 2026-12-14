@@ -1,4 +1,4 @@
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+// pdfjs-dist is loaded lazily inside parseKsherEtaxPdfBuffer to avoid Vercel serverless worker/init issues
 
 export interface GmailKsherConfig {
   clientId: string;
@@ -161,41 +161,65 @@ export async function parseKsherEtaxPdfBuffer(
   creditAmount: number;
   withholdingTax: number;
 }> {
-  const uint8 = new Uint8Array(buffer);
-  const doc = await pdfjsLib.getDocument({
-    data: uint8,
-    useWorkerFetch: false,
-    isEvalSupported: false,
-    verbosity: 0
-  }).promise;
+  const isCreditNoteDefault = /^CN-/i.test(fileName) || fileName.includes("CN-KC-");
+  const docNoMatchDefault = fileName.match(/((?:CN-)?KC-[A-Z0-9-]+)/i);
+  const fnDateMatchDefault = fileName.match(/^(\d{4})(\d{2})(\d{2})_/);
+  const defaultIssueDate = fnDateMatchDefault
+    ? `${fnDateMatchDefault[1]}-${fnDateMatchDefault[2]}-${fnDateMatchDefault[3]}`
+    : "";
 
-  const tokens: string[] = [];
-  for (let p = 1; p <= doc.numPages; p++) {
-    const page = await doc.getPage(p);
-    const tc = await page.getTextContent();
-    for (const item of tc.items as any[]) {
-      const s = String(item?.str || "").trim();
-      if (s) tokens.push(s);
+  let tokens: string[] = [];
+  try {
+    const pdfjsLib: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    try {
+      await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
+    } catch {
+      // ignore if worker already registered
     }
+    const uint8 = new Uint8Array(buffer);
+    const doc = await pdfjsLib.getDocument({
+      data: uint8,
+      useWorkerFetch: false,
+      isEvalSupported: false,
+      verbosity: 0
+    }).promise;
+
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      for (const item of tc.items as any[]) {
+        const s = String(item?.str || "").trim();
+        if (s) tokens.push(s);
+      }
+    }
+  } catch (pdfErr: any) {
+    console.warn("[GmailKsher] PDF text extraction fallback for", fileName, pdfErr?.message || pdfErr);
+    return {
+      documentNo: docNoMatchDefault ? docNoMatchDefault[1] : fileName.replace(/\.pdf$/i, ""),
+      documentType: isCreditNoteDefault ? "credit_note" : "tax_invoice",
+      issueDateISO: defaultIssueDate,
+      transAmount: 0,
+      commission: 0,
+      vat: 0,
+      feeWithVat: 0,
+      creditAmount: 0,
+      withholdingTax: 0
+    };
   }
 
   const fullText = tokens.join(" ");
   const isCreditNote =
-    /^CN-/i.test(fileName) ||
-    fileName.includes("CN-KC-") ||
+    isCreditNoteDefault ||
     fullText.includes("ใบลดหนี้") ||
     fullText.toLowerCase().includes("credit note");
 
   const docNoMatch =
     fullText.match(/\b((?:CN-)?KC-[A-Z0-9-]+)\b/i) ||
-    fileName.match(/((?:CN-)?KC-[A-Z0-9-]+)/i);
+    docNoMatchDefault;
   const documentNo = docNoMatch ? docNoMatch[1] : fileName.replace(/\.pdf$/i, "");
 
-  let issueDateISO = "";
-  const fnDateMatch = fileName.match(/^(\d{4})(\d{2})(\d{2})_/);
-  if (fnDateMatch) {
-    issueDateISO = `${fnDateMatch[1]}-${fnDateMatch[2]}-${fnDateMatch[3]}`;
-  } else {
+  let issueDateISO = defaultIssueDate;
+  if (!issueDateISO) {
     const textDateMatch = fullText.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
     if (textDateMatch) {
       issueDateISO = `${textDateMatch[3]}-${textDateMatch[2]}-${textDateMatch[1]}`;
