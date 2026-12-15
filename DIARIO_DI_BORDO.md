@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [15/12/2026 - ORE 17:06] · ESCLUSIONE PIATTI ESAURITI DAI CONSIGLIATI DEL CARRELLO (`CartDrawer`)
+- **Cosa abbiamo fatto:**
+  1. 🛡️ **Filtro Disponibilità negli Abbinamenti Consigliati ([CartDrawer.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/components/CartDrawer.tsx))**: Sostituita la selezione statica del primo elemento (`slot.pool.items[0]`) con filtro live basato su `unavailableIds` (compreso `sourceId` per varianti bibite e guardia in `handleQuickAddDrink`), fallback automatico sul primo piatto disponibile della stessa categoria in `menuData` (es. *Torta al Cioccolato* al posto del *Tiramisù* esaurito) e applicazione dei `priceOverrides`.
+  2. 🔗 **Collegamento Vetrina Tavoli & Delivery ([DiningTabletSite.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/pages/DiningTabletSite.tsx), [DeliveryMenu.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/pages/DeliveryMenu.tsx))**: Passati `unavailableIds` e `priceOverrides` al componente `<CartDrawer />` in entrambe le vetrine.
+- **Verifica:** `npx tsc --noEmit` (`0` errori, exit code `0`).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare in produzione.
+
+---
+
 ### 📅 [14/12/2026 - ORE 18:20] · EXPORT AUTOMATICO FATTURE E-TAX KSHER DA GMAIL + CONGRUITÀ SU `Montly Accounting Pon`
 - **Cosa abbiamo fatto:**
   1. 📥 **Lettura Gmail API & Parser PDF e-Tax ([ksher-etax-gmail.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/ksher-etax-gmail.ts))**: Integrato recupero automatico dei PDF ufficiali `ksher-etax@ksher.com` da `redflowerpower@gmail.com` tramite OAuth (`GMAIL_KSHER_*`) con estrazione automatica dei totali (`GrandTotal`, IVA e WHT 3%) via `pdfjs-dist`.

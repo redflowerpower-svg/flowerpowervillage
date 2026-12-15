@@ -672,18 +672,35 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       });
     }
 
-    // 7b. OMISE LIST CHARGES (DIRECT LIVE OMISE API)
+    // 7b. OMISE LIST CHARGES, BALANCE & TRANSFERS (DIRECT LIVE OMISE API)
     if (action === "omise-list-charges" || req.query.action === "omise-list-charges") {
       try {
         const creds = await getOmiseCredentials();
         const authHeader = "Basic " + Buffer.from(creds.secretKey + ":").toString("base64");
-        const chargesRes = await fetch("https://api.omise.co/charges?limit=100&order=reverse_chronological", {
-          headers: { Authorization: authHeader }
-        });
+        const [chargesRes, balanceRes, transfersRes] = await Promise.all([
+          fetch("https://api.omise.co/charges?limit=100&order=reverse_chronological", {
+            headers: { Authorization: authHeader }
+          }),
+          fetch("https://api.omise.co/balance", {
+            headers: { Authorization: authHeader }
+          }).catch(() => null),
+          fetch("https://api.omise.co/transfers?limit=100&order=reverse_chronological", {
+            headers: { Authorization: authHeader }
+          }).catch(() => null)
+        ]);
         const chargesData = await chargesRes.json();
+        const balanceData = balanceRes && balanceRes.ok ? await balanceRes.json() : null;
+        const transfersData = transfersRes && transfersRes.ok ? await transfersRes.json() : null;
         return res.status(200).json({
           success: true,
-          charges: chargesData.data || []
+          charges: chargesData.data || [],
+          balance: balanceData
+            ? {
+                available: Math.round(Number(balanceData.transferable ?? balanceData.available ?? 0)) / 100,
+                total: Math.round(Number(balanceData.total ?? 0)) / 100
+              }
+            : null,
+          transfers: Array.isArray(transfersData?.data) ? transfersData.data : []
         });
       } catch (err: any) {
         return res.status(500).json({ success: false, error: err.message });

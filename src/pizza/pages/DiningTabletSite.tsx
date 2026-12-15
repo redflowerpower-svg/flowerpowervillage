@@ -3543,6 +3543,8 @@ function DiningTabletSiteContent({ onLogout }: { onLogout?: () => Promise<void> 
             isDiningMode={true}
             tableNumber={currentTable}
             lang={lang}
+            unavailableIds={unavailableIds}
+            priceOverrides={priceOverrides}
             onSelectCategory={(catId) => {
               setActiveCategoryId(catId);
               window.scrollTo({ top: 380, behavior: 'smooth' });

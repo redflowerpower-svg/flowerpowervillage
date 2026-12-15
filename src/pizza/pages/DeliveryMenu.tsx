@@ -3035,6 +3035,8 @@ export default function DeliveryMenu() {
 
       <CartDrawer
         onCheckout={() => setShowCheckout(true)}
+        unavailableIds={unavailableIds}
+        priceOverrides={priceOverrides}
         onSelectCategory={(catId) => {
           setActiveCategoryId(catId);
           window.scrollTo({ top: 380, behavior: 'smooth' });

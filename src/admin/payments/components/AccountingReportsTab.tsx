@@ -98,6 +98,8 @@ export const AccountingReportsTab: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(true);
   const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise' | 'paypal'>('ksher');
+  const [omiseAvailableBalance, setOmiseAvailableBalance] = useState<number>(0);
+  const [omiseTransfers, setOmiseTransfers] = useState<any[]>([]);
   const [includeKsherReceipts, setIncludeKsherReceipts] = useState<boolean>(true);
   const [etaxPreviewLoading, setEtaxPreviewLoading] = useState<boolean>(false);
   const [etaxPreviewError, setEtaxPreviewError] = useState<string | null>(null);
@@ -202,6 +204,8 @@ export const AccountingReportsTab: React.FC = () => {
 
         const merged = [...dbRecords, ...omiseRecords];
         setRecords(merged);
+        setOmiseAvailableBalance(Number(omiseData?.balance?.available ?? 0));
+        setOmiseTransfers(Array.isArray(omiseData?.transfers) ? omiseData.transfers : []);
       })
       .catch((err) => {
         if (!isMounted) return;
@@ -776,32 +780,61 @@ export const AccountingReportsTab: React.FC = () => {
         </button>
 
         {/* Omise Card */}
-        <button
-          type="button"
-          onClick={() => { setPreviewGateway('omise'); setShowPreview(true); }}
-          className={`text-left bg-stone-900/90 border rounded-3xl p-5 shadow-lg transition-all cursor-pointer ${
-            previewGateway === 'omise'
-              ? 'border-sky-500/70 ring-1 ring-sky-500/40'
-              : 'border-stone-800 hover:border-sky-500/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs mb-2">
-            <span className="font-black text-sky-400 uppercase tracking-wide flex items-center gap-1.5">
-              <DollarSign className="w-4 h-4" /> Omise (Pizzeria)
-            </span>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/30">
-              {omisePreviewRecords.length} tx
-            </span>
-          </div>
-          <div className="text-2xl font-black font-mono text-white">
-            ฿{omiseNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-            <span className="text-[11px] text-sky-400 font-sans font-bold">Netto</span>
-          </div>
-          <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[11px] font-mono text-stone-400">
-            <span>Lordo: ฿{omiseGross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-            <span className="text-amber-400">Fee: -฿{omiseFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-          </div>
-        </button>
+        {(() => {
+          const paidTransfersInPeriod = omiseTransfers.filter((tr: any) => {
+            if (!tr?.paid) return false;
+            const d = toBangkokDateISO(tr.paid_at || tr.created_at);
+            return Boolean(d && (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));
+          });
+          const transferredNet = paidTransfersInPeriod.reduce((acc: number, tr: any) => {
+            const amt = Number(tr.amount || 0) / 100;
+            const fee = (Number(tr.fee || 0) + Number(tr.fee_vat || 0)) / 100;
+            return acc + (tr.net != null ? Number(tr.net) / 100 : amt - fee);
+          }, 0);
+          const hasBankTransfer = paidTransfersInPeriod.length > 0;
+
+          return (
+            <button
+              type="button"
+              onClick={() => { setPreviewGateway('omise'); setShowPreview(true); }}
+              className={`text-left bg-stone-900/90 border rounded-3xl p-5 shadow-lg transition-all cursor-pointer ${
+                previewGateway === 'omise'
+                  ? 'border-sky-500/70 ring-1 ring-sky-500/40'
+                  : 'border-stone-800 hover:border-sky-500/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="font-black text-sky-400 uppercase tracking-wide flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4" /> Omise (Pizzeria)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {hasBankTransfer ? (
+                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                      ✓ Transfer KBank ({paidTransfersInPeriod.length})
+                    </span>
+                  ) : (
+                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      ⏳ Saldo su Omise (Non prelevato)
+                    </span>
+                  )}
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/30">
+                    {omisePreviewRecords.length} tx
+                  </span>
+                </div>
+              </div>
+              <div className="text-2xl font-black font-mono text-white">
+                ฿{(hasBankTransfer ? transferredNet : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                <span className="text-[11px] text-sky-400 font-sans font-bold">
+                  {hasBankTransfer ? 'Incassato in Banca' : 'In Banca (Non prelevato)'}
+                </span>
+              </div>
+              <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[11px] font-mono text-stone-400">
+                <span>Mese su Omise: ฿{omiseNet.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span className="text-sky-300">Saldo tot: ฿{omiseAvailableBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+            </button>
+          );
+        })()}
 
         {/* PayPal Card */}
         <button

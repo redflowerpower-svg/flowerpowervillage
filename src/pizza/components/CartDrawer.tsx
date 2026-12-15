@@ -657,10 +657,13 @@ interface Props {
   lang?: Language;
   isDiningMode?: boolean;
   tableNumber?: string;
+  unavailableIds?: Set<string>;
+  priceOverrides?: Record<string, number>;
 }
 
 export interface QuickDrinkItem {
   id: string;
+  sourceId?: string;
   name: string;
   nameTh: string;
   nameIt: string;
@@ -683,6 +686,7 @@ const makePairingItem = (id: string, category: string, overrides?: Partial<Quick
   if (!m) {
     return {
       id,
+      sourceId: id,
       name: overrides?.name || id,
       nameTh: overrides?.nameTh || id,
       nameIt: overrides?.nameIt || id,
@@ -695,6 +699,7 @@ const makePairingItem = (id: string, category: string, overrides?: Partial<Quick
   }
   return {
     id: m.id,
+    sourceId: id,
     name: m.name,
     nameTh: m.nameTh || m.name,
     nameIt: m.nameIt || m.name,
@@ -1342,7 +1347,7 @@ const isFruitDrinkItem = (it: CartItem): boolean => {
   );
 };
 
-export default function CartDrawer({ onCheckout, onSelectCategory, onContinueShopping, lang: propLang, isDiningMode: propIsDiningMode, tableNumber }: Props) {
+export default function CartDrawer({ onCheckout, onSelectCategory, onContinueShopping, lang: propLang, isDiningMode: propIsDiningMode, tableNumber, unavailableIds, priceOverrides }: Props) {
   const storeLang = useLanguageStore((s) => s.lang);
   const lang = propLang || storeLang || 'IT';
   const { items, isOpen, closeCart, removeItem, updateQuantity, updateCartItem, getTotal, addItem } = useCartStore();
@@ -1472,7 +1477,15 @@ export default function CartDrawer({ onCheckout, onSelectCategory, onContinueSho
     return () => { active = false; };
   }, [isOpen, isDiningMode]);
 
+  const isPairingItemAvailable = (item: QuickDrinkItem): boolean => {
+    if (!unavailableIds || unavailableIds.size === 0) return true;
+    if (unavailableIds.has(item.id)) return false;
+    if (item.sourceId && unavailableIds.has(item.sourceId)) return false;
+    return true;
+  };
+
   const handleQuickAddDrink = (drink: QuickDrinkItem) => {
+    if (!isPairingItemAvailable(drink)) return;
     addItem({
       productId: drink.id,
       name: drink.name,
@@ -1973,137 +1986,171 @@ export default function CartDrawer({ onCheckout, onSelectCategory, onContinueSho
               </div>
 
               {/* 🍹 INNOVATIVE INTERACTIVE PAIRING TRIO (3 VERTICAL CARDS SIDE-BY-SIDE IN A GRID) */}
-              <div className="bg-white border border-amber-300/80 rounded-2xl p-3 shadow-2xs space-y-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <div>
-                    <p className="text-xs font-black text-stone-900 tracking-tight flex items-center gap-1 uppercase">
-                      <Sparkles size={13} className="text-amber-500 animate-pulse" />
-                      <span>{t.pairingRitualTitle}</span>
-                    </p>
-                    <p className="text-[10px] text-stone-500 font-medium">
-                      {t.pairingRitualSubtitle}
-                    </p>
-                  </div>
-                </div>
+              {(() => {
+                const rawSlots = hasMainFoodInCart
+                  ? [
+                      {
+                        key: 'soft-drinks',
+                        targetCategory: 'soft-drinks',
+                        badge: t.slot1Badge,
+                        pool: PAIRING_POOLS['soft-drinks'],
+                        openLabel: t.openSlot1,
+                        accentColor: 'from-amber-50/70 via-white to-orange-50/30 border-amber-200/80',
+                      },
+                      {
+                        key: 'coffee-shop',
+                        targetCategory: 'coffee-shop',
+                        badge: t.slot2Badge,
+                        pool: PAIRING_POOLS['coffee-shop'],
+                        openLabel: t.openSlot2,
+                        accentColor: 'from-stone-50/80 via-white to-amber-50/30 border-stone-200/80',
+                      },
+                      {
+                        key: 'desserts',
+                        targetCategory: 'desserts',
+                        badge: t.slot3Badge,
+                        pool: PAIRING_POOLS['desserts'],
+                        openLabel: t.openSlot3,
+                        accentColor: 'from-emerald-50/70 via-white to-teal-50/30 border-emerald-200/80',
+                      },
+                    ]
+                  : [
+                      {
+                        key: 'random-pizzas',
+                        targetCategory: 'traditional-italian-pizza',
+                        badge: t.slotAlt1Badge,
+                        pool: PAIRING_POOLS['random-pizzas'],
+                        openLabel: t.openSlotAlt1,
+                        accentColor: 'from-amber-50/70 via-white to-orange-50/30 border-amber-200/80',
+                      },
+                      {
+                        key: 'random-pasta',
+                        targetCategory: 'pasta',
+                        badge: t.slotAlt2Badge,
+                        pool: PAIRING_POOLS['random-pasta'],
+                        openLabel: t.openSlotAlt2,
+                        accentColor: 'from-emerald-50/70 via-white to-teal-50/30 border-emerald-200/80',
+                      },
+                      {
+                        key: 'random-snacks',
+                        targetCategory: 'french-fries',
+                        badge: t.slotAlt3Badge,
+                        pool: PAIRING_POOLS['random-snacks'],
+                        openLabel: t.openSlotAlt3,
+                        accentColor: 'from-stone-50/80 via-white to-amber-50/30 border-stone-200/80',
+                      },
+                    ];
 
-                {/* 3 VERTICAL CARDS IN A 3-COLUMN GRID - ALL 3 ALWAYS VISIBLE */}
-                <div className="grid grid-cols-3 gap-2">
-                  {(hasMainFoodInCart
-                    ? [
-                        {
-                          key: 'soft-drinks',
-                          targetCategory: 'soft-drinks',
-                          badge: t.slot1Badge,
-                          pool: PAIRING_POOLS['soft-drinks'],
-                          openLabel: t.openSlot1,
-                          accentColor: 'from-amber-50/70 via-white to-orange-50/30 border-amber-200/80',
-                        },
-                        {
-                          key: 'coffee-shop',
-                          targetCategory: 'coffee-shop',
-                          badge: t.slot2Badge,
-                          pool: PAIRING_POOLS['coffee-shop'],
-                          openLabel: t.openSlot2,
-                          accentColor: 'from-stone-50/80 via-white to-amber-50/30 border-stone-200/80',
-                        },
-                        {
-                          key: 'desserts',
-                          targetCategory: 'desserts',
-                          badge: t.slot3Badge,
-                          pool: PAIRING_POOLS['desserts'],
-                          openLabel: t.openSlot3,
-                          accentColor: 'from-emerald-50/70 via-white to-teal-50/30 border-emerald-200/80',
-                        },
-                      ]
-                    : [
-                        {
-                          key: 'random-pizzas',
-                          targetCategory: 'traditional-italian-pizza',
-                          badge: t.slotAlt1Badge,
-                          pool: PAIRING_POOLS['random-pizzas'],
-                          openLabel: t.openSlotAlt1,
-                          accentColor: 'from-amber-50/70 via-white to-orange-50/30 border-amber-200/80',
-                        },
-                        {
-                          key: 'random-pasta',
-                          targetCategory: 'pasta',
-                          badge: t.slotAlt2Badge,
-                          pool: PAIRING_POOLS['random-pasta'],
-                          openLabel: t.openSlotAlt2,
-                          accentColor: 'from-emerald-50/70 via-white to-teal-50/30 border-emerald-200/80',
-                        },
-                        {
-                          key: 'random-snacks',
-                          targetCategory: 'french-fries',
-                          badge: t.slotAlt3Badge,
-                          pool: PAIRING_POOLS['random-snacks'],
-                          openLabel: t.openSlotAlt3,
-                          accentColor: 'from-stone-50/80 via-white to-amber-50/30 border-stone-200/80',
-                        },
-                      ]
-                  ).map((slot) => {
-                    const currentItem = slot.pool.items[0];
-                    return (
-                      <div
-                        key={slot.key}
-                        className={`bg-gradient-to-b ${slot.accentColor} border rounded-xl p-2 flex flex-col justify-between shadow-2xs hover:shadow-xs transition-all text-center relative group`}
-                      >
-                        {/* Top Category Badge */}
-                        <div className="mb-1 flex items-center justify-center">
-                          <span className="text-[8px] sm:text-[8.5px] font-black uppercase tracking-wider text-stone-700 bg-white/95 px-1 py-0.5 rounded border border-stone-200/70 shadow-2xs truncate max-w-full">
-                            {slot.badge}
-                          </span>
-                        </div>
+                const visibleSlots = rawSlots
+                  .map((slot) => {
+                    let baseItem: QuickDrinkItem | undefined = slot.pool.items.find(isPairingItemAvailable);
+                    if (!baseItem) {
+                      const cat = menuData.find((c) => c.id === slot.targetCategory);
+                      const fallback = cat?.items.find((m) => !unavailableIds?.has(m.id));
+                      if (fallback) {
+                        baseItem = makePairingItem(fallback.id, slot.targetCategory);
+                      }
+                    }
+                    if (!baseItem) return null;
+                    const overridePrice =
+                      priceOverrides?.[baseItem.id] ??
+                      (baseItem.sourceId ? priceOverrides?.[baseItem.sourceId] : undefined);
+                    const currentItem =
+                      overridePrice !== undefined ? { ...baseItem, price: overridePrice } : baseItem;
+                    return { ...slot, currentItem };
+                  })
+                  .filter((s): s is NonNullable<typeof s> => s !== null);
 
-                        {/* Living 4:3 Photo with Zoom */}
-                        <div className="relative w-full aspect-[4/3] bg-white rounded-lg border border-stone-200/80 overflow-hidden shadow-2xs flex items-center justify-center mb-1">
-                          <img
-                            key={`${slot.key}-${currentItem.id}`}
-                            src={withCacheBust(currentItem.image)}
-                            alt={getTranslatedName(currentItem)}
-                            className="w-full h-full object-cover pairing-forward-zoom"
-                          />
-                        </div>
+                if (visibleSlots.length === 0) return null;
 
-                        {/* Item Title (2-line clamp) */}
-                        <div className="min-h-[26px] flex items-center justify-center px-0.5 mb-1">
-                          <p className="text-[9.5px] sm:text-[10.5px] font-bold text-stone-900 leading-tight line-clamp-2">
-                            {getTranslatedName(currentItem)}
-                          </p>
-                        </div>
+                const gridColsClass =
+                  visibleSlots.length === 3
+                    ? 'grid-cols-3'
+                    : visibleSlots.length === 2
+                    ? 'grid-cols-2'
+                    : 'grid-cols-1';
 
-                        {/* Category Jump Link */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            closeCart();
-                            if (onSelectCategory) onSelectCategory(slot.targetCategory);
-                          }}
-                          className="text-[8px] sm:text-[8.5px] font-bold text-[#8B1E1E] hover:underline inline-flex items-center justify-center gap-0.5 mb-1.5 cursor-pointer"
-                        >
-                          <span className="truncate">{slot.openLabel}</span>
-                          <ChevronRight size={8} className="shrink-0" />
-                        </button>
-
-                        {/* Price & 1-Tap Add Action */}
-                        <div className="pt-1 border-t border-stone-200/60 space-y-1">
-                          <span className="text-[11px] font-black text-[#8B1E1E] block leading-none">
-                            {currentItem.price}฿
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickAddDrink(currentItem)}
-                            className="w-full py-1 bg-[#8B1E1E] hover:bg-[#721818] text-white text-[9px] sm:text-[9.5px] font-black uppercase rounded-lg shadow-2xs hover:shadow transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-0.5"
-                          >
-                            <Plus size={9} />
-                            <span>{t.addDrinkBtn.replace('+ ', '')}</span>
-                          </button>
-                        </div>
+                return (
+                  <div className="bg-white border border-amber-300/80 rounded-2xl p-3 shadow-2xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <div>
+                        <p className="text-xs font-black text-stone-900 tracking-tight flex items-center gap-1 uppercase">
+                          <Sparkles size={13} className="text-amber-500 animate-pulse" />
+                          <span>{t.pairingRitualTitle}</span>
+                        </p>
+                        <p className="text-[10px] text-stone-500 font-medium">
+                          {t.pairingRitualSubtitle}
+                        </p>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                    </div>
+
+                    {/* VERTICAL CARDS IN RESPONSIVE COLUMN GRID */}
+                    <div className={`grid ${gridColsClass} gap-2`}>
+                      {visibleSlots.map((slot) => {
+                        const { currentItem } = slot;
+                        return (
+                          <div
+                            key={slot.key}
+                            className={`bg-gradient-to-b ${slot.accentColor} border rounded-xl p-2 flex flex-col justify-between shadow-2xs hover:shadow-xs transition-all text-center relative group`}
+                          >
+                            {/* Top Category Badge */}
+                            <div className="mb-1 flex items-center justify-center">
+                              <span className="text-[8px] sm:text-[8.5px] font-black uppercase tracking-wider text-stone-700 bg-white/95 px-1 py-0.5 rounded border border-stone-200/70 shadow-2xs truncate max-w-full">
+                                {slot.badge}
+                              </span>
+                            </div>
+
+                            {/* Living 4:3 Photo with Zoom */}
+                            <div className="relative w-full aspect-[4/3] bg-white rounded-lg border border-stone-200/80 overflow-hidden shadow-2xs flex items-center justify-center mb-1">
+                              <img
+                                key={`${slot.key}-${currentItem.id}`}
+                                src={withCacheBust(currentItem.image)}
+                                alt={getTranslatedName(currentItem)}
+                                className="w-full h-full object-cover pairing-forward-zoom"
+                              />
+                            </div>
+
+                            {/* Item Title (2-line clamp) */}
+                            <div className="min-h-[26px] flex items-center justify-center px-0.5 mb-1">
+                              <p className="text-[9.5px] sm:text-[10.5px] font-bold text-stone-900 leading-tight line-clamp-2">
+                                {getTranslatedName(currentItem)}
+                              </p>
+                            </div>
+
+                            {/* Category Jump Link */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCart();
+                                if (onSelectCategory) onSelectCategory(slot.targetCategory);
+                              }}
+                              className="text-[8px] sm:text-[8.5px] font-bold text-[#8B1E1E] hover:underline inline-flex items-center justify-center gap-0.5 mb-1.5 cursor-pointer"
+                            >
+                              <span className="truncate">{slot.openLabel}</span>
+                              <ChevronRight size={8} className="shrink-0" />
+                            </button>
+
+                            {/* Price & 1-Tap Add Action */}
+                            <div className="pt-1 border-t border-stone-200/60 space-y-1">
+                              <span className="text-[11px] font-black text-[#8B1E1E] block leading-none">
+                                {currentItem.price}฿
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleQuickAddDrink(currentItem)}
+                                className="w-full py-1 bg-[#8B1E1E] hover:bg-[#721818] text-white text-[9px] sm:text-[9.5px] font-black uppercase rounded-lg shadow-2xs hover:shadow transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-0.5"
+                              >
+                                <Plus size={9} />
+                                <span>{t.addDrinkBtn.replace('+ ', '')}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 🍷 PREMIUM ITALIAN WINE & RESTAURANT EXPERIENCE CARD (Only for Home Delivery users, hidden in Dining Tablet mode) */}
               {!isDiningMode && (

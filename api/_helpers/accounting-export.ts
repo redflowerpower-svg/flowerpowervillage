@@ -59,6 +59,17 @@ export interface AccountingMonthlyPayload {
       net: number;
       availableBalance: number;
     };
+    transfersInPeriod?: {
+      count: number;
+      totalNetTransferred: number;
+      items: Array<{
+        id: string;
+        paidAt: string;
+        amount: number;
+        feeWithVat: number;
+        net: number;
+      }>;
+    };
     items: OmiseAccountingItem[];
   };
 }
@@ -449,6 +460,7 @@ async function collectOmiseDataForRange(
 ): Promise<AccountingMonthlyPayload["omise"]> {
   const emptyResult: AccountingMonthlyPayload["omise"] = {
     totals: { gross: 0, feeWithVat: 0, net: 0, availableBalance: 0 },
+    transfersInPeriod: { count: 0, totalNetTransferred: 0, items: [] },
     items: []
   };
 
@@ -461,16 +473,39 @@ async function collectOmiseDataForRange(
 
     const authHeader = getOmiseAuthHeader(creds.secretKey);
 
-    // Fetch live available balance
+    // Fetch live available balance & paid transfers (payouts to KBank) in parallel
     let availableBalance = 0;
+    const transferItems: NonNullable<AccountingMonthlyPayload["omise"]["transfersInPeriod"]>["items"] = [];
     try {
-      const balRes = await fetch("https://api.omise.co/balance", {
-        headers: { Authorization: authHeader }
-      });
+      const [balRes, trRes] = await Promise.all([
+        fetch("https://api.omise.co/balance", { headers: { Authorization: authHeader } }),
+        fetch("https://api.omise.co/transfers?limit=100&order=reverse_chronological", {
+          headers: { Authorization: authHeader }
+        })
+      ]);
       if (balRes.ok) {
         const balData = await balRes.json();
         const satang = Number(balData.transferable ?? balData.available ?? 0);
         availableBalance = round2(satang / 100);
+      }
+      if (trRes.ok) {
+        const trJson = await trRes.json();
+        const trList: any[] = Array.isArray(trJson.data) ? trJson.data : [];
+        for (const tr of trList) {
+          if (!tr.paid) continue;
+          const trDate = toBangkokDateISO(tr.paid_at || tr.created_at);
+          if (!trDate || trDate < dateFrom || trDate > dateTo) continue;
+          const amt = round2(Number(tr.amount || 0) / 100);
+          const feeVat = round2((Number(tr.fee || 0) + Number(tr.fee_vat || 0)) / 100);
+          const netTr = tr.net != null ? round2(Number(tr.net) / 100) : round2(amt - feeVat);
+          transferItems.push({
+            id: String(tr.id),
+            paidAt: formatBangkokDateTime(tr.paid_at || tr.created_at),
+            amount: amt,
+            feeWithVat: feeVat,
+            net: netTr
+          });
+        }
       }
     } catch {
       // Non-blocking
@@ -528,6 +563,7 @@ async function collectOmiseDataForRange(
     const grossTotal = round2(items.reduce((acc, i) => acc + i.gross, 0));
     const feeTotal = round2(items.reduce((acc, i) => acc + i.feeWithVat, 0));
     const netTotal = round2(items.reduce((acc, i) => acc + i.net, 0));
+    const totalNetTransferred = round2(transferItems.reduce((acc, t) => acc + t.net, 0));
 
     return {
       totals: {
@@ -535,6 +571,11 @@ async function collectOmiseDataForRange(
         feeWithVat: feeTotal,
         net: netTotal,
         availableBalance
+      },
+      transfersInPeriod: {
+        count: transferItems.length,
+        totalNetTransferred,
+        items: transferItems
       },
       items
     };
@@ -1366,7 +1407,14 @@ async function resolveDriveAccountingRoots(warnings: string[]): Promise<{
     roots.ticketsParentId
   );
 
-  const files = await Promise.all([
+  const hasOmiseBankTransfer = (omiseData.transfersInPeriod?.count || 0) > 0;
+  if (!hasOmiseBankTransfer && omiseData.items.length > 0) {
+    warnings.push(
+      `Omise (Pizzeria): 0 prelievi (Transfer) effettuati verso la banca in questo periodo — fondi ancora sul saldo Omise (฿${omiseData.totals.availableBalance.toFixed(2)}), nessun documento Omise mensile generato.`
+    );
+  }
+
+  const uploadPromises: Promise<UploadResult>[] = [
     upsertFileToGoogleDrive({
       folderId,
       fileName: `Ksher_Statement_${periodLabel}_ONLY_PON.pdf`,
@@ -1381,23 +1429,30 @@ async function resolveDriveAccountingRoots(warnings: string[]): Promise<{
     }),
     upsertFileToGoogleDrive({
       folderId,
-      fileName: `Omise_Statement_${periodLabel}_ONLY_PON.pdf`,
-      mimeType: "application/pdf",
-      buffer: omisePdfBuffer
-    }),
-    upsertFileToGoogleDrive({
-      folderId,
-      fileName: `Omise_Statement_${periodLabel}_ONLY_PON.csv`,
-      mimeType: "text/csv",
-      buffer: omiseCsvBuffer
-    }),
-    upsertFileToGoogleDrive({
-      folderId,
       fileName: `accounting_${periodLabel}.json`,
       mimeType: "application/json",
       buffer: jsonBuffer
     })
-  ]);
+  ];
+
+  if (hasOmiseBankTransfer) {
+    uploadPromises.push(
+      upsertFileToGoogleDrive({
+        folderId,
+        fileName: `Omise_Statement_${periodLabel}_ONLY_PON.pdf`,
+        mimeType: "application/pdf",
+        buffer: omisePdfBuffer
+      }),
+      upsertFileToGoogleDrive({
+        folderId,
+        fileName: `Omise_Statement_${periodLabel}_ONLY_PON.csv`,
+        mimeType: "text/csv",
+        buffer: omiseCsvBuffer
+      })
+    );
+  }
+
+  const files = await Promise.all(uploadPromises);
 
   if (includeKsherReceipts && etaxFetch.receipts.length > 0) {
     const ponMonthFolder = formatMonthlyAccountingFolderName(dateFrom);
