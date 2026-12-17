@@ -3,6 +3,25 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [17/12/2026 - ORE 19:10] · ALLINEAMENTO KEEP-ALIVE LUGLIO (`619403` HUBITAT & `807324` JUNGLE VILLAS)
+- **Cosa abbiamo fatto:**
+  1. 🌴🏠 **Keep-Alive Luglio Simmetrico nel Sentinel ([resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts#L641-L866))**: Attivato `allowJulyKeepAlive: activeHubitatSource === '366879'` (`daysAhead: 260`) su `syncActiveToStandbyHubitatCalendar` e aggiornato il controllo `isStandbyHub` per escludere Luglio (`isLowSeasonKeepAliveDate` + `buildStandbyClosedRangesExcludingJuly`) quando `619403` è in standby, esattamente come per `807324`.
+  2. 🔒 **Verifica Live Luglio 2027 + Sigillo Extra-Luglio**: Verificato su Octorate che su `619403` (`Room 1–4`, `1180`/`1780 THB`, `minStay=14`) e `807324` (`Peace & Love Villa 2`, `2580 THB`, `minStay=14`) Luglio sia regolarmente aperto con tariffe AC chiuse, e azzerato `avail=1` residuo su `494840` (`807324`) per Giugno e Agosto–Ottobre (`stop=true, avail=0`).
+- **Verifica:** `npm run api:check` + `npm run test:booking` (`108/108` test passati, `0` falliti).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Nessun push automatico eseguito.
+
+---
+
+### 📅 [17/12/2026 - ORE 18:50] · RIPRISTINO FINESTRE `Main BNB` (14d CAPODANNO / 7d FEB–MAG) + FIREWALL AC `Room 1–5`
+- **Cosa abbiamo fatto:**
+  1. ❄️ **Whitelist Agoda AC estesa a `Room 5` ([octorate-catalog.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-catalog.ts), [ac-closure-firewall.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/ac-closure-firewall.contract.test.ts))**: Aggiunti `971369` (`R5 AGD AC-7d`) e `971370` (`R5 AGD AC-14d`) alle tariffe Agoda AC autorizzate (`Room 1–5`), mantenendo blindate tutte le altre AC su tutte le strutture.
+  2. 🛡️ **Controlli di Apertura Protetta nel Sentinel ([resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts))**: Inclusi gli ID clonati Hubitat su `366879` e aggiunte le regole `3B` e `4B` (rispettando `Closed Room Locks` e ri-sigillando in Wave 2 eventuali `AC bnb` ereditate) per garantire `Main bnb-14d` aperta `16 Dic – 15 Gen` e `Main bnb-7d` aperta `16 Gen – 31 Mag`, con `Standard 7d` in somma rolling tramite Finestra Dinamica.
+  3. 🌐 **Ripristino Live su Octorate (`366879`)**: Eseguite 2 ondate (`78` blocchi Wave 1 su sole camere non bloccate + `69` blocchi Wave 2 di sigillo AC) e verificato post-scrittura su `30 Dic – 2 Gen` e `15 Feb` (`Unauthorized AC open count: 0`).
+- **Verifica:** `npm run api:check` + `npm run test:booking` (`108/108` test passati, `0` falliti).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Nessun push eseguito; usare **`MARKDOWN-STAGING`** / **`MARKDOWN-WEBSITE`** per pubblicare.
+
+---
+
 ### 📅 [15/12/2026 - ORE 17:06] · ESCLUSIONE PIATTI ESAURITI DAI CONSIGLIATI DEL CARRELLO (`CartDrawer`)
 - **Cosa abbiamo fatto:**
   1. 🛡️ **Filtro Disponibilità negli Abbinamenti Consigliati ([CartDrawer.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/components/CartDrawer.tsx))**: Sostituita la selezione statica del primo elemento (`slot.pool.items[0]`) con filtro live basato su `unavailableIds` (compreso `sourceId` per varianti bibite e guardia in `handleQuickAddDrink`), fallback automatico sul primo piatto disponibile della stessa categoria in `menuData` (es. *Torta al Cioccolato* al posto del *Tiramisù* esaurito) e applicazione dei `priceOverrides`.

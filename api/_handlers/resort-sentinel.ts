@@ -645,7 +645,12 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       console.warn('[Resort Sentinel] Standby calendar auto-sync warning (non-blocking):', mirrorSyncErr);
     }
     try {
-      await syncActiveToStandbyHubitatCalendar({ supabaseAdmin, accessToken: token, daysAhead: 90, allowJulyKeepAlive: false });
+      await syncActiveToStandbyHubitatCalendar({
+        supabaseAdmin,
+        accessToken: token,
+        daysAhead: 260,
+        allowJulyKeepAlive: activeHubitatSource === '366879'
+      });
     } catch (hubSyncErr) {
       console.warn('[Resort Sentinel] Hubitat standby calendar auto-sync warning (non-blocking):', hubSyncErr);
     }
@@ -661,6 +666,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   }
 
   const cascadeLedger = await loadCascadeLedger(supabaseAdmin);
+  const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
 
   // Scansione date chiave di audit:
   const auditDates = [
@@ -693,16 +699,44 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
 
   const stdIds = new Set([
     ...(REAL_PRODUCTS_BY_PLAN['7d'] || []),
+    ...HUBITAT_RATE_PAIRS.filter(p => p.isStandard7d).map(p => p.fpvId),
     960392, 960404, 960416, 960428
   ]);
   const main14dIds = new Set([
     ...(REAL_PRODUCTS_BY_PLAN.main_bnb_14d || []),
+    ...HUBITAT_RATE_PAIRS.filter(p => /main bnb-14d/i.test(p.label)).map(p => p.fpvId),
     960394, 960406, 960418, 960430
   ]);
   const main7dIds = new Set([
     ...(REAL_PRODUCTS_BY_PLAN.main_bnb_7d || []),
+    ...HUBITAT_RATE_PAIRS.filter(p => /main bnb-7d/i.test(p.label)).map(p => p.fpvId),
     960393, 960405, 960417, 960429
   ]);
+
+  const healedMain14OpenIds = new Set<number>();
+  const healedMain7OpenIds = new Set<number>();
+  const findChildAcBnbRateId = (mainBnbId: number, is14d: boolean): number | null => {
+    const targetPattern = is14d ? /ac bnb-14d/i : /ac bnb-7d/i;
+    const jPair = getJungleTwinPairByRateId(mainBnbId);
+    if (jPair) {
+      const useFpv = jPair.fpvId === mainBnbId;
+      const child = JUNGLE_RATE_PAIRS.find(p => p.key === jPair.key && targetPattern.test(p.label));
+      return child ? (useFpv ? child.fpvId : child.jungleId) : null;
+    }
+    const hPair = getHubitatTwinPairByRateId(mainBnbId);
+    if (hPair) {
+      const useFpv = hPair.fpvId === mainBnbId;
+      const child = HUBITAT_RATE_PAIRS.find(p => p.key === hPair.key && targetPattern.test(p.label));
+      return child ? (useFpv ? child.fpvId : child.hubitatId) : null;
+    }
+    const canonical = Object.values(ALL_ACCOMMODATIONS_MAP).find(c => c.ids.includes(String(mainBnbId)));
+    if (canonical) {
+      const acPool = new Set(REAL_PRODUCTS_BY_PLAN[is14d ? 'ac_bnb_14d' : 'ac_bnb_7d'] || []);
+      const match = canonical.ids.find(id => acPool.has(Number(id)));
+      return match ? Number(match) : null;
+    }
+    return null;
+  };
 
   let totalAudited = 0;
   const motherRoomsAudited: Array<{
@@ -805,19 +839,42 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
           );
           if (isStandbyHub) {
             const hubAvail = Number(day.availability ?? 0);
-            if ((!isStopSell || (hubPair!.isMother && hubAvail > 0)) && !fullyClosedIds.has(idNum)) {
+            if (activeHubitatSource === '619403' && hubPair!.fpvId === idNum) {
+              if ((!isStopSell || (hubPair!.isMother && hubAvail > 0)) && !fullyClosedIds.has(idNum)) {
+                anomalies.push({
+                  id: idNum,
+                  name,
+                  issue: `Tariffa gemella FPV (366879) Hubitat in standby risultava APERTA (stopSells=${String(isStopSell)}, avail=${hubAvail})`,
+                  date: ad.from
+                });
+                healPayload.push({
+                  room: idNum,
+                  dateFrom: todayStr,
+                  dateTo: '2027-10-31',
+                  values: hubPair!.isMother ? { availability: 0, ...buildAcHardCloseValues() } : buildAcHardCloseValues()
+                });
+              }
+            } else if (
+              activeHubitatSource === '366879' &&
+              hubPair!.hubitatId === idNum &&
+              (!isStopSell || (hubPair!.isMother && hubAvail > 0)) &&
+              !fullyClosedIds.has(idNum) &&
+              !isLowSeasonKeepAliveDate(ad.from)
+            ) {
               anomalies.push({
                 id: idNum,
                 name,
-                issue: `Tariffa gemella Hubitat/FPV in standby risultava APERTA (stopSells=${String(isStopSell)}, avail=${hubAvail})`,
+                issue: `Tariffa gemella Hubitat (619403) in standby risultava APERTA fuori dalla finestra Keep-Alive di Luglio (stopSells=${String(isStopSell)}, avail=${hubAvail})`,
                 date: ad.from
               });
-              healPayload.push({
-                room: idNum,
-                dateFrom: todayStr,
-                dateTo: '2027-10-31',
-                values: hubPair!.isMother ? { availability: 0, ...buildAcHardCloseValues() } : buildAcHardCloseValues()
-              });
+              for (const seg of buildStandbyClosedRangesExcludingJuly(todayStr, '2027-10-31')) {
+                healPayload.push({
+                  room: idNum,
+                  dateFrom: seg.dateFrom,
+                  dateTo: seg.dateTo,
+                  values: hubPair!.isMother ? { availability: 0, ...buildAcHardCloseValues() } : buildAcHardCloseValues()
+                });
+              }
             }
             continue;
           }
@@ -883,6 +940,68 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
               dateTo: '2027-01-15',
               values: { stopSells: true, closed: true, closedArrival: true, closedDeparture: true }
             });
+          }
+
+          // Regola 3B: Main bnb-14d tra 16 Dic e 15 Gen deve essere APERTA (salvo Closed Room Lock)
+          if (
+            main14dIds.has(idNum) &&
+            ad.from >= '2026-12-16' &&
+            ad.from <= '2027-01-15' &&
+            isStopSell &&
+            !healedMain14OpenIds.has(idNum) &&
+            !isDateLockedForRoom(closedLocks, idNum, ad.from)
+          ) {
+            healedMain14OpenIds.add(idNum);
+            const openFrom = todayStr > '2026-12-16' ? todayStr : '2026-12-16';
+            if (openFrom <= '2027-01-15') {
+              anomalies.push({ id: idNum, name, issue: 'Main bnb-14d risultava CHIUSA su Capodanno (16 Dic - 15 Gen)', date: ad.from });
+              healPayload.push({
+                room: idNum,
+                dateFrom: openFrom,
+                dateTo: '2027-01-15',
+                values: { stopSells: false, closed: false, closedArrival: false, closedDeparture: false }
+              });
+              const acBnb14Id = findChildAcBnbRateId(idNum, true);
+              if (acBnb14Id && PERMANENTLY_CLOSED_AC_RATE_IDS.has(acBnb14Id)) {
+                healPayload.push({
+                  room: acBnb14Id,
+                  dateFrom: openFrom,
+                  dateTo: '2027-01-15',
+                  values: buildAcHardCloseValues()
+                });
+              }
+            }
+          }
+
+          // Regola 4B: Main bnb-7d tra 16 Gen e 31 Mag deve essere APERTA (salvo Closed Room Lock)
+          if (
+            main7dIds.has(idNum) &&
+            ad.from >= '2027-01-16' &&
+            ad.from <= '2027-05-31' &&
+            isStopSell &&
+            !healedMain7OpenIds.has(idNum) &&
+            !isDateLockedForRoom(closedLocks, idNum, ad.from)
+          ) {
+            healedMain7OpenIds.add(idNum);
+            const openFrom = todayStr > '2027-01-16' ? todayStr : '2027-01-16';
+            if (openFrom <= '2027-05-31') {
+              anomalies.push({ id: idNum, name, issue: 'Main bnb-7d risultava CHIUSA in periodo 16 Gen - 31 Mag', date: ad.from });
+              healPayload.push({
+                room: idNum,
+                dateFrom: openFrom,
+                dateTo: '2027-05-31',
+                values: { stopSells: false, closed: false, closedArrival: false, closedDeparture: false }
+              });
+              const acBnb7Id = findChildAcBnbRateId(idNum, false);
+              if (acBnb7Id && PERMANENTLY_CLOSED_AC_RATE_IDS.has(acBnb7Id)) {
+                healPayload.push({
+                  room: acBnb7Id,
+                  dateFrom: openFrom,
+                  dateTo: '2027-05-31',
+                  values: buildAcHardCloseValues()
+                });
+              }
+            }
           }
     }
   }
@@ -1036,7 +1155,6 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     const jvlMotherDays = calDayMapById.get(jvlMotherBe.motherId);
     const jvrMotherDays = calDayMapById.get(jvrMotherBe.motherId);
 
-    const closedLocks = await loadClosedRoomLocks(supabaseAdmin);
     const occupiedByTwinKey = collectOccupiedDatesByTwinKey(nonMirrorBookings);
 
     for (const [roomKey, canonical] of Object.entries(ALL_ACCOMMODATIONS_MAP)) {
