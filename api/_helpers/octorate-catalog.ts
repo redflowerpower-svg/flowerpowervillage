@@ -773,19 +773,20 @@ export const FAKE_BUNGALOW_MOTHER_IDS = [649669, 921799] as const;
 
 /**
  * Bungalow Agoda AC disabilitati per direttiva: su Agoda restano aperte esclusivamente
- * le 8 tariffe AC di Room 1–4 (`AGODA_HUBITAT_R1_R4_AC_IDS`) fino al 2027-05-31.
+ * le 10 tariffe AC di Room 1–5 (`AGODA_HUBITAT_R1_R4_AC_IDS`) fino al 2027-05-31.
  */
 export const AGODA_BUNGALOW_AC_IDS = new Set<number>([]);
 
 /**
- * Tariffe Agoda AC autorizzate su FPV (366879) per Room 1, Room 2, Room 3 e Room 4.
+ * Tariffe Agoda AC autorizzate su FPV (366879) per Room 1, Room 2, Room 3, Room 4 e Room 5.
  * Escluse dal firewall di chiusura permanente AC / Resort Sentinel.
  */
 export const AGODA_HUBITAT_R1_R4_AC_IDS = new Set<number>([
   971333, 971334, // R1 AGD AC-7d, R1 AGD AC-14d
   971342, 971343, // R2 AGD AC-7d, R2 AGD AC-14d
   971351, 971352, // R3 AGD AC-7d, R3 AGD AC-14d
-  971360, 971361  // R4 AGD AC-7d, R4 AGD AC-14d
+  971360, 971361, // R4 AGD AC-7d, R4 AGD AC-14d
+  971369, 971370  // R5 AGD AC-7d, R5 AGD AC-14d
 ]);
 
 export const AGODA_NON_BUNGALOW_AC_IDS: number[] = Array.from(
