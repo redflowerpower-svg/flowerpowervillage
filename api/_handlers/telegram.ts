@@ -20,7 +20,10 @@ import {
   formatDateDMY,
   PIZZA_TOPICS,
   VILLAGE_TOPICS,
-  resolvePaymentDetails
+  resolvePaymentDetails,
+  isPizzaDiningOrder,
+  formatPizzaItemsText,
+  buildPizzaPricingLines
 } from "../_helpers/telegram.js";
 import {
   createOctClient,
@@ -251,44 +254,15 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
     }
 
     const items = Array.isArray(order.items) ? order.items : [];
-    const itemsText = items
-      .map((item: any) => {
-        let itemStr = `• <b>${item.quantity}x ${item.name}</b>`;
-        if (item.nameTh) {
-          itemStr += `\n  <i>${item.nameTh}</i>`;
-        }
-        if (item.selectedVariant) {
-          const variantName = typeof item.selectedVariant === "object" ? item.selectedVariant.name : item.selectedVariant;
-          itemStr += ` (Size / ขนาด: ${variantName})`;
-        }
-        if (Array.isArray(item.selectedExtras) && item.selectedExtras.length > 0) {
-          const extrasNames = item.selectedExtras.map((e: any) => e.name || e).join(", ");
-          itemStr += `\n  <i>+ Extra: ${extrasNames}</i>`;
-        }
-        return itemStr;
-      })
-      .join("\n");
+    const itemsText = formatPizzaItemsText(items);
 
     const meta = extractOrderMetadata(order.address);
     const cleanAddress = meta.cleanAddress;
     const customerEmail = meta.customerEmail;
     const deliveryNotes = meta.deliveryNotes;
-    const discountAmount = meta.discountAmount;
-    const promoCode = meta.promoCode;
     const isHotelGuest = meta.isHotelGuest;
 
-    const discountLine = promoCode && discountAmount > 0
-      ? `🎟️ <b>PROMO COUPON (${promoCode}):</b> -${discountAmount} THB / ใช้คูปองส่วนลด`
-      : discountAmount > 0
-        ? `🎁 <b>1st ORDER DISCOUNT (10%):</b> -${discountAmount} THB / ส่วนลดสั่งครั้งแรก 10%`
-        : null;
-
-    const isDining = Boolean(
-      (order.address && (order.address.includes('[DINE-IN:') || order.address.includes('[TABLE_RESERVATION]'))) ||
-      order.table_number ||
-      (order.phone && String(order.phone).includes('Dining Table')) ||
-      (order.payment_method && String(order.payment_method).includes('at_table'))
-    );
+    const isDining = isPizzaDiningOrder(order);
 
     const targetThreadId = isDining ? PIZZA_TOPICS.RESTAURANT : PIZZA_TOPICS.WEBSITE;
 
@@ -301,7 +275,6 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
     const messageText = [
       headerTitle,
       payDetails.statusBanner,
-      discountLine,
       isHotelGuest ? `🏨 <b>LOCATION NOTE:</b> Guest at known hotel/resort / ลูกค้าพักที่โรงแรม/สถานที่ที่เคยส่ง` : null,
       ``,
       `<b>Customer / ลูกค้า:</b> ${order.customer_name}`,
@@ -313,7 +286,7 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
       `<b>Items / รายการอาหาร:</b>`,
       itemsText,
       ``,
-      `<b>Total / ยอดรวม:</b> ${order.total} THB` + (discountAmount > 0 ? ` <i>(Discount applied: -${discountAmount} THB)</i>` : ``),
+      ...buildPizzaPricingLines(order, items, meta),
       payDetails.paymentLine,
       payDetails.riderNote,
       order.receipt_url && !order.receipt_url.startsWith('chrg_')
@@ -491,23 +464,7 @@ export async function handleTelegramUpdateStatus(req: VercelRequest, res: Vercel
     }
 
     const items = Array.isArray(order.items) ? order.items : [];
-    const itemsText = items
-      .map((item: any) => {
-        let itemStr = `• <b>${item.quantity}x ${item.name}</b>`;
-        if (item.nameTh) {
-          itemStr += `\n  <i>${item.nameTh}</i>`;
-        }
-        if (item.selectedVariant) {
-          const variantName = typeof item.selectedVariant === "object" ? item.selectedVariant.name : item.selectedVariant;
-          itemStr += ` (Size / ขนาด: ${variantName})`;
-        }
-        if (Array.isArray(item.selectedExtras) && item.selectedExtras.length > 0) {
-          const extrasNames = item.selectedExtras.map((e: any) => e.name || e).join(", ");
-          itemStr += `\n  <i>+ Extra: ${extrasNames}</i>`;
-        }
-        return itemStr;
-      })
-      .join("\n");
+    const itemsText = formatPizzaItemsText(items);
 
     const meta = extractOrderMetadata(order.address);
     const cleanAddress = meta.cleanAddress;
@@ -529,7 +486,7 @@ export async function handleTelegramUpdateStatus(req: VercelRequest, res: Vercel
       `<b>Items / รายการอาหาร:</b>`,
       itemsText,
       ``,
-      `<b>Total / ยอดรวม:</b> ${order.total} THB`,
+      ...buildPizzaPricingLines(order, items, meta),
       payDetails.paymentLine,
       payDetails.riderNote,
       order.receipt_url && !order.receipt_url.startsWith('chrg_')
@@ -3295,23 +3252,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
       }
 
       const items = Array.isArray(order.items) ? order.items : [];
-      const itemsText = items
-        .map((item: any) => {
-          let itemStr = `• <b>${item.quantity}x ${item.name}</b>`;
-          if (item.nameTh) {
-            itemStr += `\n  <i>${item.nameTh}</i>`;
-          }
-          if (item.selectedVariant) {
-            const variantName = typeof item.selectedVariant === "object" ? item.selectedVariant.name : item.selectedVariant;
-            itemStr += ` (Size / ขนาด: ${variantName})`;
-          }
-          if (Array.isArray(item.selectedExtras) && item.selectedExtras.length > 0) {
-            const extrasNames = item.selectedExtras.map((e: any) => e.name || e).join(", ");
-            itemStr += `\n  <i>+ Extra: ${extrasNames}</i>`;
-          }
-          return itemStr;
-        })
-        .join("\n");
+      const itemsText = formatPizzaItemsText(items);
 
       const meta = extractOrderMetadata(order.address);
       const cleanAddress = meta.cleanAddress;
@@ -3333,7 +3274,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
         `<b>Items / รายการอาหาร:</b>`,
         itemsText,
         ``,
-        `<b>Total / ยอดรวม:</b> ${order.total} THB`,
+        ...buildPizzaPricingLines(order, items, meta),
         payDetails.paymentLine,
         payDetails.riderNote,
         order.receipt_url && !order.receipt_url.startsWith('chrg_')

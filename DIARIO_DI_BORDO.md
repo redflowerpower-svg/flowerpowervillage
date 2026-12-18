@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [18/12/2026 - ORE 17:25] · RESOCONTO TRASPARENTE DELIVERY, PREZZI PIZZA & SCONTO 10% SU TELEGRAM
+- **Cosa abbiamo fatto:**
+  1. 🍕 **Helper Condivisi su Tutti e 4 i Flussi Telegram ([_helpers/telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/telegram.ts), [telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts), [omise-payment.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/omise-payment.ts))**: Centralizzati `isPizzaDiningOrder`, `calcPizzaItemTotal`, `formatPizzaItemsText` e `buildPizzaPricingLines` per tutte le notifiche (nuovo ordine, conferma/rifiuto, tracking rider e webhook Omise), proteggendo automaticamente gli ordini Dine-in ed etichettando anche i prezzi degli extra a pagamento (`+X THB`).
+  2. 🛵 **Chiarezza Totale su Delivery Gratuita vs Pagata**: Ogni riga mostra ora il prezzo del singolo piatto, il subtotale cibo, l'eventuale sconto (`1st Order Promo (10%)` o coupon promo) e lo stato esplicito della consegna (`FREE — 0 THB` se ordine ≥ 300 THB, `+30 THB` se ordine < 300 THB, o `Takeaway — 0 THB`).
+- **Verifica:** `security-audit.mjs` (0 secret leak), `npx tsc --noEmit`, `npm run api:check` e test unitario sui 6 scenari di pricing/consegna.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [17/12/2026 - ORE 19:10] · ALLINEAMENTO KEEP-ALIVE LUGLIO (`619403` HUBITAT & `807324` JUNGLE VILLAS)
 - **Cosa abbiamo fatto:**
   1. 🌴🏠 **Keep-Alive Luglio Simmetrico nel Sentinel ([resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts#L641-L866))**: Attivato `allowJulyKeepAlive: activeHubitatSource === '366879'` (`daysAhead: 260`) su `syncActiveToStandbyHubitatCalendar` e aggiornato il controllo `isStandbyHub` per escludere Luglio (`isLowSeasonKeepAliveDate` + `buildStandbyClosedRangesExcludingJuly`) quando `619403` è in standby, esattamente come per `807324`.

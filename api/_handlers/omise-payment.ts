@@ -7,7 +7,12 @@ import {
   createOmiseCharge, 
   retrieveOmiseCharge 
 } from "../_helpers/omise.js";
-import { getTelegramCredentials, buildContactLines } from "../_helpers/telegram.js";
+import {
+  getTelegramCredentials,
+  buildContactLines,
+  formatPizzaItemsText,
+  buildPizzaPricingLines
+} from "../_helpers/telegram.js";
 import { sendPizzaOrderEmail, extractOrderMetadata } from "../_helpers/pizza-order-email.js";
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "";
@@ -33,21 +38,7 @@ async function notifyKitchenTelegram(orderId: string | number) {
     if (order.telegram_notified) return;
 
     const items = Array.isArray(order.items) ? order.items : [];
-    const itemsText = items
-      .map((item: any) => {
-        let itemStr = `• <b>${item.quantity}x ${item.name}</b>`;
-        if (item.nameTh) itemStr += `\n  <i>${item.nameTh}</i>`;
-        if (item.selectedVariant) {
-          const vName = typeof item.selectedVariant === "object" ? item.selectedVariant.name : item.selectedVariant;
-          itemStr += ` (Size: ${vName})`;
-        }
-        if (Array.isArray(item.selectedExtras) && item.selectedExtras.length > 0) {
-          const exNames = item.selectedExtras.map((e: any) => e.name || e).join(", ");
-          itemStr += `\n  <i>+ Extra: ${exNames}</i>`;
-        }
-        return itemStr;
-      })
-      .join("\n");
+    const itemsText = formatPizzaItemsText(items);
 
     const meta = extractOrderMetadata(order.address);
     const cleanAddress = meta.cleanAddress;
@@ -71,14 +62,14 @@ async function notifyKitchenTelegram(orderId: string | number) {
       `<b>Items / รายการอาหาร:</b>`,
       itemsText,
       ``,
-      `<b>Total / ยอดรวม:</b> ${order.total} THB`,
+      ...buildPizzaPricingLines(order, items, meta),
       `<b>Payment / วิธีชำระเงิน:</b> ✅ ${payLabel}`,
-      order.omise_charge_id ? `🔖 Charge ID: <code>${order.omise_charge_id}</code>` : ``,
+      order.omise_charge_id ? `🔖 Charge ID: <code>${order.omise_charge_id}</code>` : null,
       ``,
       order.latitude && order.longitude
         ? `📍 <a href="https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}">Open Google Maps</a>`
         : `📍 No GPS coordinates`
-    ].filter(Boolean).join("\n");
+    ].filter((line) => line !== null).join("\n");
 
     const inlineKeyboard = {
       inline_keyboard: [

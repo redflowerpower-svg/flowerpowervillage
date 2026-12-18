@@ -366,3 +366,112 @@ export function resolvePaymentDetails(order: {
     badgeLabel: 'Cash on Delivery (COD)'
   };
 }
+
+/**
+ * Checks whether an order belongs to restaurant dine-in / table service.
+ */
+export function isPizzaDiningOrder(order: any): boolean {
+  return Boolean(
+    (order?.address && (String(order.address).includes('[DINE-IN:') || String(order.address).includes('[TABLE_RESERVATION]'))) ||
+    order?.table_number ||
+    (order?.phone && String(order.phone).includes('Dining Table')) ||
+    (order?.payment_method && String(order.payment_method).includes('at_table'))
+  );
+}
+
+/**
+ * Calculates the rounded THB total for a single pizza/food cart item.
+ */
+export function calcPizzaItemTotal(item: any): number {
+  const quantity = Number(item?.quantity ?? 1);
+  const basePrice = Number(item?.basePrice ?? item?.price ?? 0);
+  const variantPrice = (item?.selectedVariant?.price != null && Number(item.selectedVariant.price) > 0)
+    ? Number(item.selectedVariant.price)
+    : (basePrice + Number(item?.selectedVariant?.priceModifier ?? 0));
+  const extrasTotal = Array.isArray(item?.selectedExtras)
+    ? item.selectedExtras.reduce((sum: number, e: any) => sum + Number(e?.price ?? 0), 0)
+    : 0;
+  const safeQty = isNaN(quantity) || quantity <= 0 ? 1 : quantity;
+  const total = Math.round((variantPrice + extrasTotal) * safeQty);
+  return isNaN(total) || total < 0 ? 0 : total;
+}
+
+/**
+ * Formats ordered items for Telegram HTML messages, including per-item and paid extra prices.
+ */
+export function formatPizzaItemsText(items: any[]): string {
+  return items
+    .map((item: any) => {
+      const itemTotal = calcPizzaItemTotal(item);
+      let itemStr = `• <b>${item.quantity}x ${item.name}</b>`;
+      if (item.selectedVariant) {
+        const variantName = typeof item.selectedVariant === "object" ? item.selectedVariant.name : item.selectedVariant;
+        itemStr += ` (Size / ขนาด: ${variantName})`;
+      }
+      if (itemTotal > 0) {
+        itemStr += ` — <b>${itemTotal} THB</b>`;
+      }
+      if (item.nameTh) {
+        itemStr += `\n  <i>${item.nameTh}</i>`;
+      }
+      if (Array.isArray(item.selectedExtras) && item.selectedExtras.length > 0) {
+        const extrasNames = item.selectedExtras
+          .map((e: any) => (Number(e?.price) > 0 ? `${e.name} (+${Number(e.price)} THB)` : (e?.name || String(e))))
+          .join(", ");
+        itemStr += `\n  <i>+ Extra: ${extrasNames}</i>`;
+      }
+      return itemStr;
+    })
+    .join("\n");
+}
+
+/**
+ * Builds transparent itemized pricing lines (subtotal, discount, delivery fee, total) for Telegram.
+ */
+export function buildPizzaPricingLines(
+  order: any,
+  items: any[],
+  meta: { discountAmount?: number; promoCode?: string }
+): string[] {
+  const isDining = isPizzaDiningOrder(order);
+  const rawAddress = String(order?.address || "");
+  const isTakeaway = /\[ORDER_TYPE:\s*TAKEAWAY\]/i.test(rawAddress) || rawAddress.includes("RITIRO AL LOCALE (TAKEAWAY)");
+  const itemsSubtotal = items.reduce((sum: number, item: any) => sum + calcPizzaItemTotal(item), 0);
+  const discountAmount = Number(meta?.discountAmount || 0);
+  const promoCode = meta?.promoCode || "";
+  const orderTotal = Number(order?.total || 0);
+
+  const lines: string[] = [];
+
+  if (itemsSubtotal > 0) {
+    lines.push(`🍕 <b>Items Subtotal / ค่าอาหาร:</b> ${itemsSubtotal} THB`);
+  }
+
+  if (discountAmount > 0) {
+    if (promoCode) {
+      lines.push(`🎟️ <b>Promo Discount (${promoCode}) / ส่วนลดคูปอง:</b> -${discountAmount} THB`);
+    } else {
+      lines.push(`🎁 <b>1st Order Promo (10%) / โปรโมชั่นสั่งครั้งแรก 10%:</b> -${discountAmount} THB`);
+    }
+  }
+
+  if (!isDining) {
+    if (isTakeaway) {
+      lines.push(`🛍️ <b>Delivery Fee / ค่าจัดส่ง:</b> Takeaway — 0 THB / รับเองที่ร้าน`);
+    } else {
+      const subtotalAfterDiscount = Math.max(0, itemsSubtotal - discountAmount);
+      const deliveryFee = itemsSubtotal > 0
+        ? Math.max(0, Math.round(orderTotal - subtotalAfterDiscount))
+        : ((orderTotal + discountAmount) >= 300 ? 0 : 30);
+
+      if (deliveryFee === 0) {
+        lines.push(`🛵 <b>Delivery Fee / ค่าจัดส่ง:</b> FREE — 0 THB (Order ≥ 300 THB / ส่งฟรียอดครบ 300 บาท)`);
+      } else {
+        lines.push(`🛵 <b>Delivery Fee / ค่าจัดส่ง:</b> +${deliveryFee} THB (Order &lt; 300 THB / ยอดอาหารต่ำกว่า 300 บาท)`);
+      }
+    }
+  }
+
+  lines.push(`<b>Total / ยอดรวม:</b> ${orderTotal} THB`);
+  return lines;
+}
