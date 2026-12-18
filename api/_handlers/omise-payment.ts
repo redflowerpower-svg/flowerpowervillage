@@ -1,11 +1,13 @@
 import { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import QRCode from "qrcode";
-import { 
-  getOmiseCredentials, 
-  createOmiseSource, 
-  createOmiseCharge, 
-  retrieveOmiseCharge 
+import {
+  getOmiseCredentials,
+  createOmiseSource,
+  createOmiseCharge,
+  retrieveOmiseCharge,
+  verifyOmiseOrderPayment,
+  isOmisePizzaOrder
 } from "../_helpers/omise.js";
 import {
   getTelegramCredentials,
@@ -49,9 +51,12 @@ async function notifyKitchenTelegram(orderId: string | number) {
       ? "💳 OMISE (Credit Card 3DS) - PAID ONLINE" 
       : "📱 OMISE (PromptPay QR) - PAID ONLINE";
 
+    const omiseCheck = await verifyOmiseOrderPayment(order);
+    const statusLine = omiseCheck?.overrideStatusBanner || `💰 <b>STATUS: PAID VIA OMISE (ชำระเงินเรียบร้อย)</b>`;
+
     const messageText = [
       `🍕 <b>NEW PIZZA ORDER [PAID ONLINE] / ออเดอร์จ่ายแล้ว</b>`,
-      `💰 <b>STATUS: PAID VIA OMISE (ชำระเงินเรียบร้อย)</b>`,
+      statusLine,
       ``,
       `<b>Customer / ลูกค้า:</b> ${order.customer_name}`,
       ...buildContactLines(order.phone, order.has_whatsapp, order.has_line),
@@ -64,25 +69,29 @@ async function notifyKitchenTelegram(orderId: string | number) {
       ``,
       ...buildPizzaPricingLines(order, items, meta),
       `<b>Payment / วิธีชำระเงิน:</b> ✅ ${payLabel}`,
-      order.omise_charge_id ? `🔖 Charge ID: <code>${order.omise_charge_id}</code>` : null,
+      omiseCheck?.summaryHtml || (order.omise_charge_id ? `🔖 Charge ID: <code>${order.omise_charge_id}</code>` : null),
       ``,
       order.latitude && order.longitude
         ? `📍 <a href="https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}">Open Google Maps</a>`
         : `📍 No GPS coordinates`
     ].filter((line) => line !== null).join("\n");
 
-    const inlineKeyboard = {
-      inline_keyboard: [
-        [
-          { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
-          { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
-        ],
-        [
-          { text: "🛵 Dispatch Rider / ส่งไรเดอร์", callback_data: `delivering_${order.id}` },
-          { text: "✓ Delivered / ส่งแล้ว", callback_data: `complete_${order.id}` }
-        ]
+    const inlineKeyboardRows: any[][] = [
+      [
+        { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
+        { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
+      ],
+      [
+        { text: "🛵 Dispatch Rider / ส่งไรเดอร์", callback_data: `delivering_${order.id}` },
+        { text: "✓ Delivered / ส่งแล้ว", callback_data: `complete_${order.id}` }
       ]
-    };
+    ];
+    if (isOmisePizzaOrder(order)) {
+      inlineKeyboardRows.push([
+        { text: "🏦 Verify Omise / เช็คยอด Omise", callback_data: `verify_omise_${order.id}` }
+      ]);
+    }
+    const inlineKeyboard = { inline_keyboard: inlineKeyboardRows };
 
     const telegramRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: "POST",
@@ -473,13 +482,23 @@ export async function handleOmiseCheckStatus(req: VercelRequest, res: VercelResp
           const numericId = Number(matchedOrderId);
           if (!isNaN(numericId) && numericId > 0) {
             const payMethod = charge.source?.type === "promptpay" ? "omise_promptpay" : "omise_card";
+            const { data: existingOrder } = await supabase
+              .from("pizza_orders")
+              .select("status")
+              .eq("id", numericId)
+              .maybeSingle();
+
+            const updateFields: Record<string, any> = {
+              receipt_url: charge.id,
+              payment_method: payMethod
+            };
+            if (!existingOrder || !["preparing", "delivering", "completed"].includes(existingOrder.status)) {
+              updateFields.status = "new";
+            }
+
             await supabase
               .from("pizza_orders")
-              .update({
-                receipt_url: charge.id,
-                payment_method: payMethod,
-                status: "new"
-              })
+              .update(updateFields)
               .eq("id", numericId);
 
             await notifyKitchenTelegram(numericId);

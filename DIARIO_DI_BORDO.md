@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [18/12/2026 - ORE 17:58] · VERIFICA AUTOMATICA INCASSO OMISE SU TELEGRAM + PULSANTE MANAGER
+- **Cosa abbiamo fatto:**
+  1. 🏦 **Verifica Live Omise Gateway ([_helpers/omise.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/omise.ts))**: Aggiunti `verifyOmiseOrderPayment`, `formatOmiseVerificationFromCharge`, `listRecentOmiseCharges` e `isOmisePizzaOrder` per interrogare `api.omise.co` in automatico su ogni ordine Omise, verificando `livemode`, `paid === true`, `status === 'successful'`, importo esatto, netto accreditato, commissione, rimborsi e orario Thai.
+  2. 📲 **Integrazione Telegram & Pulsante 1-Tap Manager ([telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts), [omise-payment.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/omise-payment.ts))**: Tutti i messaggi Telegram (notifica iniziale, conferma/rifiuto, tracking rider e webhook Omise) includono ora il blocco `🏦 OMISE VERIFIED` con netto/commissione/ora + il pulsante `🏦 Verify Omise / เช็คยอด Omise` che mostra al manager un alert immediato senza dover aprire la dashboard Omise. Protetto anche `handleOmiseCheckStatus` dal riportare a `new` gli ordini già in preparazione/consegna.
+  3. 🔖 **Salvataggio `chrg_...` Reale al Checkout ([CheckoutFlow.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/components/CheckoutFlow.tsx))**: In `finalizeOmisePromptPayOrder` viene salvato prima il `confirmedChargeId` (`chrg_...`) invece del QR Data URL, e le ricevute manuali KBank/upload vengono etichettate correttamente come `promptpay` invece di `omise_promptpay`.
+- **Verifica:** `security-audit.mjs`, `npx tsc --noEmit`, `npm run api:check` e test unitario sui 6 stati Omise (`verified_live`, `verified_test`, `amount_mismatch`, `unpaid`, `refunded`, `cash`).
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [18/12/2026 - ORE 17:25] · RESOCONTO TRASPARENTE DELIVERY, PREZZI PIZZA & SCONTO 10% SU TELEGRAM
 - **Cosa abbiamo fatto:**
   1. 🍕 **Helper Condivisi su Tutti e 4 i Flussi Telegram ([_helpers/telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/telegram.ts), [telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts), [omise-payment.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/omise-payment.ts))**: Centralizzati `isPizzaDiningOrder`, `calcPizzaItemTotal`, `formatPizzaItemsText` e `buildPizzaPricingLines` per tutte le notifiche (nuovo ordine, conferma/rifiuto, tracking rider e webhook Omise), proteggendo automaticamente gli ordini Dine-in ed etichettando anche i prezzi degli extra a pagamento (`+X THB`).

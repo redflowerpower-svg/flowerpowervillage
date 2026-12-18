@@ -2150,7 +2150,7 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
       total: finalTotal,
       status: 'new',
       payment_method: 'omise_promptpay',
-      receipt_url: confirmedQrUrl || omiseQrUrl || confirmedChargeId || null,
+      receipt_url: confirmedChargeId || confirmedQrUrl || omiseQrUrl || null,
       latitude: markerPos ? markerPos.lat : null,
       longitude: markerPos ? markerPos.lng : null,
       has_whatsapp: whatsAppActive,
@@ -2568,7 +2568,9 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
 
       const finalAddress = buildFinalAddress();
 
-      const targetMethod = paymentMethod === 'promptpay' ? 'omise_promptpay' : 'cash';
+      const targetMethod = paymentMethod === 'promptpay'
+        ? (promptPayProvider === 'kbank' || receiptFile ? 'promptpay' : 'omise_promptpay')
+        : 'cash';
 
       let savedOrder: any = null;
       if (currentOrderIdRef.current) {
@@ -2582,7 +2584,7 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
             total: finalTotal,
             status: 'new',
             payment_method: targetMethod,
-            receipt_url: receiptUrl || omiseQrUrl || undefined,
+            receipt_url: receiptUrl || omiseChargeId || omiseQrUrl || undefined,
             latitude: markerPos ? markerPos.lat : null,
             longitude: markerPos ? markerPos.lng : null,
             has_whatsapp: whatsAppActive,
@@ -2600,7 +2602,7 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
           total: finalTotal,
           status: 'new',
           payment_method: targetMethod,
-          receipt_url: receiptUrl || omiseQrUrl || undefined,
+          receipt_url: receiptUrl || omiseChargeId || omiseQrUrl || undefined,
           latitude: markerPos ? markerPos.lat : null,
           longitude: markerPos ? markerPos.lng : null,
           has_whatsapp: whatsAppActive,
