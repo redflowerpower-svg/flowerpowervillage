@@ -26,6 +26,11 @@ import {
   buildPizzaPricingLines
 } from "../_helpers/telegram.js";
 import {
+  verifyOmiseOrderPayment,
+  isOmisePizzaOrder,
+  OmiseOrderVerification
+} from "../_helpers/omise.js";
+import {
   createOctClient,
   searchOctorateReservations,
   fetchReservationDetail,
@@ -210,6 +215,66 @@ function buildSwitchVillasPrompt(currentActive: JungleSourceStructureId): {
   return { text, replyMarkup, targetStructure };
 }
 
+function buildOrderInlineKeyboard(order: any, isDining: boolean) {
+  if (isDining) {
+    return {
+      inline_keyboard: [
+        [
+          { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
+          { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
+        ],
+        [
+          { text: "🍽️ Served at Table / เสิร์ฟที่โต๊ะแล้ว", callback_data: `complete_${order.id}` }
+        ]
+      ]
+    };
+  }
+
+  const rows: any[][] = [
+    [
+      { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
+      { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
+    ],
+    [
+      {
+        text: order?.tracking_active ? "🛵 GPS Active / กำลังแชร์" : "🛵 Rider Departed / ไรเดอร์ออกแล้ว",
+        callback_data: `start_track_${order.id}`
+      },
+      { text: "🏁 Delivered / ถึงแล้ว", callback_data: `stop_track_${order.id}` }
+    ]
+  ];
+
+  if (isOmisePizzaOrder(order)) {
+    rows.push([
+      { text: "🏦 Verify Omise / เช็คยอด Omise", callback_data: `verify_omise_${order.id}` }
+    ]);
+  }
+
+  return { inline_keyboard: rows };
+}
+
+function formatReceiptLine(order: any, omiseCheck: OmiseOrderVerification | null): string | null {
+  if (omiseCheck) {
+    return omiseCheck.summaryHtml;
+  }
+  const receipt = String(order?.receipt_url || "").trim();
+  if (receipt && /^https?:\/\//i.test(receipt)) {
+    return `📎 <a href="${receipt}">View Receipt / ดูสลิปโอนเงิน</a>`;
+  }
+  if (receipt.startsWith("chrg_")) {
+    return `🔖 Charge ID: <code>${receipt}</code>`;
+  }
+  return null;
+}
+
+function shouldPersistDiscoveredChargeId(order: any, omiseCheck: OmiseOrderVerification | null): boolean {
+  if (!omiseCheck?.chargeId) return false;
+  const currentReceipt = String(order?.receipt_url || "").trim();
+  if (currentReceipt.startsWith("chrg_")) return false;
+  if (currentReceipt.includes("/storage/v1/object/public/receipts")) return false;
+  return true;
+}
+
 // 1. handleTelegramNotify
 export async function handleTelegramNotify(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") {
@@ -271,10 +336,11 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
       : `📦 <b>NEW PIZZA ORDER / ออเดอร์พิซซ่าใหม่</b>`;
 
     const payDetails = resolvePaymentDetails(order);
+    const omiseCheck = await verifyOmiseOrderPayment(order);
 
     const messageText = [
       headerTitle,
-      payDetails.statusBanner,
+      omiseCheck?.overrideStatusBanner ?? payDetails.statusBanner,
       isHotelGuest ? `🏨 <b>LOCATION NOTE:</b> Guest at known hotel/resort / ลูกค้าพักที่โรงแรม/สถานที่ที่เคยส่ง` : null,
       ``,
       `<b>Customer / ลูกค้า:</b> ${order.customer_name}`,
@@ -289,9 +355,7 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
       ...buildPizzaPricingLines(order, items, meta),
       payDetails.paymentLine,
       payDetails.riderNote,
-      order.receipt_url && !order.receipt_url.startsWith('chrg_')
-        ? `📎 <a href="${order.receipt_url}">View Receipt / ดูสลิปโอนเงิน</a>`
-        : (order.receipt_url?.startsWith('chrg_') ? `🔖 Charge ID: <code>${order.receipt_url}</code>` : ``),
+      formatReceiptLine(order, omiseCheck),
       ``,
       order.latitude && order.longitude
         ? `📍 <a href="https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}">Open Google Maps / เปิด Google Maps</a>`
@@ -300,30 +364,7 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
       .filter((line) => line !== null)
       .join("\n");
 
-    const inlineKeyboard = isDining
-      ? {
-        inline_keyboard: [
-          [
-            { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
-            { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
-          ],
-          [
-            { text: "🍽️ Served at Table / เสิร์ฟที่โต๊ะแล้ว", callback_data: `complete_${order.id}` }
-          ]
-        ]
-      }
-      : {
-        inline_keyboard: [
-          [
-            { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
-            { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
-          ],
-          [
-            { text: "🛵 Rider Departed / ไรเดอร์ออกแล้ว", callback_data: `start_track_${order.id}` },
-            { text: "🏁 Delivered / ถึงแล้ว", callback_data: `stop_track_${order.id}` }
-          ]
-        ]
-      };
+    const inlineKeyboard = buildOrderInlineKeyboard(order, isDining);
 
     const telegramUrl = `https://api.telegram.org/bot${botToken}/sendMessage`;
     const response = await fetch(telegramUrl, {
@@ -346,12 +387,17 @@ export async function handleTelegramNotify(req: VercelRequest, res: VercelRespon
       return res.status(500).json({ error: "Telegram API error", details: result });
     }
 
+    const notifyUpdate: Record<string, any> = {
+      telegram_notified: true,
+      telegram_message_id: result.result?.message_id
+    };
+    if (shouldPersistDiscoveredChargeId(order, omiseCheck) && omiseCheck?.chargeId) {
+      notifyUpdate.receipt_url = omiseCheck.chargeId;
+    }
+
     await supabase
       .from("pizza_orders")
-      .update({
-        telegram_notified: true,
-        telegram_message_id: result.result?.message_id
-      })
+      .update(notifyUpdate)
       .eq("id", order.id);
 
     // Asynchronously send order received & payment receipt email to customer in their language
@@ -472,10 +518,12 @@ export async function handleTelegramUpdateStatus(req: VercelRequest, res: Vercel
     const deliveryNotes = meta.deliveryNotes;
 
     const payDetails = resolvePaymentDetails(order);
+    const isDining = isPizzaDiningOrder(order);
+    const omiseCheck = await verifyOmiseOrderPayment(order);
 
     let messageText = [
-      `📦 <b>NEW PIZZA ORDER / ออเดอร์พิซซ่าใหม่</b>`,
-      payDetails.statusBanner,
+      isDining ? `🍽️ <b>NEW DINE-IN ORDER / ออเดอร์ที่โต๊ะ</b>` : `📦 <b>NEW PIZZA ORDER / ออเดอร์พิซซ่าใหม่</b>`,
+      omiseCheck?.overrideStatusBanner ?? payDetails.statusBanner,
       ``,
       `<b>Customer / ลูกค้า:</b> ${order.customer_name}`,
       ...buildContactLines(order.phone, order.has_whatsapp, order.has_line),
@@ -489,9 +537,7 @@ export async function handleTelegramUpdateStatus(req: VercelRequest, res: Vercel
       ...buildPizzaPricingLines(order, items, meta),
       payDetails.paymentLine,
       payDetails.riderNote,
-      order.receipt_url && !order.receipt_url.startsWith('chrg_')
-        ? `📎 <a href="${order.receipt_url}">View Receipt / ดูสลิปโอนเงิน</a>`
-        : (order.receipt_url?.startsWith('chrg_') ? `🔖 Charge ID: <code>${order.receipt_url}</code>` : ``),
+      formatReceiptLine(order, omiseCheck),
       ``,
       order.latitude && order.longitude
         ? `📍 <a href="https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}">Open Google Maps / เปิด Google Maps</a>`
@@ -519,18 +565,7 @@ export async function handleTelegramUpdateStatus(req: VercelRequest, res: Vercel
 
     messageText += statusText + actorText;
 
-    const inlineKeyboard = {
-      inline_keyboard: [
-        [
-          { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
-          { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
-        ],
-        [
-          { text: "🛵 Rider Departed / ไรเดอร์ออกแล้ว", callback_data: `start_track_${order.id}` },
-          { text: "🏁 Delivered / ถึงแล้ว", callback_data: `stop_track_${order.id}` }
-        ]
-      ]
-    };
+    const inlineKeyboard = buildOrderInlineKeyboard(order, isDining);
 
     const editUrl = `https://api.telegram.org/bot${botToken}/editMessageText`;
     const editResponse = await fetch(editUrl, {
@@ -3064,7 +3099,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
     return res.status(200).json({ status: "unauthorized" });
   }
 
-  const match = callbackData.match(/^(prepare|deliver|reject|complete|start_track|stop_track|approve_table|reject_table)_(.+)$/);
+  const match = callbackData.match(/^(prepare|deliver|reject|complete|start_track|stop_track|approve_table|reject_table|verify_omise)_(.+)$/);
   if (!match) {
     console.warn(`[Telegram Webhook] Invalid callback data: ${callbackData}`);
     return res.status(200).json({ status: "invalid_data" });
@@ -3185,6 +3220,109 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
     }
 
     // ── Delivery Pizza Order Actions ──
+    if (action === "verify_omise") {
+      const { data: order } = await supabase
+        .from("pizza_orders")
+        .select("*")
+        .eq("id", orderId)
+        .single();
+
+      const omiseCheck = order ? await verifyOmiseOrderPayment(order) : null;
+
+      if (order && shouldPersistDiscoveredChargeId(order, omiseCheck) && omiseCheck?.chargeId) {
+        await supabase
+          .from("pizza_orders")
+          .update({ receipt_url: omiseCheck.chargeId })
+          .eq("id", order.id);
+        order.receipt_url = omiseCheck.chargeId;
+      }
+
+      const answerUrl = `https://api.telegram.org/bot${botToken}/answerCallbackQuery`;
+      await fetch(answerUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callback_query_id: callbackQueryId,
+          text: omiseCheck ? omiseCheck.alertText : "Not an Omise order / ไม่ใช่ออเดอร์ Omise",
+          show_alert: true
+        })
+      });
+
+      if (order) {
+        const items = Array.isArray(order.items) ? order.items : [];
+        const itemsText = formatPizzaItemsText(items);
+        const meta = extractOrderMetadata(order.address);
+        const payDetails = resolvePaymentDetails(order);
+        const isDining = isPizzaDiningOrder(order);
+
+        let messageText = [
+          isDining ? `🍽️ <b>NEW DINE-IN ORDER / ออเดอร์ที่โต๊ะ</b>` : `📦 <b>NEW PIZZA ORDER / ออเดอร์พิซซ่าใหม่</b>`,
+          omiseCheck?.overrideStatusBanner ?? payDetails.statusBanner,
+          ``,
+          `<b>Customer / ลูกค้า:</b> ${order.customer_name}`,
+          ...buildContactLines(order.phone, order.has_whatsapp, order.has_line),
+          meta.customerEmail ? `📧 <b>Email / อีเมล:</b> ${meta.customerEmail}` : null,
+          `<b>Address / ที่อยู่:</b> ${meta.cleanAddress}`,
+          meta.deliveryNotes ? `📝 <b>Note / หมายเหตุ:</b> <i>${meta.deliveryNotes}</i>` : null,
+          ``,
+          `<b>Items / รายการอาหาร:</b>`,
+          itemsText,
+          ``,
+          ...buildPizzaPricingLines(order, items, meta),
+          payDetails.paymentLine,
+          payDetails.riderNote,
+          formatReceiptLine(order, omiseCheck),
+          ``,
+          order.latitude && order.longitude
+            ? `📍 <a href="https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}">Open Google Maps / เปิด Google Maps</a>`
+            : `📍 No GPS coordinates / ไม่มีพิกัด GPS`
+        ]
+          .filter((line) => line !== null)
+          .join("\n");
+
+        let statusText = "";
+        if (order.status === "preparing") {
+          statusText = `\n\n👨‍🍳 <b>Status: In Preparation / กำลังอบ & เตรียมอาหาร</b>`;
+        } else if (order.status === "delivering") {
+          statusText = `\n\n🛵 <b>Status: Out for Delivery / กำลังจัดส่ง (ไรเดอร์ออกเดินทาง)</b>`;
+        } else if (order.status === "completed") {
+          statusText = `\n\n✅ <b>Status: Delivered & Completed / จัดส่งเรียบร้อยแล้ว</b>`;
+        } else if (order.status === "rejected") {
+          statusText = `\n\n❌ <b>Status: Cancelled / ยกเลิกออเดอร์</b>`;
+        }
+
+        const trackingText = order.tracking_active
+          ? `\n📡 <b>GPS Tracking / ติดตามตำแหน่ง: ACTIVE 🛫 / กำลังเปิดแชร์</b>`
+          : "";
+        const checkedNote = `\n<i>Checked via Omise by ${actor}</i>`;
+        messageText += statusText + trackingText + checkedNote;
+
+        const editUrl = `https://api.telegram.org/bot${botToken}/editMessageText`;
+        try {
+          const editRes = await fetch(editUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: messageChatId,
+              message_id: messageId,
+              text: messageText,
+              parse_mode: "HTML",
+              reply_markup: buildOrderInlineKeyboard(order, isDining),
+              disable_web_page_preview: false
+            })
+          });
+          const editJson = await editRes.json().catch(() => null);
+          if (editJson && !editJson.ok && !String(editJson.description || "").includes("message is not modified")) {
+            console.warn("[Telegram Webhook] editMessageText warning on verify_omise:", editJson.description);
+          }
+        } catch (editErr) {
+          console.warn("[Telegram Webhook] editMessageText error on verify_omise:", editErr);
+        }
+      }
+
+      return res.status(200).json({ status: "verified_omise", orderId, state: omiseCheck?.state || null });
+    }
+
     let targetStatus: "preparing" | "delivering" | "rejected" | "completed" | null = null;
     let answerText = "";
     let isTrackingAction = false;
@@ -3260,10 +3398,12 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
       const deliveryNotes = meta.deliveryNotes;
 
       const payDetails = resolvePaymentDetails(order);
+      const isDining = isPizzaDiningOrder(order);
+      const omiseCheck = await verifyOmiseOrderPayment(order);
 
       let messageText = [
-        `📦 <b>NEW PIZZA ORDER / ออเดอร์พิซซ่าใหม่</b>`,
-        payDetails.statusBanner,
+        isDining ? `🍽️ <b>NEW DINE-IN ORDER / ออเดอร์ที่โต๊ะ</b>` : `📦 <b>NEW PIZZA ORDER / ออเดอร์พิซซ่าใหม่</b>`,
+        omiseCheck?.overrideStatusBanner ?? payDetails.statusBanner,
         ``,
         `<b>Customer / ลูกค้า:</b> ${order.customer_name}`,
         ...buildContactLines(order.phone, order.has_whatsapp, order.has_line),
@@ -3277,9 +3417,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
         ...buildPizzaPricingLines(order, items, meta),
         payDetails.paymentLine,
         payDetails.riderNote,
-        order.receipt_url && !order.receipt_url.startsWith('chrg_')
-          ? `📎 <a href="${order.receipt_url}">View Receipt / ดูสลิปโอนเงิน</a>`
-          : (order.receipt_url?.startsWith('chrg_') ? `🔖 Charge ID: <code>${order.receipt_url}</code>` : ``),
+        formatReceiptLine(order, omiseCheck),
         ``,
         order.latitude && order.longitude
           ? `📍 <a href="https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}">Open Google Maps / เปิด Google Maps</a>`
@@ -3308,18 +3446,7 @@ export async function handleTelegramWebhook(req: VercelRequest, res: VercelRespo
 
       messageText += statusText + trackingText + actorText;
 
-      const inlineKeyboard = {
-        inline_keyboard: [
-          [
-            { text: "🟢 Confirm / ยืนยัน", callback_data: `prepare_${order.id}` },
-            { text: "✖ Reject / ยกเลิก", callback_data: `reject_${order.id}` }
-          ],
-          [
-            { text: order.tracking_active ? "🛵 GPS Active / กำลังแชร์" : "🛵 Rider Departed / ไรเดอร์ออกแล้ว", callback_data: `start_track_${order.id}` },
-            { text: "🏁 Delivered / ถึงแล้ว", callback_data: `stop_track_${order.id}` }
-          ]
-        ]
-      };
+      const inlineKeyboard = buildOrderInlineKeyboard(order, isDining);
 
       const editUrl = `https://api.telegram.org/bot${botToken}/editMessageText`;
       await fetch(editUrl, {

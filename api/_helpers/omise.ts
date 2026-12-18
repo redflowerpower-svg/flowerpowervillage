@@ -338,3 +338,298 @@ export async function createOmiseRefund(params: {
   return data;
 }
 
+export interface OmiseOrderVerification {
+  state: 'verified_live' | 'verified_test' | 'amount_mismatch' | 'refunded' | 'unpaid' | 'not_found' | 'error';
+  chargeId: string | null;
+  livemode: boolean;
+  paid: boolean;
+  status: string | null;
+  amountThb: number | null;
+  feeThb: number | null;
+  netThb: number | null;
+  paidAtThai: string | null;
+  sourceType: string | null;
+  overrideStatusBanner: string | null;
+  summaryHtml: string;
+  alertText: string;
+}
+
+/**
+ * Checks whether a pizza order uses Omise (PromptPay or Card).
+ */
+export function isOmisePizzaOrder(order: any): boolean {
+  const method = String(order?.payment_method || '').toLowerCase();
+  const receipt = String(order?.receipt_url || '').trim();
+  return method.includes('omise') || receipt.startsWith('chrg_') || Boolean(order?.omise_charge_id);
+}
+
+/**
+ * Lists recent Omise charges in reverse chronological order for fallback order matching.
+ */
+export async function listRecentOmiseCharges(limit = 25, customSecretKey?: string): Promise<any[]> {
+  const creds = await getOmiseCredentials();
+  const secretKey = customSecretKey || creds.secretKey;
+  if (!secretKey) return [];
+  const authHeader = getOmiseAuthHeader(secretKey);
+
+  const res = await fetch(`https://api.omise.co/charges?limit=${limit}&order=reverse_chronological`, {
+    method: "GET",
+    headers: {
+      "Authorization": authHeader
+    },
+    signal: AbortSignal.timeout(6000)
+  });
+
+  const data = await res.json();
+  if (!res.ok || data?.object === "error") {
+    throw new Error(data?.message || `Failed listing Omise charges: ${res.statusText}`);
+  }
+
+  return Array.isArray(data?.data) ? data.data : [];
+}
+
+function formatThaiTimestamp(isoDate: string | null): string | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Bangkok',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(parsed).replace(',', '').trim();
+}
+
+function truncateAlertText(text: string, maxLen = 195): string {
+  if (text.length <= maxLen) return text;
+  return text.slice(0, maxLen - 1) + '…';
+}
+
+/**
+ * Formats an Omise charge payload into a normalized verification result for Telegram & alerts.
+ */
+export function formatOmiseVerificationFromCharge(charge: any, expectedTotalThb: number): OmiseOrderVerification {
+  const amountThb = typeof charge?.amount === 'number' ? Number((charge.amount / 100).toFixed(2)) : null;
+  const feeVal = typeof charge?.fee === 'number' ? charge.fee : null;
+  const feeVatVal = typeof charge?.fee_vat === 'number' ? charge.fee_vat : 0;
+  const feeThb = feeVal != null ? Number(((feeVal + feeVatVal) / 100).toFixed(2)) : null;
+  const netThb = typeof charge?.net === 'number'
+    ? Number((charge.net / 100).toFixed(2))
+    : (amountThb != null && feeThb != null ? Number((amountThb - feeThb).toFixed(2)) : null);
+  const refundedSatang = Number(charge?.refunded_amount || 0);
+  const livemode = charge?.livemode === true;
+  const status = charge?.status ? String(charge.status) : null;
+  const paid = status === 'successful' && charge?.paid === true;
+  const paidAtThai = formatThaiTimestamp(charge?.paid_at || charge?.created_at || null);
+  const expected = Number(expectedTotalThb || 0);
+  const amountMatches = amountThb != null && Math.round(amountThb) === Math.round(expected);
+  const sourceType = charge?.source?.type || (charge?.card ? 'card' : null);
+  const chargeId = charge?.id ? String(charge.id) : null;
+
+  if (refundedSatang > 0) {
+    const refundedThb = (refundedSatang / 100).toFixed(2);
+    return {
+      state: 'refunded',
+      chargeId,
+      livemode,
+      paid,
+      status,
+      amountThb,
+      feeThb,
+      netThb,
+      paidAtThai,
+      sourceType,
+      overrideStatusBanner: `↩️ <b>STATUS: OMISE PAYMENT REFUNDED / คืนเงินใน Omise แล้ว</b>`,
+      summaryHtml: `🏦 <b>OMISE CHECK / ตรวจสอบ Omise:</b>\n↩️ <b>REFUNDED / คืนเงินแล้ว:</b> ${refundedThb} THB · <code>${chargeId}</code>`,
+      alertText: truncateAlertText(`↩️ OMISE REFUNDED (${refundedThb} THB) · ID: ${chargeId}`)
+    };
+  }
+
+  if (!paid) {
+    return {
+      state: 'unpaid',
+      chargeId,
+      livemode,
+      paid,
+      status,
+      amountThb,
+      feeThb,
+      netThb,
+      paidAtThai,
+      sourceType,
+      overrideStatusBanner: `🚨 <b>WARNING: OMISE NOT PAID / ยังไม่มียอดชำระใน Omise!</b>`,
+      summaryHtml: `🚨 <b>OMISE NOT PAID / ยังไม่พบยอดเงินเข้า Omise!</b>\n⚠️ Status: <b>${status || 'unknown'}</b> — DO NOT DISPATCH BEFORE CHECKING / ห้ามส่งก่อนตรวจสอบ`,
+      alertText: truncateAlertText(`🚨 OMISE NOT PAID! Status: ${status || 'unknown'} · DO NOT DISPATCH`)
+    };
+  }
+
+  if (!livemode) {
+    return {
+      state: 'verified_test',
+      chargeId,
+      livemode,
+      paid,
+      status,
+      amountThb,
+      feeThb,
+      netThb,
+      paidAtThai,
+      sourceType,
+      overrideStatusBanner: `⚠️ <b>OMISE TEST MODE / โหมดทดสอบ (ไม่ใช่เงินจริง)</b>`,
+      summaryHtml: `⚠️ <b>OMISE TEST MODE / โหมดทดสอบ (ไม่ใช่เงินจริง):</b>\n🧪 Test Paid: ${amountThb} THB · <code>${chargeId}</code>`,
+      alertText: truncateAlertText(`⚠️ OMISE TEST/SANDBOX MODE (NOT REAL MONEY) · ${amountThb} THB · ${chargeId}`)
+    };
+  }
+
+  if (!amountMatches) {
+    return {
+      state: 'amount_mismatch',
+      chargeId,
+      livemode,
+      paid,
+      status,
+      amountThb,
+      feeThb,
+      netThb,
+      paidAtThai,
+      sourceType,
+      overrideStatusBanner: `🚨 <b>WARNING: OMISE AMOUNT MISMATCH / ยอดเงิน Omise ไม่ตรง!</b>`,
+      summaryHtml: `🚨 <b>OMISE AMOUNT MISMATCH / ยอดเงินไม่ตรง!</b>\n⚠️ Paid on Omise: <b>${amountThb} THB</b> vs Order: <b>${expected} THB</b> · <code>${chargeId}</code>`,
+      alertText: truncateAlertText(`🚨 AMOUNT MISMATCH! Omise: ${amountThb} THB vs Order: ${expected} THB`)
+    };
+  }
+
+  const feeNetSuffix = netThb != null && feeThb != null
+    ? ` (Net / สุทธิ: ${netThb} THB · Fee: ${feeThb} THB)`
+    : '';
+  const alertNetSuffix = netThb != null ? ` (Net ${netThb} THB)` : '';
+
+  return {
+    state: 'verified_live',
+    chargeId,
+    livemode,
+    paid,
+    status,
+    amountThb,
+    feeThb,
+    netThb,
+    paidAtThai,
+    sourceType,
+    overrideStatusBanner: null,
+    summaryHtml: [
+      `🏦 <b>OMISE VERIFIED / ยืนยันเงินเข้า Omise แล้ว:</b>`,
+      `✅ <b>LIVE PAID:</b> ${amountThb} THB${feeNetSuffix}`,
+      `🕒 <b>Paid / ชำระเมื่อ:</b> ${paidAtThai || '-'} · <code>${chargeId}</code>`
+    ].join('\n'),
+    alertText: truncateAlertText(`✅ OMISE LIVE PAID: ${amountThb} THB${alertNetSuffix} · ${paidAtThai || ''} · ${chargeId}`)
+  };
+}
+
+/**
+ * Verifies an Omise pizza order directly against the live Omise Gateway API.
+ * Never throws; returns null for non-Omise orders.
+ */
+export async function verifyOmiseOrderPayment(order: any): Promise<OmiseOrderVerification | null> {
+  if (!isOmisePizzaOrder(order)) return null;
+
+  try {
+    const creds = await getOmiseCredentials();
+    if (!creds.secretKey) {
+      return {
+        state: 'error',
+        chargeId: null,
+        livemode: false,
+        paid: false,
+        status: null,
+        amountThb: null,
+        feeThb: null,
+        netThb: null,
+        paidAtThai: null,
+        sourceType: null,
+        overrideStatusBanner: null,
+        summaryHtml: `⚠️ <b>OMISE CHECK UNAVAILABLE / ตรวจสอบ Omise ไม่ได้:</b> Missing Omise secret key · Tap Verify Omise to retry`,
+        alertText: `⚠️ Omise secret key unavailable. Tap Verify Omise later.`
+      };
+    }
+
+    const authHeader = getOmiseAuthHeader(creds.secretKey);
+    const receiptStr = String(order?.receipt_url || '').trim();
+    const explicitChargeMatch = String(order?.omise_charge_id || '').trim().match(/chrg_[a-zA-Z0-9_]+/)
+      || receiptStr.match(/chrg_[a-zA-Z0-9_]+/);
+    let charge: any = null;
+
+    if (explicitChargeMatch) {
+      const res = await fetch(`https://api.omise.co/charges/${encodeURIComponent(explicitChargeMatch[0])}`, {
+        method: "GET",
+        headers: { "Authorization": authHeader },
+        signal: AbortSignal.timeout(6000)
+      });
+      const data = await res.json();
+      if (res.ok && data?.object === 'charge') {
+        charge = data;
+      } else if (res.status !== 404 && data?.code !== 'not_found') {
+        throw new Error(data?.message || `Omise API error (${res.status})`);
+      }
+    } else {
+      const recentCharges = await listRecentOmiseCharges(25, creds.secretKey);
+      const orderIdStr = String(order?.id || '');
+      const expectedTotal = Math.round(Number(order?.total || 0));
+      const orderCreatedMs = order?.created_at ? new Date(order.created_at).getTime() : NaN;
+
+      charge = recentCharges.find((c: any) => orderIdStr && String(c?.metadata?.order_id || '') === orderIdStr)
+        || recentCharges.find((c: any) => {
+          const cAmount = typeof c?.amount === 'number' ? Math.round(c.amount / 100) : -1;
+          if (cAmount !== expectedTotal || c?.status !== 'successful' || c?.paid !== true) return false;
+          if (!isNaN(orderCreatedMs) && c?.created_at) {
+            const chargeMs = new Date(c.created_at).getTime();
+            if (!isNaN(chargeMs) && Math.abs(chargeMs - orderCreatedMs) > 20 * 60 * 1000) {
+              return false;
+            }
+          }
+          return true;
+        })
+        || null;
+    }
+
+    if (!charge) {
+      return {
+        state: 'not_found',
+        chargeId: null,
+        livemode: false,
+        paid: false,
+        status: null,
+        amountThb: null,
+        feeThb: null,
+        netThb: null,
+        paidAtThai: null,
+        sourceType: null,
+        overrideStatusBanner: `🚨 <b>WARNING: OMISE CHARGE NOT FOUND / ไม่พบรายการใน Omise!</b>`,
+        summaryHtml: `🚨 <b>OMISE NOT VERIFIED / ไม่พบรายการชำระเงินใน Omise!</b>\n⚠️ Check Omise Dashboard before dispatching / กรุณาตรวจสอบก่อนจัดส่ง`,
+        alertText: `🚨 Charge not found on Omise! Check before dispatching.`
+      };
+    }
+
+    return formatOmiseVerificationFromCharge(charge, Number(order?.total || 0));
+  } catch (err: any) {
+    console.warn("[Omise Verify] Gateway check failed:", err?.message || err);
+    return {
+      state: 'error',
+      chargeId: null,
+      livemode: false,
+      paid: false,
+      status: null,
+      amountThb: null,
+      feeThb: null,
+      netThb: null,
+      paidAtThai: null,
+      sourceType: null,
+      overrideStatusBanner: null,
+      summaryHtml: `⚠️ <b>OMISE CHECK TIMEOUT / เชื่อมต่อ Omise ชั่วคราวไม่ได้:</b> Tap Verify Omise to retry / กดปุ่มเช็คยอด Omise อีกครั้ง`,
+      alertText: truncateAlertText(`⚠️ Omise verification error: ${err?.message || 'Timeout'}`)
+    };
+  }
+}
+
