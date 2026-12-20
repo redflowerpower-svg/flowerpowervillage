@@ -382,7 +382,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
         mch_redirect_url: `${cleanOrigin}/village?session_id=${orderNo}&booking=success&gateway=ksher`,
         mch_redirect_url_fail: `${cleanOrigin}/village?booking=failed`,
         nonce_str: nonceStr,
-        product_name: `Flower Power Village - ${room.name} (${nights} Notti)`,
+        product_name: `Flower Power Village - ${activePrivateOffer?.roomName || room.name} (${nights} Notti)`,
         refer_url: cleanOrigin,
         time_stamp: timeStamp,
         total_fee: payableDepositAmount * 100 // in Satang
@@ -403,7 +403,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
           sessionId: orderNo,
           gateway: 'ksher',
           accommodationId: Number(accommodationId),
-          accommodationName: room.name,
+          accommodationName: activePrivateOffer?.roomName || room.name,
           checkIn,
           checkOut,
           nights,
@@ -512,7 +512,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
         purchase_units: [
           {
             reference_id: `FPBK-${Date.now().toString().slice(-8)}`,
-            description: `Flower Power Village - ${room.name} (${nights} Notti)`,
+            description: `Flower Power Village - ${activePrivateOffer?.roomName || room.name} (${nights} Notti)`,
             amount: {
               currency_code: "THB",
               value: payableDepositAmount.toFixed(2)
@@ -548,7 +548,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
         sessionId: orderData.id,
         gateway: 'paypal',
         accommodationId: Number(accommodationId),
-        accommodationName: room.name,
+        accommodationName: activePrivateOffer?.roomName || room.name,
         checkIn,
         checkOut,
         nights,

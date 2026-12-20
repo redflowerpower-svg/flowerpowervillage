@@ -266,10 +266,12 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
   // Verifica live su Octorate prima di forzare POST /reservation/{structureId}.
   // Bypass controllato SOLO se la prenotazione proviene da un'offerta privata che sostituisce un'occupazione esistente.
   let skipPreInsertForPrivateOffer = false;
+  let privateOfferForSplit: any = null;
   if (metadata?.offerToken && sb) {
     const offer = await getPrivateOffer(String(metadata.offerToken), sb).catch(() => null);
     if (offer && offer.status === "active") {
       skipPreInsertForPrivateOffer = true;
+      privateOfferForSplit = offer;
       console.log(`[Verify API] 🎟️ Controlled overbooking bypass for private offer ${offer.token} (replacing #${offer.replacesOctorateId || 'manual_block'})`);
     }
   }
@@ -451,21 +453,31 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
 
       const privateNotes = notesLines.join("\n");
 
+      const splitSegments = Array.isArray(privateOfferForSplit?.segments) && privateOfferForSplit.segments.length >= 2
+        ? privateOfferForSplit.segments
+        : null;
+      const primaryCheckIn = splitSegments ? splitSegments[0].checkIn : checkIn;
+      const primaryCheckOut = splitSegments ? splitSegments[0].checkOut : checkOut;
+      const primaryRoomGross = splitSegments ? Number(splitSegments[0].subtotal) : finalTotalAmt;
+      const primaryNotes = splitSegments
+        ? `${privateNotes}\n[SPLIT-STAY 1/${splitSegments.length}] Full stay: ${splitSegments.map((s: any) => `${s.roomName} ${s.checkIn}→${s.checkOut}`).join(" | ")}`
+        : privateNotes;
+
       const buildReservationBody = (productIdToUse: number) => ({
         status: "CONFIRMED",
         refer,
         channelId: 233,
         product: productIdToUse,
-        checkin: `${checkIn}T14:00:00Z`,
-        checkout: `${checkOut}T12:00:00Z`,
+        checkin: `${primaryCheckIn}T14:00:00Z`,
+        checkout: `${primaryCheckOut}T12:00:00Z`,
         createTime: now,
         updateTime: now,
         guests: guestsList,
-        roomGross: finalTotalAmt,
+        roomGross: primaryRoomGross,
         totalGuest,
         totalChildren: 0,
         totalInfants: 0,
-        privateNotes
+        privateNotes: primaryNotes
       });
 
       const targetEndpoint = `${OCTORATE_API_BASE}/reservation/${target.structureId}`;
@@ -636,8 +648,8 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
             console.log(`[Verify API] Triggering Auto-Shield for reservation #${octorateReservationId} (product=${usedProductId})...`);
             await executeAutoShieldForReservation({
               accessToken: currentToken,
-              checkIn,
-              checkOut,
+              checkIn: primaryCheckIn,
+              checkOut: primaryCheckOut,
               roomName: target.roomName || accommodationName || metadata?.roomName || "",
               productId: usedProductId,
               reservationId: octorateReservationId,
@@ -647,6 +659,115 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
             });
           } catch (shieldErr) {
             console.warn("[Verify API] Auto-Shield non-fatal warning:", shieldErr);
+          }
+
+          // 1e. Split-Stay secondary segments (create linked Octorate reservations for Room 2, 3, ...)
+          if (splitSegments && splitSegments.length >= 2) {
+            const extraResIds: string[] = [];
+            for (let idx = 1; idx < splitSegments.length; idx++) {
+              const seg = splitSegments[idx];
+              try {
+                const segTarget = await resolveOctorateBookingTarget(seg.accommodationId, sb, seg.roomName);
+                let segProductId = segTarget.productId;
+                const segRefer = `${refer}-S${idx + 1}`;
+                const segNotes = [
+                  `[SPLIT-STAY ${idx + 1}/${splitSegments.length}] Linked to primary #${octorateReservationId}`,
+                  `Room: ${seg.roomName} | ${seg.checkIn} → ${seg.checkOut} (${seg.nights} nights)`,
+                  `Full stay: ${splitSegments.map((s: any) => `${s.roomName} ${s.checkIn}→${s.checkOut}`).join(" | ")}`,
+                  `Breakfast: ${seg.breakfastCount > 0 ? `${seg.breakfastCount}/day @ ${seg.breakfastUnitPrice} THB (no discount)` : "Not included"}`,
+                  `AC: ${seg.extraAC ? "Included" : "Not included"}`,
+                  `Segment Total: ${Number(seg.subtotal).toLocaleString("en")} THB | Full Offer Deposit: ${depositPaidAmt.toLocaleString("en")} THB`,
+                  `Gateway & Session: ${isKsher ? "Ksher" : input.gateway} - ${sessionId}`
+                ].join("\n");
+
+                const segBody = (pid: number) => ({
+                  status: "CONFIRMED",
+                  refer: segRefer,
+                  channelId: 233,
+                  product: pid,
+                  checkin: `${seg.checkIn}T14:00:00Z`,
+                  checkout: `${seg.checkOut}T12:00:00Z`,
+                  createTime: now,
+                  updateTime: now,
+                  guests: guestsList,
+                  roomGross: Number(seg.subtotal),
+                  totalGuest: Math.max(1, Number(seg.adults || 1) + Number(seg.children || 0)),
+                  totalChildren: Number(seg.children || 0),
+                  totalInfants: 0,
+                  privateNotes: segNotes
+                });
+
+                const segEndpoint = `${OCTORATE_API_BASE}/reservation/${segTarget.structureId}`;
+                let segRaw = await httpsPost(segEndpoint, segBody(segProductId), { "Authorization": `Bearer ${currentToken}` });
+                if ((segRaw.status === 400 || segRaw.status === 404 || segRaw.status === 422) && segTarget.motherId && segTarget.motherId !== segProductId) {
+                  segProductId = segTarget.motherId;
+                  segRaw = await httpsPost(segEndpoint, segBody(segProductId), { "Authorization": `Bearer ${currentToken}` });
+                }
+
+                if (segRaw.status >= 200 && segRaw.status < 300) {
+                  const segData = JSON.parse(segRaw.body);
+                  const segResId = String(segData.id || segData.reservationId || "");
+                  if (segResId) {
+                    extraResIds.push(`${seg.roomName}: #${segResId}`);
+                    console.log(`[Verify API] Split-stay segment ${idx + 1} created: #${segResId} (${seg.roomName})`);
+                    if (segTarget.structureId === "366879" || segTarget.structureId === "619403") {
+                      await mirrorHubitatReservationToStandby({
+                        supabaseAdmin: sb,
+                        accessToken: currentToken,
+                        sourceStructureId: segTarget.structureId,
+                        sourceReservationId: segResId,
+                        productId: segProductId,
+                        roomName: seg.roomName,
+                        checkInDate: seg.checkIn,
+                        checkOutDate: seg.checkOut,
+                        guestName,
+                        status: "CONFIRMED",
+                        channelId: 233,
+                        channelName: isKsher ? "Website Direct (Ksher)" : "Website Direct (Stripe)",
+                        totalGross: Number(seg.subtotal),
+                        origPrivateNotes: segNotes,
+                        totalGuest: Math.max(1, Number(seg.adults || 1) + Number(seg.children || 0)),
+                        totalChildren: Number(seg.children || 0),
+                        totalInfants: 0
+                      }).catch(() => null);
+                    }
+                    await executeAutoShieldForReservation({
+                      accessToken: currentToken,
+                      checkIn: seg.checkIn,
+                      checkOut: seg.checkOut,
+                      roomName: seg.roomName,
+                      productId: segProductId,
+                      reservationId: segResId,
+                      guestName,
+                      channelName: isKsher ? "Sito Web Diretto (Ksher)" : "Sito Web Diretto (Stripe)",
+                      supabaseAdmin: sb
+                    }).catch(() => null);
+                  }
+                } else {
+                  console.error(`[Verify API] Split-stay segment ${idx + 1} failed (${segRaw.status}):`, segRaw.body);
+                  await sendDepartmentTelegramMessage(
+                    "village",
+                    `🚨 <b>SPLIT-STAY: Errore creazione tratto ${idx + 1} (${seg.roomName})!</b>\n` +
+                      `👤 ${guestName} | Date: ${seg.checkIn} → ${seg.checkOut}\n` +
+                      `Tratto 1 OK: #${octorateReservationId}\n` +
+                      `Inserire manualmente su Octorate!`,
+                    { topic: "ALERTS_OVERBOOKING", isCritical: true }
+                  ).catch(() => null);
+                }
+              } catch (segErr: any) {
+                console.error(`[Verify API] Split-stay segment ${idx + 1} exception:`, segErr);
+              }
+            }
+            if (extraResIds.length > 0 && sb) {
+              await sendDepartmentTelegramMessage(
+                "village",
+                `🔀 <b>Split-Stay Confermato (${splitSegments.length} camere)</b>\n` +
+                  `👤 ${guestName}\n` +
+                  `1️⃣ ${splitSegments[0].roomName}: <b>#${octorateReservationId}</b>\n` +
+                  extraResIds.map((r, i) => `${i + 2}️⃣ ${r}`).join("\n"),
+                { topic: "BOOKING_EDITOR" }
+              ).catch(() => null);
+            }
           }
         }
       } else {

@@ -21,6 +21,25 @@ import {
 } from "lucide-react";
 import { fetchAccommodations, Accommodation } from "../data/accommodationsService";
 
+interface PrivateOfferSegmentData {
+  accommodationId: number;
+  roomName: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  adults: number;
+  children: number;
+  roomBaseNightly: number;
+  discountPercent: number;
+  roomDiscountedNightly: number;
+  extraGuestNightly?: number;
+  extraAC?: boolean;
+  acNightlyPrice?: number;
+  breakfastCount: number;
+  breakfastUnitPrice: number;
+  subtotal: number;
+}
+
 interface PrivateOfferData {
   token: string;
   guestName: string;
@@ -41,6 +60,7 @@ interface PrivateOfferData {
   acNightlyPrice?: number;
   breakfastCount: number;
   breakfastUnitPrice: number;
+  segments?: PrivateOfferSegmentData[];
   totalAmount: number;
   depositPercent: number;
   depositAmount: number;
@@ -377,64 +397,115 @@ export default function PrivateOfferPage() {
             </div>
 
             <div className="space-y-3 text-sm">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="font-semibold text-stone-900">
-                    {offer.roomName} ({offer.nights} nights)
-                  </p>
-                  <p className="text-xs text-emerald-700 font-medium">
-                    <span className="line-through text-stone-400 mr-1.5">
-                      {offer.roomBaseNightly.toLocaleString()} THB
+              {offer.segments && offer.segments.length >= 2 ? (
+                <>
+                  {offer.segments.map((seg, idx) => {
+                    const segRoomTotal = seg.roomDiscountedNightly * seg.nights;
+                    const segBreakfastTotal = seg.breakfastCount * seg.breakfastUnitPrice * seg.nights;
+                    return (
+                      <div key={`${seg.accommodationId}-${idx}`} className="bg-[#faf8f5] border border-stone-200/80 rounded-xl p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#2d4a3e]">
+                              Stay {idx + 1} of {offer.segments!.length}
+                            </p>
+                            <p className="font-bold text-stone-900">
+                              {seg.roomName} ({seg.nights} nights)
+                            </p>
+                            <p className="text-xs text-stone-500">
+                              {formatDateDisplay(seg.checkIn)} → {formatDateDisplay(seg.checkOut)}
+                            </p>
+                            <p className="text-xs text-emerald-700 font-medium mt-0.5">
+                              <span className="line-through text-stone-400 mr-1.5">
+                                {seg.roomBaseNightly.toLocaleString()} THB
+                              </span>
+                              {seg.roomDiscountedNightly.toLocaleString()} THB/night ({seg.discountPercent}% Website Discount)
+                            </p>
+                          </div>
+                          <p className="font-bold text-stone-900 whitespace-nowrap">{segRoomTotal.toLocaleString()} THB</p>
+                        </div>
+                        {seg.breakfastCount > 0 && (
+                          <div className="flex items-center justify-between gap-4 text-xs text-stone-600 pt-1.5 border-t border-stone-200/70">
+                            <span className="flex items-center gap-1.5">
+                              <Coffee className="w-3.5 h-3.5 text-amber-600" />
+                              {seg.breakfastCount} Breakfasts/day × {seg.nights} mornings ({seg.breakfastUnitPrice.toLocaleString()} THB, no discount)
+                            </span>
+                            <span className="font-semibold text-stone-800 whitespace-nowrap">{segBreakfastTotal.toLocaleString()} THB</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="flex items-center justify-between gap-4 text-xs text-stone-500 px-1">
+                    <span className="flex items-center gap-1.5">
+                      <Wind className="w-3.5 h-3.5 text-stone-400" />
+                      Air Conditioning
                     </span>
-                    {offer.roomDiscountedNightly.toLocaleString()} THB/night ({offer.discountPercent}% Website Discount)
-                  </p>
-                </div>
-                <p className="font-bold text-stone-900 whitespace-nowrap">{roomTotal.toLocaleString()} THB</p>
-              </div>
-
-              {extraGuestTotal > 0 && (
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="font-semibold text-stone-900 flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-[#2d4a3e]" />
-                      Extra Guests ({offer.nights} nights)
-                    </p>
-                    <p className="text-xs text-stone-500">
-                      {extraGuestNightly.toLocaleString()} THB/night
-                    </p>
+                    <span className="font-medium text-stone-600">Not included (available upon request)</span>
                   </div>
-                  <p className="font-bold text-stone-900 whitespace-nowrap">{extraGuestTotal.toLocaleString()} THB</p>
-                </div>
-              )}
-
-              {offer.extraAC && acTotal > 0 && (
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="font-semibold text-stone-900 flex items-center gap-1.5">
-                      <Wind className="w-4 h-4 text-sky-600" />
-                      Air Conditioning Included ({offer.nights} nights)
-                    </p>
-                    <p className="text-xs text-stone-500">
-                      {acNightly.toLocaleString()} THB/night
-                    </p>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="font-semibold text-stone-900">
+                        {offer.roomName} ({offer.nights} nights)
+                      </p>
+                      <p className="text-xs text-emerald-700 font-medium">
+                        <span className="line-through text-stone-400 mr-1.5">
+                          {offer.roomBaseNightly.toLocaleString()} THB
+                        </span>
+                        {offer.roomDiscountedNightly.toLocaleString()} THB/night ({offer.discountPercent}% Website Discount)
+                      </p>
+                    </div>
+                    <p className="font-bold text-stone-900 whitespace-nowrap">{roomTotal.toLocaleString()} THB</p>
                   </div>
-                  <p className="font-bold text-stone-900 whitespace-nowrap">{acTotal.toLocaleString()} THB</p>
-                </div>
-              )}
 
-              {offer.breakfastCount > 0 && (
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="font-semibold text-stone-900 flex items-center gap-1.5">
-                      <Coffee className="w-4 h-4 text-amber-600" />
-                      {offer.breakfastCount} Breakfasts Included ({offer.nights} mornings)
-                    </p>
-                    <p className="text-xs text-stone-500">
-                      Special rate: {offer.breakfastUnitPrice.toLocaleString()} THB per breakfast ({breakfastNightly.toLocaleString()} THB/day)
-                    </p>
-                  </div>
-                  <p className="font-bold text-stone-900 whitespace-nowrap">{breakfastTotal.toLocaleString()} THB</p>
-                </div>
+                  {extraGuestTotal > 0 && (
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="font-semibold text-stone-900 flex items-center gap-1.5">
+                          <Users className="w-4 h-4 text-[#2d4a3e]" />
+                          Extra Guests ({offer.nights} nights)
+                        </p>
+                        <p className="text-xs text-stone-500">
+                          {extraGuestNightly.toLocaleString()} THB/night
+                        </p>
+                      </div>
+                      <p className="font-bold text-stone-900 whitespace-nowrap">{extraGuestTotal.toLocaleString()} THB</p>
+                    </div>
+                  )}
+
+                  {offer.extraAC && acTotal > 0 && (
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="font-semibold text-stone-900 flex items-center gap-1.5">
+                          <Wind className="w-4 h-4 text-sky-600" />
+                          Air Conditioning Included ({offer.nights} nights)
+                        </p>
+                        <p className="text-xs text-stone-500">
+                          {acNightly.toLocaleString()} THB/night
+                        </p>
+                      </div>
+                      <p className="font-bold text-stone-900 whitespace-nowrap">{acTotal.toLocaleString()} THB</p>
+                    </div>
+                  )}
+
+                  {offer.breakfastCount > 0 && (
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="font-semibold text-stone-900 flex items-center gap-1.5">
+                          <Coffee className="w-4 h-4 text-amber-600" />
+                          {offer.breakfastCount} Breakfasts Included ({offer.nights} mornings)
+                        </p>
+                        <p className="text-xs text-stone-500">
+                          Special rate: {offer.breakfastUnitPrice.toLocaleString()} THB per breakfast ({breakfastNightly.toLocaleString()} THB/day)
+                        </p>
+                      </div>
+                      <p className="font-bold text-stone-900 whitespace-nowrap">{breakfastTotal.toLocaleString()} THB</p>
+                    </div>
+                  )}
+                </>
               )}
 
               <div className="border-t border-stone-200 pt-3 flex items-center justify-between text-base">

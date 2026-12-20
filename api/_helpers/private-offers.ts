@@ -41,6 +41,25 @@ export const PRIVATE_OFFER_ROOMS: PrivateOfferRoomOption[] = [
   { id: 923905, name: 'Lodge 2', category: 'THE HUB GUESTHOUSE', defaultAdults: 2, baseGuests: 4, basePriceHigh: 1600, basePriceLow: 400, acNightlyPrice: 500 }
 ];
 
+export interface PrivateOfferSegment {
+  accommodationId: number;
+  roomName: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  adults: number;
+  children: number;
+  roomBaseNightly: number;
+  discountPercent: number;
+  roomDiscountedNightly: number;
+  extraGuestNightly?: number;
+  extraAC?: boolean;
+  acNightlyPrice?: number;
+  breakfastCount: number;
+  breakfastUnitPrice: number;
+  subtotal: number;
+}
+
 export interface PrivateBookingOffer {
   token: string;
   guestName: string;
@@ -61,6 +80,7 @@ export interface PrivateBookingOffer {
   acNightlyPrice?: number;
   breakfastCount: number;
   breakfastUnitPrice: number;
+  segments?: PrivateOfferSegment[];
   totalAmount: number;
   depositPercent: number;
   depositAmount: number;
@@ -71,6 +91,22 @@ export interface PrivateBookingOffer {
   redeemedAt?: string | null;
   expiresAt: string;
   createdAt: string;
+}
+
+export interface CreatePrivateOfferSegmentInput {
+  accommodationId: number;
+  roomName: string;
+  checkIn: string;
+  checkOut: string;
+  adults?: number;
+  children?: number;
+  roomBaseNightly: number;
+  discountPercent?: number;
+  extraGuestNightly?: number;
+  extraAC?: boolean;
+  acNightlyPrice?: number;
+  breakfastCount?: number;
+  breakfastUnitPrice?: number;
 }
 
 export interface CreatePrivateOfferInput {
@@ -91,6 +127,7 @@ export interface CreatePrivateOfferInput {
   acNightlyPrice?: number;
   breakfastCount?: number;
   breakfastUnitPrice?: number;
+  segments?: CreatePrivateOfferSegmentInput[];
   depositPercent?: number;
   replacesOctorateId?: string | null;
   notes?: string;
@@ -172,6 +209,96 @@ export async function resolveLiveWebsiteNightlyPrice(
 }
 
 export function createPrivateOfferRecord(input: CreatePrivateOfferInput): PrivateBookingOffer {
+  const token = crypto.randomBytes(12).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(
+    now.getTime() + Number(input.expiresInDays ?? 14) * 24 * 60 * 60 * 1000
+  ).toISOString();
+  const depositPercent = Number(input.depositPercent ?? 30);
+
+  if (Array.isArray(input.segments) && input.segments.length >= 2) {
+    const normalizedSegments: PrivateOfferSegment[] = input.segments.map((seg) => {
+      const sStart = new Date(`${seg.checkIn.slice(0, 10)}T00:00:00Z`);
+      const sEnd = new Date(`${seg.checkOut.slice(0, 10)}T00:00:00Z`);
+      const sNights = Math.max(1, Math.ceil((sEnd.getTime() - sStart.getTime()) / (1000 * 60 * 60 * 24)));
+      const sRoomCfg = findPrivateOfferRoom(seg.accommodationId) || findPrivateOfferRoom(seg.roomName);
+      const sAdults = Math.max(1, Number(seg.adults ?? input.adults ?? 2));
+      const sChildren = Math.max(0, Number(seg.children ?? input.children ?? 0));
+      const sBaseNightly = Number(seg.roomBaseNightly);
+      const sDiscPct = Number(seg.discountPercent ?? input.discountPercent ?? 10);
+      const sDiscountedNightly = Math.round(sBaseNightly * (1 - sDiscPct / 100));
+      const sExtraGuestNightly = Math.max(0, Number(seg.extraGuestNightly ?? 0));
+      const sExtraAC = Boolean(seg.extraAC);
+      const sAcNightlyPrice = sExtraAC
+        ? Math.max(0, Number(seg.acNightlyPrice ?? sRoomCfg?.acNightlyPrice ?? 0))
+        : 0;
+      const sBreakfastCount = Math.max(0, Number(seg.breakfastCount ?? input.breakfastCount ?? 0));
+      const sBreakfastUnitPrice = Math.max(0, Number(seg.breakfastUnitPrice ?? input.breakfastUnitPrice ?? 150));
+      const sSubtotal =
+        sDiscountedNightly * sNights +
+        sExtraGuestNightly * sNights +
+        sBreakfastCount * sBreakfastUnitPrice * sNights +
+        (sExtraAC ? sAcNightlyPrice * sNights : 0);
+
+      return {
+        accommodationId: Number(seg.accommodationId),
+        roomName: String(seg.roomName).trim(),
+        checkIn: seg.checkIn.slice(0, 10),
+        checkOut: seg.checkOut.slice(0, 10),
+        nights: sNights,
+        adults: sAdults,
+        children: sChildren,
+        roomBaseNightly: sBaseNightly,
+        discountPercent: sDiscPct,
+        roomDiscountedNightly: sDiscountedNightly,
+        extraGuestNightly: sExtraGuestNightly,
+        extraAC: sExtraAC,
+        acNightlyPrice: sAcNightlyPrice,
+        breakfastCount: sBreakfastCount,
+        breakfastUnitPrice: sBreakfastUnitPrice,
+        subtotal: sSubtotal
+      };
+    });
+
+    const first = normalizedSegments[0];
+    const last = normalizedSegments[normalizedSegments.length - 1];
+    const totalNights = normalizedSegments.reduce((acc, s) => acc + s.nights, 0);
+    const totalAmount = normalizedSegments.reduce((acc, s) => acc + s.subtotal, 0);
+    const depositAmount = Math.round(totalAmount * (depositPercent / 100));
+    const combinedRoomName = normalizedSegments.map((s) => s.roomName).join(' + ');
+
+    return {
+      token,
+      guestName: String(input.guestName).trim(),
+      guestEmail: String(input.guestEmail).trim(),
+      guestPhone: String(input.guestPhone || '').trim(),
+      accommodationId: first.accommodationId,
+      roomName: combinedRoomName,
+      checkIn: first.checkIn,
+      checkOut: last.checkOut,
+      nights: totalNights,
+      adults: first.adults,
+      children: first.children,
+      roomBaseNightly: first.roomBaseNightly,
+      discountPercent: first.discountPercent,
+      roomDiscountedNightly: first.roomDiscountedNightly,
+      extraGuestNightly: first.extraGuestNightly || 0,
+      extraAC: normalizedSegments.some((s) => s.extraAC),
+      acNightlyPrice: first.acNightlyPrice || 0,
+      breakfastCount: first.breakfastCount,
+      breakfastUnitPrice: first.breakfastUnitPrice,
+      segments: normalizedSegments,
+      totalAmount,
+      depositPercent,
+      depositAmount,
+      replacesOctorateId: input.replacesOctorateId ? String(input.replacesOctorateId) : null,
+      notes: String(input.notes || ''),
+      status: 'active',
+      expiresAt,
+      createdAt: now.toISOString()
+    };
+  }
+
   const start = new Date(`${input.checkIn.slice(0, 10)}T00:00:00Z`);
   const end = new Date(`${input.checkOut.slice(0, 10)}T00:00:00Z`);
   const nights = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
@@ -205,14 +332,7 @@ export function createPrivateOfferRecord(input: CreatePrivateOfferInput): Privat
   const breakfastTotal = breakfastCount * breakfastUnitPrice * nights;
   const acTotal = extraAC ? acNightlyPrice * nights : 0;
   const totalAmount = roomTotal + extraGuestTotal + breakfastTotal + acTotal;
-  const depositPercent = Number(input.depositPercent ?? 30);
   const depositAmount = Math.round(totalAmount * (depositPercent / 100));
-
-  const token = crypto.randomBytes(12).toString('hex');
-  const now = new Date();
-  const expiresAt = new Date(
-    now.getTime() + Number(input.expiresInDays ?? 14) * 24 * 60 * 60 * 1000
-  ).toISOString();
 
   return {
     token,
@@ -502,45 +622,48 @@ export async function savePrivateOffer(
 ): Promise<{ ok: boolean; storage: 'table' | 'kv' }> {
   if (!supabase) throw new Error('Supabase client missing');
 
-  try {
-    const { error } = await supabase.from('private_booking_offers').upsert(
-      {
-        token: offer.token,
-        guest_name: offer.guestName,
-        guest_email: offer.guestEmail,
-        guest_phone: offer.guestPhone || '',
-        accommodation_id: offer.accommodationId,
-        room_name: offer.roomName,
-        check_in: offer.checkIn,
-        check_out: offer.checkOut,
-        nights: offer.nights,
-        adults: offer.adults,
-        children: offer.children,
-        room_base_nightly: offer.roomBaseNightly,
-        discount_percent: offer.discountPercent,
-        room_discounted_nightly: offer.roomDiscountedNightly,
-        breakfast_count: offer.breakfastCount,
-        breakfast_unit_price: offer.breakfastUnitPrice,
-        total_amount: offer.totalAmount,
-        deposit_percent: offer.depositPercent,
-        deposit_amount: offer.depositAmount,
-        replaces_octorate_id: offer.replacesOctorateId || null,
-        notes: offer.notes || '',
-        status: offer.status,
-        redeemed_session_id: offer.redeemedSessionId || null,
-        redeemed_at: offer.redeemedAt || null,
-        expires_at: offer.expiresAt,
-        created_at: offer.createdAt,
-        updated_at: new Date().toISOString()
-      },
-      { onConflict: 'token' }
-    );
+  // Split-stay offers store segments[] inside the KV JSON so no SQL column migration is required.
+  if (!offer.segments || offer.segments.length === 0) {
+    try {
+      const { error } = await supabase.from('private_booking_offers').upsert(
+        {
+          token: offer.token,
+          guest_name: offer.guestName,
+          guest_email: offer.guestEmail,
+          guest_phone: offer.guestPhone || '',
+          accommodation_id: offer.accommodationId,
+          room_name: offer.roomName,
+          check_in: offer.checkIn,
+          check_out: offer.checkOut,
+          nights: offer.nights,
+          adults: offer.adults,
+          children: offer.children,
+          room_base_nightly: offer.roomBaseNightly,
+          discount_percent: offer.discountPercent,
+          room_discounted_nightly: offer.roomDiscountedNightly,
+          breakfast_count: offer.breakfastCount,
+          breakfast_unit_price: offer.breakfastUnitPrice,
+          total_amount: offer.totalAmount,
+          deposit_percent: offer.depositPercent,
+          deposit_amount: offer.depositAmount,
+          replaces_octorate_id: offer.replacesOctorateId || null,
+          notes: offer.notes || '',
+          status: offer.status,
+          redeemed_session_id: offer.redeemedSessionId || null,
+          redeemed_at: offer.redeemedAt || null,
+          expires_at: offer.expiresAt,
+          created_at: offer.createdAt,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'token' }
+      );
 
-    if (!error) {
-      return { ok: true, storage: 'table' };
+      if (!error) {
+        return { ok: true, storage: 'table' };
+      }
+    } catch {
+      // Fallback to KV below
     }
-  } catch {
-    // Fallback to KV below
   }
 
   const { error: kvErr } = await supabase.from('telegram_config').upsert({

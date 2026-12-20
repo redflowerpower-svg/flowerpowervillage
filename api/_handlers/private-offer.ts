@@ -94,6 +94,7 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
         acNightlyPrice: offer.acNightlyPrice || 0,
         breakfastCount: offer.breakfastCount,
         breakfastUnitPrice: offer.breakfastUnitPrice,
+        segments: offer.segments && offer.segments.length > 0 ? offer.segments : undefined,
         totalAmount: offer.totalAmount,
         depositPercent: offer.depositPercent,
         depositAmount: offer.depositAmount,
@@ -145,6 +146,7 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
       acNightlyPrice,
       breakfastCount = 0,
       breakfastUnitPrice = 150,
+      segments,
       depositPercent = 30,
       replacesOctorateId = null,
       notes = "",
@@ -152,7 +154,8 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
       notifyTelegram = true
     } = body || {};
 
-    if (!guestName || !guestEmail || !accommodationId || !roomName || !checkIn || !checkOut || !roomBaseNightly) {
+    const hasSegments = Array.isArray(segments) && segments.length >= 2;
+    if (!guestName || !guestEmail || (!hasSegments && (!accommodationId || !roomName || !checkIn || !checkOut || !roomBaseNightly))) {
       return res.status(400).json({ error: "Missing required fields for private offer" });
     }
 
@@ -160,13 +163,13 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
       guestName,
       guestEmail,
       guestPhone,
-      accommodationId: Number(accommodationId),
-      roomName,
-      checkIn,
-      checkOut,
+      accommodationId: Number(accommodationId || (hasSegments ? segments[0].accommodationId : 0)),
+      roomName: roomName || (hasSegments ? segments[0].roomName : ""),
+      checkIn: checkIn || (hasSegments ? segments[0].checkIn : ""),
+      checkOut: checkOut || (hasSegments ? segments[segments.length - 1].checkOut : ""),
       adults: Number(adults),
       children: Number(children),
-      roomBaseNightly: Number(roomBaseNightly),
+      roomBaseNightly: Number(roomBaseNightly || (hasSegments ? segments[0].roomBaseNightly : 0)),
       discountPercent: Number(discountPercent),
       extraGuestNightly: extraGuestNightly !== undefined ? Number(extraGuestNightly) : undefined,
       useWebsiteExtraGuestFee: Boolean(useWebsiteExtraGuestFee),
@@ -174,6 +177,7 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
       acNightlyPrice: acNightlyPrice !== undefined ? Number(acNightlyPrice) : undefined,
       breakfastCount: Number(breakfastCount),
       breakfastUnitPrice: Number(breakfastUnitPrice),
+      segments: hasSegments ? segments : undefined,
       depositPercent: Number(depositPercent),
       replacesOctorateId: replacesOctorateId ? String(replacesOctorateId) : null,
       notes: String(notes || ""),
@@ -186,11 +190,14 @@ export async function handlePrivateOffer(req: VercelRequest, res: VercelResponse
     const url = `${origin}/village/offer/${offer.token}`;
 
     if (notifyTelegram !== false) {
+      const staySummary = offer.segments && offer.segments.length >= 2
+        ? offer.segments.map((s) => `🏡 <b>${s.roomName}</b> · ${s.checkIn} → ${s.checkOut} (${s.nights} notti)`).join("\n")
+        : `🏡 <b>${offer.roomName}</b> · ${offer.checkIn} → ${offer.checkOut} (${offer.nights} notti)`;
       await sendDepartmentTelegramMessage(
         "village",
         `🎟️ <b>Nuovo Link Prenotazione Privata Creato</b>\n` +
           `👤 <b>${offer.guestName}</b> (${offer.guestEmail})\n` +
-          `🏡 <b>${offer.roomName}</b> · ${offer.checkIn} → ${offer.checkOut} (${offer.nights} notti)\n` +
+          `${staySummary}\n` +
           `💰 Totale: <b>${offer.totalAmount.toLocaleString("en")} THB</b> · Deposito ${offer.depositPercent}%: <b>${offer.depositAmount.toLocaleString("en")} THB</b>\n` +
           `🔗 <a href="${url}">${url}</a>`,
         { topic: "BOOKING_EDITOR" }
