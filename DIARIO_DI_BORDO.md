@@ -3,6 +3,20 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [20/12/2026 - ORE 22:08] · ELIMINAZIONE LIVE DUPLICATI HUBITAT (`ROOM 2 2` & `ROOM 3 2`) + BLINDATURA ANTI-DUPLICATO 3 LIVELLI
+- **Cosa abbiamo fatto:**
+  1. 🧹 **Pulizia Live su Octorate Hubitat `619403`**: Rimossi i 2 specchi duplicati di *Ewa Krowicka* che generavano la riga rossa `Overbooking`:
+     - **Room 2 2** (`16–18 Gen 2027`): eliminato duplicato `#131048579` (`FPV-EWA-S1-M`, `DELETE HTTP 200`), mantenuto canonico `#131048696` (`MIRROR-131048577`) e risigillata Madre `293959` (`availability: 0, stopSells: true`).
+     - **Room 3 2** (`18–27 Gen 2027`): eliminato duplicato `#131048580` (`FPV-EWA-S2-M`, `DELETE HTTP 200`), mantenuto canonico `#131048695` (`MIRROR-131048578`) e risigillata Madre `293948` (`availability: 0, stopSells: true`).
+     - Riallineate le mappe Supabase `hubitat_mirror_res_131048577 → 131048696` e `hubitat_mirror_res_131048578 → 131048695`. Read-back live confermato: **0 gruppi duplicati** su tutte le 7 camere Hubitat e tutte le notti `16–27 Gen` a `avail=0, stopSells=true`.
+  2. 🔓 **Esenzione Tetto API per Lookup & Sigillo Mirror ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts#L59-L73))**: Aggiunti `hubitat-mirror:find-existing`, `hubitat-mirror:pre-alloc`, `hubitat-mirror:cancel-seal` e `jungle-mirror:find-existing` a `NEVER_BLOCK_CUSTOMER_CALLERS`, eliminando il blocco asimmetrico che faceva fallire la ricerca di doppioni lasciando invece passare la `create`.
+  3. 🛡️ **Fail-Closed & Lock Atomico In-Flight ([octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts))**: `findExistingHubitatMirrorsOnTarget` restituisce ora `lookupOk` (fail-closed se la ricerca fallisce); `verify-existing` ricrea solo su `HTTP 404` reale (mai su timeout/429/5xx); aggiunto lock atomico `hubitat_mirror_lock_<id>` (TTL stale 45s) per impedire creazioni duplicate in concorrenza.
+  4. 🧪 **Test Contrattuale Anti-Duplicato ([structures-and-mirror.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/structures-and-mirror.contract.test.ts))**: Aggiunto test di regressione su esenzioni API, `lookupOk`, `verify-existing` su 404 e lock in-flight.
+- **Verifica:** Read-back live Octorate (0 duplicati, `avail=0`), `security-audit.mjs` (0 secret), `npx tsc --noEmit` (0 errori), `npm run api:check` (OK) e `npm run test:booking` (`113/113` passati).
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [20/12/2026 - ORE 22:02] · FIX FALSO OVERBOOKING MIRROR HUBITAT (`MIRROR-131048577`) & DATE SPLIT-STAY
 - **Cosa abbiamo fatto:**
   1. 🛡️ **Pre-Allocazione Chiusa Anti-Overbooking Standby ([octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts))**: Aggiunto `prepareHubitatStandbyNightsForMirror` che imposta temporaneamente `availability: 1` mantenendo **attivi `stopSells`, `closed`, `closedArrival`, `closedDeparture`** sulla sola camera Madre in standby prima della `POST` di creazione (o della `PATCH` di estensione date). Così Octorate scala da `1 → 0` invece di `0 → -1`, eliminando il triangolo rosso di falso overbooking (come su `MIRROR-131048577` / *Room 2* su `619403`) senza mai aprire la camera alle OTA. In caso di fallimento della `POST`/`PATCH`, le notti vengono risigillate subito a `0`.

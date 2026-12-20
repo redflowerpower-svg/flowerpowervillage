@@ -224,7 +224,7 @@ async function findExistingHubitatMirrorsOnTarget(params: {
   channelRefer?: string;
   guestName?: string;
   supabaseAdmin?: any;
-}): Promise<{ canonicalId: string | null; canonicalIsNative: boolean; extraDuplicateMirrorIds: string[] }> {
+}): Promise<{ canonicalId: string | null; canonicalIsNative: boolean; extraDuplicateMirrorIds: string[]; lookupOk: boolean }> {
   const {
     accessToken,
     srcStruct,
@@ -248,6 +248,7 @@ async function findExistingHubitatMirrorsOnTarget(params: {
 
   const matches: Array<{ id: string; refer: string; isNative: boolean }> = [];
   const seenIds = new Set<string>();
+  let lookupOk = true;
 
   for (let page = 0; page < 3; page++) {
     const url = `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}?type=STAY&status=CONFIRMED&startDate=${startDate}&endDate=${endDate}&size=100&page=${page}`;
@@ -257,7 +258,10 @@ async function findExistingHubitatMirrorsOnTarget(params: {
       'hubitat-mirror:find-existing',
       supabaseAdmin
     ).catch(() => null);
-    if (!res || !res.ok) break;
+    if (!res || !res.ok) {
+      lookupOk = false;
+      break;
+    }
     const json: any = await res.json().catch(() => ({}));
     const rows: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
     if (rows.length === 0) break;
@@ -312,7 +316,7 @@ async function findExistingHubitatMirrorsOnTarget(params: {
   }
 
   if (matches.length === 0) {
-    return { canonicalId: null, canonicalIsNative: false, extraDuplicateMirrorIds: [] };
+    return { canonicalId: null, canonicalIsNative: false, extraDuplicateMirrorIds: [], lookupOk };
   }
 
   // Preferisce un eventuale booking nativo non-mirror, poi refer canonico MIRROR-<id>, poi ID numerico più basso
@@ -330,7 +334,8 @@ async function findExistingHubitatMirrorsOnTarget(params: {
   return {
     canonicalId: canonical.id,
     canonicalIsNative: canonical.isNative,
-    extraDuplicateMirrorIds
+    extraDuplicateMirrorIds,
+    lookupOk
   };
 }
 
@@ -548,7 +553,48 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
   const targetStructureId: HubitatSourceStructureId = srcStruct === '619403' ? '366879' : '619403';
   const isCancelled = status === 'CANCELLED' || status === 'CANCELED' || status === 'DELETED';
   const mapKey = `hubitat_mirror_res_${sourceReservationId}`;
+  const lockKey = `hubitat_mirror_lock_${sourceReservationId}`;
+  let lockAcquired = false;
 
+  if (supabaseAdmin && sourceReservationId && !isCancelled) {
+    const lockNowIso = new Date().toISOString();
+    const lockPayload = {
+      id: lockKey,
+      bot_token: String(Date.now()),
+      chat_id: targetStructureId,
+      updated_at: lockNowIso
+    };
+    const { error: lockErr } = await supabaseAdmin.from('telegram_config').insert(lockPayload);
+    if (!lockErr) {
+      lockAcquired = true;
+    } else {
+      const { data: existingLock } = await supabaseAdmin
+        .from('telegram_config')
+        .select('bot_token, updated_at')
+        .eq('id', lockKey)
+        .maybeSingle();
+      const lockTs = existingLock?.updated_at
+        ? Date.parse(String(existingLock.updated_at))
+        : Number(existingLock?.bot_token || 0);
+      const isFresh = Number.isFinite(lockTs) && Date.now() - lockTs < 45000;
+      if (isFresh) {
+        return { mirrored: false, action: 'skipped', targetStructureId, reason: 'Mirror already in flight (anti-duplicate lock)' };
+      }
+      await supabaseAdmin.from('telegram_config').delete().eq('id', lockKey);
+      const { error: retryErr } = await supabaseAdmin.from('telegram_config').insert({
+        id: lockKey,
+        bot_token: String(Date.now()),
+        chat_id: targetStructureId,
+        updated_at: new Date().toISOString()
+      });
+      if (retryErr) {
+        return { mirrored: false, action: 'skipped', targetStructureId, reason: 'Mirror already in flight (anti-duplicate lock)' };
+      }
+      lockAcquired = true;
+    }
+  }
+
+  try {
   let existingMirrorId: string | null = null;
   if (supabaseAdmin && sourceReservationId) {
     const { data: existing } = await supabaseAdmin
@@ -652,6 +698,15 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
       await cancelOldHubitatMirror(dupId, false);
     }
 
+    if (!recovered.lookupOk && !recovered.canonicalId && !isCancelled) {
+      return {
+        mirrored: false,
+        action: 'skipped',
+        targetStructureId,
+        reason: 'Target lookup failed (fail-closed anti-duplicate)'
+      };
+    }
+
     if (recovered.canonicalId) {
       if (isCancelled) {
         if (!recovered.canonicalIsNative) {
@@ -700,7 +755,17 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
       supabaseAdmin
     ).catch(() => null);
 
-    if (!exRes || !exRes.ok) {
+    if (!exRes || (exRes.status !== 404 && !exRes.ok)) {
+      return {
+        mirrored: false,
+        action: 'skipped',
+        targetStructureId,
+        targetReservationId: existingMirrorId,
+        reason: 'Failed to verify existing mirror (fail-closed anti-duplicate)'
+      };
+    }
+
+    if (exRes.status === 404) {
       if (supabaseAdmin) {
         await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, `hubitat_mirror_target_${existingMirrorId}`]);
       }
@@ -875,6 +940,11 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
     ]);
   }
   return { mirrored: true, action: 'created', targetStructureId, targetReservationId: newId || undefined };
+  } finally {
+    if (lockAcquired && supabaseAdmin && sourceReservationId) {
+      await supabaseAdmin.from('telegram_config').delete().eq('id', lockKey);
+    }
+  }
 }
 
 /**
