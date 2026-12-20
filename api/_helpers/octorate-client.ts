@@ -50,7 +50,7 @@ export async function postOctorateCalendarBulkWithRetry(
       await sleep(interBatchDelayMs);
     }
 
-    // 🧱 Muro Invalicabile Automazioni (20 call/giorno, 500 call/mese = €5,00) prima di ogni POST /calendar/bulk
+    // 🧱 Muro Invalicabile Automazioni (50 call/giorno, 1200 call/mese = €12,00) prima di ogni POST /calendar/bulk
     try {
       await assertWithinOctorateBudget(sbAdmin, callerLabel, 'critical');
     } catch (budgetErr) {

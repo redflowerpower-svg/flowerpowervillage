@@ -168,13 +168,13 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     assert.equal(nov29After?.minStay, 2);
   });
 
-  it("scala a minStay=1 l'ultima notte libera prima di una prenotazione (Room 2 & Room 3 27 gen) senza toccare la coda libera", () => {
+  it("mantiene minStay=2 su tutte le notti dei buchi di 2+ notti (Room 2 25-27 gen) e mette 1 solo sui buchi isolati da 1 notte (Room 3 27 gen)", () => {
     const bookings = [
-      // Room 2 (293959): occupata fino al 25 gen (check-out 25) e poi check-in 28 gen -> 25, 26, 27 libere
+      // Room 2 (293959): occupata fino al 25 gen (check-out 25) e poi check-in 28 gen -> buco di 3 notti (25, 26, 27)
       { product: "293959", status: "CONFIRMED", checkin: "2027-01-22", checkout: "2027-01-25" },
       { product: "293959", status: "CONFIRMED", checkin: "2027-01-28", checkout: "2027-01-31" },
-      // Room 3 (293948): occupata fino al 26 gen (check-out 26) e poi check-in 28 gen -> 26, 27 libere
-      { product: "293948", status: "CONFIRMED", checkin: "2027-01-20", checkout: "2027-01-26" },
+      // Room 3 (293948): occupata fino al 27 gen (check-out 27) e poi check-in 28 gen -> buco isolato di 1 notte (27 gen)
+      { product: "293948", status: "CONFIRMED", checkin: "2027-01-18", checkout: "2027-01-27" },
       { product: "293948", status: "CONFIRMED", checkin: "2027-01-28", checkout: "2027-01-31" },
     ];
 
@@ -184,21 +184,16 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     });
 
     const r2Updates = updates.filter((u) => u.roomTypeId === "293959");
-    const r2Main = r2Updates.find((u) => u.dateFrom === "2027-01-25" && u.dateTo === "2027-01-26");
-    const r2Last = r2Updates.find((u) => u.dateFrom === "2027-01-27" && u.dateTo === "2027-01-27");
+    const r2Gap = r2Updates.find((u) => u.dateFrom === "2027-01-25" && u.dateTo === "2027-01-27");
     const r2Tail = r2Updates.find((u) => u.dateFrom === "2027-01-31" && u.dateTo === "2027-02-05");
-    assert.equal(r2Main?.minStay, 2);
-    assert.equal(r2Last?.minStay, 1);
-    assert.ok(r2Last?.reason.includes("Gap-Fill"), "Room 2 27 gen deve risultare Gap-Fill");
+    assert.equal(r2Gap?.minStay, 2, "Tutte e 3 le notti del buco 25-27 gen devono restare a minStay=2");
     assert.equal(r2Tail?.minStay, 2);
 
     const r3Updates = updates.filter((u) => u.roomTypeId === "293948");
-    const r3First = r3Updates.find((u) => u.dateFrom === "2027-01-26" && u.dateTo === "2027-01-26");
-    const r3Last = r3Updates.find((u) => u.dateFrom === "2027-01-27" && u.dateTo === "2027-01-27");
+    const r3SoloGap = r3Updates.find((u) => u.dateFrom === "2027-01-27" && u.dateTo === "2027-01-27");
     const r3Tail = r3Updates.find((u) => u.dateFrom === "2027-01-31" && u.dateTo === "2027-02-05");
-    assert.equal(r3First?.minStay, 2);
-    assert.equal(r3Last?.minStay, 1);
-    assert.ok(r3Last?.reason.includes("Gap-Fill"), "Room 3 27 gen deve risultare Gap-Fill");
+    assert.equal(r3SoloGap?.minStay, 1, "Il buco isolato di 1 notte (27 gen) deve scendere a minStay=1");
+    assert.ok(r3SoloGap?.reason.includes("Gap-Fill"), "Room 3 27 gen deve risultare Gap-Fill");
     assert.equal(r3Tail?.minStay, 2);
   });
 

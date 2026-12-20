@@ -33,16 +33,16 @@ export class OctorateBudgetExceededError extends Error {
 }
 
 export const OCTORATE_COST_PER_CALL_EUR = 0.01;
-// Soglia avviso soft Telegram (NON bloccante): €0,25/giorno su tutte le chiamate totali
-export const DEFAULT_OCTORATE_DAILY_CALL_CAP = 25;
+// Soglia avviso soft Telegram (NON bloccante): €0,50/giorno su tutte le chiamate totali
+export const DEFAULT_OCTORATE_DAILY_CALL_CAP = 50;
 // Tetti di blocco sulle chiamate discrezionali non essenziali (bug/loop/bot)
-export const DEFAULT_OCTORATE_DISCRETIONARY_LOW_CAP = 8; // €0,08/giorno
-export const DEFAULT_OCTORATE_DISCRETIONARY_NORMAL_CAP = 15; // €0,15/giorno
-// 🧱 MURO INVALICABILE AUTOMAZIONI (garantisce budget <= €6,00/mese = 600 call/mese):
+export const DEFAULT_OCTORATE_DISCRETIONARY_LOW_CAP = 16; // €0,16/giorno
+export const DEFAULT_OCTORATE_DISCRETIONARY_NORMAL_CAP = 30; // €0,30/giorno
+// 🧱 MURO INVALICABILE AUTOMAZIONI (garantisce budget <= €12,00/mese = 1200 call/mese):
 // Blocca TUTTE le automazioni (Sentinel, Webhook, Bulk, MinStay, Reopen, Hard-Lock) oltre soglia,
 // lasciando SEMPRE attivi solo i clienti reali paganti (checkout + creazione prenotazione) e azioni manuali Admin.
-export const DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP = 25; // €0,25/giorno
-export const DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP = 600; // €6,00/mese
+export const DEFAULT_OCTORATE_AUTOMATION_DAILY_CAP = 50; // €0,50/giorno
+export const DEFAULT_OCTORATE_AUTOMATION_MONTHLY_CAP = 1200; // €12,00/mese
 export const OCTORATE_MONTHLY_CAP_EFFECTIVE_FROM = '2026-12-07';
 
 const NEVER_BLOCK_CUSTOMER_CALLERS = [
@@ -63,7 +63,11 @@ const NEVER_BLOCK_CUSTOMER_CALLERS = [
   'hubitat-mirror:update-patch',
   'hubitat-mirror:cancel',
   'hubitat-mirror:verify-existing',
-  'hubitat-mirror:reconcile'
+  'hubitat-mirror:reconcile',
+  'handleoctorateminstay',
+  'update-restriction',
+  'update-rateplan',
+  'update-prices'
 ];
 
 export function isCustomerOrManualOctorateCaller(caller: string): boolean {
