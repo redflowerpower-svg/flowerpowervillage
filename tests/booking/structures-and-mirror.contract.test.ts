@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import {
   ALL_OCTORATE_STRUCTURE_IDS,
@@ -209,5 +211,68 @@ describe("OTA Verification Email — Conteggio Neonati & Colazioni Paganti", () 
     assert.ok(content.text.includes("Confirmed Number of Guests: 2\n"));
     assert.ok(content.text.includes("Breakfast: INCLUDED for 2 guests\n"));
     assert.ok(content.text.includes("Any guest beyond 2 is NOT included"));
+  });
+});
+
+describe("Hubitat Mirror Anti-Overbooking & Split-Stay Primary Mirror Contract", () => {
+  it("pre-alloca availability: 1 chiusa sulla Madre standby prima di POST/PATCH e risigilla su fallimento", () => {
+    const mirrorSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_helpers/octorate-hubitat-mirror.ts"),
+      "utf8"
+    );
+
+    assert.ok(
+      mirrorSrc.includes("export async function prepareHubitatStandbyNightsForMirror("),
+      "Helper prepareHubitatStandbyNightsForMirror mancante"
+    );
+    assert.ok(
+      mirrorSrc.includes("availability: 1") &&
+        mirrorSrc.includes("stopSells: true") &&
+        mirrorSrc.includes("closed: true") &&
+        mirrorSrc.includes("closedArrival: true") &&
+        mirrorSrc.includes("closedDeparture: true"),
+      "La pre-allocazione standby deve mantenere stopSells e tutte le chiusure attive con availability: 1"
+    );
+
+    const createCallIdx = mirrorSrc.indexOf("await prepareStandbyNights(twin.key, checkInDate, checkOutDate);");
+    const postIdx = mirrorSrc.indexOf("'hubitat-mirror:create'");
+    assert.ok(createCallIdx > -1 && postIdx > createCallIdx, "prepareStandbyNights deve essere chiamata prima della POST di creazione");
+
+    const postFailIdx = mirrorSrc.indexOf("if (!res.ok) {", postIdx);
+    const resealOnFailIdx = mirrorSrc.indexOf("await resealStandbyNights(twin.key, checkInDate, checkOutDate);", postFailIdx);
+    assert.ok(
+      postFailIdx > -1 && resealOnFailIdx > postFailIdx,
+      "In caso di fallimento della POST, le notti standby devono essere risigillate"
+    );
+    assert.ok(
+      mirrorSrc.includes("if (exIn && checkInDate < exIn)") &&
+        mirrorSrc.includes("if (exOut && checkOutDate > exOut)"),
+      "La PATCH di estensione date deve pre-allocare le notti aggiunte"
+    );
+  });
+
+  it("passa i dati del primo segmento split-stay (non l'intero soggiorno) al mirroring in verify.ts", () => {
+    const verifySrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_handlers/verify.ts"),
+      "utf8"
+    );
+
+    const jungleBlockStart = verifySrc.indexOf("await mirrorReservationToStandby({");
+    const jungleBlockEnd = verifySrc.indexOf("});", jungleBlockStart);
+    assert.ok(jungleBlockStart > -1 && jungleBlockEnd > jungleBlockStart);
+    const jungleBlock = verifySrc.slice(jungleBlockStart, jungleBlockEnd);
+    assert.ok(jungleBlock.includes("checkIn: primaryCheckIn"));
+    assert.ok(jungleBlock.includes("checkOut: primaryCheckOut"));
+    assert.ok(jungleBlock.includes("totalGross: primaryRoomGross"));
+    assert.ok(jungleBlock.includes("origPrivateNotes: primaryNotes"));
+
+    const hubitatBlockStart = verifySrc.indexOf("await mirrorHubitatReservationToStandby({");
+    const hubitatBlockEnd = verifySrc.indexOf("});", hubitatBlockStart);
+    assert.ok(hubitatBlockStart > -1 && hubitatBlockEnd > hubitatBlockStart);
+    const hubitatBlock = verifySrc.slice(hubitatBlockStart, hubitatBlockEnd);
+    assert.ok(hubitatBlock.includes("checkInDate: primaryCheckIn"));
+    assert.ok(hubitatBlock.includes("checkOutDate: primaryCheckOut"));
+    assert.ok(hubitatBlock.includes("totalGross: primaryRoomGross"));
+    assert.ok(hubitatBlock.includes("origPrivateNotes: primaryNotes"));
   });
 });
