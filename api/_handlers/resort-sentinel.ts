@@ -1968,7 +1968,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
           `${standardOtaRolledBlocks > 0 ? ` (${standardOtaRolledBlocks} blocchi avanzati oggi)` : ''}`
         : `• Standard 7d High Season: <b>Bloccata (Sacro Graal · 26 Dic - 31 Mar)</b>`;
       const peakMinStayLine = standardOtaConfig.reducePeakMinStay5to3
-        ? `\n• Riduzione MinStay Peak: <b>ATTIVA (5 ➔ ${standardOtaConfig.reducedPeakMinStayNights} notti fino al ${standardOtaRanges.openUntilDate})</b>`
+        ? `\n• Riduzione MinStay Peak: <b>ATTIVA (${standardOtaConfig.reducedPeakMinStayNights} notti fino al ${standardOtaRanges.openUntilDate})</b>`
         : '';
 
       const okMsg = `🛡️ <b>FPV RESORT SENTINEL — REPORT DI CONFORMITÀ GLOBALE</b>\n\n` +

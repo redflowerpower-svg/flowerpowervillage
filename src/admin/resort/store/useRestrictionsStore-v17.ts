@@ -66,7 +66,7 @@ export const INITIAL_MIN_STAY_PERIODS: MinStayPeriod[] = [...(CANONICAL_MIN_STAY
 export interface RestrictionsState {
   plannedPeriods: Record<string, PlannedPeriod[]>;
   liveOctorateRestrictions: Record<string, PlannedPeriod[]>;
-  
+
   // Corsia Notti Minime (Min Stay)
   plannedMinStayPeriods: MinStayPeriod[];
   liveMinStayPeriods: MinStayPeriod[];
@@ -136,7 +136,8 @@ export interface RestrictionsStoreState extends RestrictionsState {
   cancelBulkSync: () => void;
   resetDefaultStore: () => void;
 }
-// Periodi di Default v13 con configurazione pulita per i blocchi Only Check-out
+
+// Periodi di Default v13 con configurazione pulita per i blocchi Only Check-out
 export const INITIAL_PLAN_PERIODS: Record<string, PlannedPeriod[]> = {
   be: [
     {
@@ -1034,7 +1035,7 @@ export const useRestrictionsStore = create<RestrictionsStoreState>()(
         try {
           for (const plan of REAL_OCTORATE_PLANS) {
             if (!get().isBulkSaving) break;
-            
+
             if ((get().disabledRatePlans || []).includes(plan.id)) {
               console.info(`[syncAllRatePlansToOctorate] Piano ${plan.name} (${plan.id}) disattivato dall'utente. Invio chiusura stagionale (Stop Sell)...`);
               const disabledClosePayload = {
@@ -1217,7 +1218,7 @@ export const useRestrictionsStore = create<RestrictionsStoreState>()(
         const { stagedTarget } = get();
         const target = stagedTarget || (get().testMode ? 'test' : 'prod');
         const isTestOnly = target === 'test';
-        
+
         const ok = await get().syncAllRatePlansToOctorate({ testOnly: isTestOnly });
         if (ok) {
           set({
@@ -1235,13 +1236,18 @@ export const useRestrictionsStore = create<RestrictionsStoreState>()(
       merge: (persistedState: any, currentState: RestrictionsStoreState) => {
         const p = persistedState as any;
         const isLiveVersion = p?._version === '2026_LIVE_MIRROR_V17';
+        const hasMinStay2N = p?._minStayCanonicalVersion === '2026_MINSTAY_2N';
         return {
           ...currentState,
           ...p,
           _version: '2026_LIVE_MIRROR_V17',
+          _minStayCanonicalVersion: '2026_MINSTAY_2N',
           plannedPeriods: (isLiveVersion && p?.plannedPeriods && typeof p.plannedPeriods === 'object')
             ? p.plannedPeriods
             : { ...INITIAL_PLAN_PERIODS },
+          plannedMinStayPeriods: (hasMinStay2N && Array.isArray(p?.plannedMinStayPeriods) && p.plannedMinStayPeriods.length > 0)
+            ? p.plannedMinStayPeriods
+            : [...INITIAL_MIN_STAY_PERIODS],
           liveOctorateRestrictionsMock: (p?.liveOctorateRestrictionsMock && typeof p.liveOctorateRestrictionsMock === 'object')
             ? p.liveOctorateRestrictionsMock
             : { ...INITIAL_LIVE_MOCK }

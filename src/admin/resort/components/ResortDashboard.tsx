@@ -2263,7 +2263,7 @@ export function ResortDashboard() {
                         SOGGIORNO MINIMO DINAMICO
                       </h3>
                       <p className="text-stone-400 text-[11px] font-medium">
-                        Calcolo automatico per coprire le bucature inferiori a 7 notti e regolare i soggiorni minimi in base all'occupazione.
+                        Baseline canonica a 2 notti su tutta la stagione con Gap-Fill automatico a 1 notte sui buchi isolati tra prenotazioni.
                       </p>
                     </div>
                   </div>

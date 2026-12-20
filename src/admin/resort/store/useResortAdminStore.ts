@@ -417,7 +417,7 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
   standardDaysTriggerLimit: 15,
   standardDaysOpenDuration: 10,
   standardReducePeakMinStay: false,
-  standardReducedPeakMinStayNights: 3,
+  standardReducedPeakMinStayNights: 2,
   standardProtectionCloudLoaded: false,
   standardProtectionCloudUpdatedAt: null,
   standardProtectionRunning: false,
@@ -448,7 +448,7 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
     set({ standardReducePeakMinStay: Boolean(enabled) });
   },
   setStandardReducedPeakMinStayNights: (nights: number) => {
-    set({ standardReducedPeakMinStayNights: Math.max(2, Math.min(5, Math.round(nights || 3))) });
+    set({ standardReducedPeakMinStayNights: Math.max(2, Math.min(5, Math.round(nights || 2))) });
   },
 
   loadStandardOtaConfigFromCloud: async () => {
@@ -466,7 +466,7 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
           standardDaysTriggerLimit: Number(cfg.openDays ?? 15),
           standardDaysOpenDuration: Number(cfg.onlyCheckOutDays ?? 10),
           standardReducePeakMinStay: Boolean(cfg.reducePeakMinStay5to3),
-          standardReducedPeakMinStayNights: Number(cfg.reducedPeakMinStayNights ?? 3),
+          standardReducedPeakMinStayNights: Number(cfg.reducedPeakMinStayNights ?? 2),
           standardProtectionCloudLoaded: true,
           standardProtectionCloudUpdatedAt: cfg.updatedAt || null
         });
@@ -540,11 +540,11 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
       if (applied.minStayBlocksSent > 0) {
         summaryParts.push(
           cfg.reducePeakMinStay5to3
-            ? `MinStay Peak ridotto 5➔${cfg.reducedPeakMinStayNights} notti (${applied.minStayBlocksSent} blocchi aggiornati).`
-            : `MinStay Peak ripristinato a 5 notti (${applied.minStayBlocksSent} blocchi aggiornati).`
+            ? `MinStay Peak impostato a ${cfg.reducedPeakMinStayNights} notti (${applied.minStayBlocksSent} blocchi aggiornati).`
+            : `MinStay Peak ripristinato alla baseline canonica di 2 notti (${applied.minStayBlocksSent} blocchi aggiornati).`
         );
       } else if (cfg.reducePeakMinStay5to3) {
-        summaryParts.push(`MinStay Peak 5➔${cfg.reducedPeakMinStayNights} notti attivo e già allineato.`);
+        summaryParts.push(`MinStay Peak (${cfg.reducedPeakMinStayNights} notti) attivo e già allineato.`);
       }
 
       set({
@@ -632,10 +632,10 @@ export const useResortAdminStore = create<ResortAdminState>((set, get) => ({
     get().setStandardDaysTriggerLimit(15);
     get().setStandardDaysOpenDuration(10);
     get().setStandardReducePeakMinStay(false);
-    get().setStandardReducedPeakMinStayNights(3);
+    get().setStandardReducedPeakMinStayNights(2);
     return {
       success: true,
-      message: '⏪ Default ripristinato (16-12-2026 ➔ 31-03-2027 · 15gg aperti + 10gg Only Check-Out · MinStay Peak 3 notti)'
+      message: '⏪ Default ripristinato (16-12-2026 ➔ 31-03-2027 · 15gg aperti + 10gg Only Check-Out · MinStay Peak 2 notti)'
     };
   },
 

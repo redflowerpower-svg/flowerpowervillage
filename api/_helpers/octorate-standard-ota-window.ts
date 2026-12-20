@@ -49,7 +49,7 @@ export const DEFAULT_STANDARD_OTA_CONFIG: StandardOtaWindowConfig = {
   openDays: 15,
   onlyCheckOutDays: 10,
   reducePeakMinStay5to3: false,
-  reducedPeakMinStayNights: 3
+  reducedPeakMinStayNights: 2
 };
 
 export interface IsoDateRange {

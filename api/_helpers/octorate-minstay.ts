@@ -22,8 +22,8 @@ import {
 // 🎯 SORGENTE DI VERITÀ: Timeline Min Stay configurata in Gestione Tariffe Derivate
 const WEBHOOK_MIN_STAY_TIMELINE = [
   { dateFrom: '2026-08-01', dateTo: '2026-12-15', minStay: 2 },
-  { dateFrom: '2026-12-16', dateTo: '2027-01-15', minStay: 3 },
-  { dateFrom: '2027-01-16', dateTo: '2027-03-31', minStay: 3 },
+  { dateFrom: '2026-12-16', dateTo: '2027-01-15', minStay: 2 },
+  { dateFrom: '2027-01-16', dateTo: '2027-03-31', minStay: 2 },
   { dateFrom: '2027-04-01', dateTo: '2027-10-31', minStay: 2 }
 ];
 
@@ -118,7 +118,7 @@ export function calculateServerDynamicMinStay(
   const peakOverrideEnd = peakOverrideToday
     ? addDaysISO(peakOverrideToday, Math.max(1, Math.round(peakMinStayOverride?.openDays || 15)))
     : '';
-  const peakReducedNights = Math.max(2, Math.min(5, Math.round(peakMinStayOverride?.reducedMinStay || 3)));
+  const peakReducedNights = Math.max(2, Math.min(5, Math.round(peakMinStayOverride?.reducedMinStay || 2)));
 
   function getEffectiveBaselineMinStay(dateStr: string): number {
     const base = getBaselineMinStay(dateStr);

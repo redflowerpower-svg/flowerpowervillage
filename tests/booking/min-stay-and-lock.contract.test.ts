@@ -22,7 +22,7 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     assert.equal(getCanonicalAccommodation({ roomName: "Red Bungalow - Special" })?.motherId, 293954);
   });
 
-  it("riduce il minStay sul gap di 2 notti in alta stagione (baseline=3) e ignora i MIRROR", () => {
+  it("riduce il minStay sul gap di 1 notte in alta stagione (baseline=2) e ignora i MIRROR", () => {
     const bookings = [
       {
         product: "293954", // Red Bungalow
@@ -33,16 +33,16 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
       {
         product: "293954",
         status: "CONFIRMED",
-        checkin: "2026-12-22",
+        checkin: "2026-12-21",
         checkout: "2026-12-27",
       },
-      // Prenotazione mirror su Red Bungalow fittizia nelle date del gap: deve essere ignorata
+      // Prenotazione mirror su Red Bungalow fittizia nella data del gap: deve essere ignorata
       {
         product: "293954",
         status: "CONFIRMED",
         refer: "MIRROR-999999",
         checkin: "2026-12-20",
-        checkout: "2026-12-22",
+        checkout: "2026-12-21",
       },
     ];
 
@@ -52,13 +52,13 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     });
 
     const redUpdates = updates.filter((u) => u.roomTypeId === "293954");
-    const gapUpdate = redUpdates.find((u) => u.dateFrom === "2026-12-20" && u.dateTo === "2026-12-21");
-    assert.ok(gapUpdate, "Deve generare aggiornamento per il gap 20-21 dicembre");
-    assert.equal(gapUpdate.minStay, 2);
+    const gapUpdate = redUpdates.find((u) => u.dateFrom === "2026-12-20" && u.dateTo === "2026-12-20");
+    assert.ok(gapUpdate, "Deve generare aggiornamento per il gap del 20 dicembre");
+    assert.equal(gapUpdate.minStay, 1);
 
     const occupiedUpdate = redUpdates.find((u) => u.dateFrom === "2026-12-16" && u.dateTo === "2026-12-19");
     assert.ok(occupiedUpdate, "Deve ripristinare il baseline sulle notti occupate");
-    assert.equal(occupiedUpdate.minStay, 3);
+    assert.equal(occupiedUpdate.minStay, 2);
   });
 
   it("non chiude falsamente un giorno se solo la Madre ha stopSells ma la BE è aperta", () => {
@@ -87,7 +87,7 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     assert.equal(redUpdates.length, 1);
     assert.equal(redUpdates[0].dateFrom, "2026-12-18");
     assert.equal(redUpdates[0].dateTo, "2026-12-22");
-    assert.equal(redUpdates[0].minStay, 3);
+    assert.equal(redUpdates[0].minStay, 2);
   });
 
   it("riapre le date liberate su villa gemella attiva, rispetta JVL occupata su Suite e ricalcola minStay=2 sul 29 nov", () => {
