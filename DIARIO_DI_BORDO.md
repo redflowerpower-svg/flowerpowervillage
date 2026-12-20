@@ -3,6 +3,34 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [20/12/2026 - ORE 21:50] · RADDOPPIO TETTI BUDGET API OCTORATE (`50/GIORNO`, `1200/MESE`)
+- **Cosa abbiamo fatto:**
+  1. 📈 **Raddoppio Limiti API Octorate ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts#L36-L46), [octorate-client.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-client.ts#L53))**: Raddoppiati tutti i limiti di chiamata: avviso giornaliero `25 → 50` (€0,50/gg), discrezionali low `8 → 16` e normal `15 → 30`, automazioni giornaliere `25 → 50` (€0,50/gg) e mensili `600 → 1200` (€12,00/mese). Il badge in Dashboard si aggiorna automaticamente leggendo `/api/octorate-usage`.
+- **Verifica:** `security-audit.mjs`, `npx tsc --noEmit`, `npm run api:check` e `npm run test:booking`.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
+### 📅 [20/12/2026 - ORE 21:20] · RIPRISTINO GAP-FILL PURO (`minStay=2` SU TUTTE LE NOTTI DEI BUCHI 2+, `1` SOLO SUI BUCHI ISOLATI DA 1 NOTTE)
+- **Cosa abbiamo fatto:**
+  1. 🔄 **Ripristino Regola Gap-Fill Pura ([octorate-minstay.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-minstay.ts), [octorateAdmin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/lib/octorateAdmin.ts))**: Rimossa la scalatura dell'ultima notte libera prima dei check-in (`remainingNights`) ripristinando `Math.min(gapDays, baseline)`. Mantenuti al 100% i fix dei **7 cloni Hubitat FPV (`971315–971327`)** e lo sblocco dei tasti manuali Admin in [octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts).
+  2. 🌐 **Ripristino Live su Octorate PMS (`366879` + Standby)**: Rieseguito [apply-minstay-2n-live.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/apply-minstay-2n-live.mjs) riportando a **`2`** tutte le notti finali dei buchi da 2+ notti e mantenendo **`1`** esclusivamente sui veri buchi isolati da 1 notte (es. *Room 3* `27 Gen`). Invalidata anche `octorate_cache_store` (`grid_master_v1`).
+  3. 🧪 **Aggiornamento Test Contrattuale ([min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts))**: Verificato `Room 2` `25–27 gen = 2` (tutte e 3 le notti) e `Room 3` `27 gen = 1` (buco isolato da 1 notte).
+- **Verifica:** Read-back live Octorate HTTP 200, `security-audit.mjs`, `npx tsc --noEmit`, `npm run api:check` e `npm run test:booking`.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
+### 📅 [20/12/2026 - ORE 21:14] · APPLICAZIONE LIVE OCTORATE `minStay = 2` & SCALATURA `1 NOTTE` + SBLOCCO AZIONI MANUALI ADMIN
+- **Cosa abbiamo fatto:**
+  1. 🔓 **Azioni Manuali Admin Esenti dal Tetto 25 Call/Giorno ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts#L65-L71))**: Aggiunti `handleoctorateminstay`, `update-restriction`, `update-rateplan` e `update-prices` a `NEVER_BLOCK_CUSTOMER_CALLERS`, così le modifiche manuali dalla dashboard Admin non vengono mai bloccate dal muro automatico di 25 call/giorno.
+  2. 🌐 **Sincronizzazione Live & Verifica Read-Back su Octorate PMS (`366879` + Standby `807324`/`619403`)**: Eseguito [apply-minstay-2n-live.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/apply-minstay-2n-live.mjs) su tutte le **18 camere** (`2026-12-20 .. 2027-10-31`, preservando i **9 Hard-Lock** e il **Keep-Alive Luglio 14 notti**): inviati **198 blocchi** su `366879` (**900 notti-camera** Madri + BE, 5/5 batch HTTP 200) e **93 blocchi** sulle gemelle standby (3/3 batch HTTP 200).
+  3. ✅ **Read-Back Live Confermato**: *Room 2* (`25–26 gen: 2`, `27 gen: 1`), *Room 3* (`27 gen: 1`, `7 feb: 2`, `8 feb: 1`), *Jungle Villa* & *Jungle Villa Left* (`21–22 gen: 2`, `23 gen: 1`), *Internal Room* (`21–22 dic: 2`, `23 dic: 1`), *Peace & Love Villa* (`17–18 gen: 2`, `19 gen: 1`).
+- **Verifica:** Read-back live Octorate HTTP 200, `security-audit.mjs`, `npx tsc --noEmit`, `npm run api:check` e `npm run test:booking`.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [20/12/2026 - ORE 18:05] · FIX CLONI HUBITAT FPV (`971315–971327`) & SCALATURA NOTTE FINALE `minStay=1`
 - **Cosa abbiamo fatto:**
   1. 🏠 **Inclusione 7 Cloni Hubitat Attivi su FPV `366879` ([octorate-catalog.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-catalog.ts), [update-rateplan-restrictions-bulk.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/update-rateplan-restrictions-bulk.ts), [resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts), [octorate.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts), [update-restriction.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/update-restriction.ts), [octorateAdmin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/lib/octorateAdmin.ts))**: Aggiunti `971315, 971317, 971319, 971321, 971323, 971325, 971327` (`Room 1–5`, `Lodge 1–2`) a `MOTHER_ACCOMMODATION_IDS.real` e collegato `getHubitatCompanionRateId` + `expandHubitatMinStayEntryWithStandbyKeepAlive` su tutti i percorsi di sincronizzazione MinStay (Sentinel, Dashboard, Corsia 0 e Webhook), rimuovendo anche lo skip che escludeva le 11 unità attive gemelle su FPV durante il controllo buchi odierni.

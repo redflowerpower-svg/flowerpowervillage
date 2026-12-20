@@ -517,7 +517,7 @@ export function calculateDynamicMinStay(
     // Costruisce la sequenza di gap da analizzare:
     // 1. Dalla data di inizio range (oggi) alla prima prenotazione (se non inizia oggi)
     // 2. Tra tutte le prenotazioni consecutive
-    const gaps: Array<{ start: string; end: string; boundedByOccupancy: boolean }> = [];
+    const gaps: Array<{ start: string; end: string }> = [];
 
     // 2. Unione degli intervalli sovrapposti o adiacenti (Interval Merging canonico)
     const mergedOccupied: Array<{ in: string; out: string }> = [];
@@ -538,17 +538,13 @@ export function calculateDynamicMinStay(
 
     if (mergedOccupied.length === 0) {
       // Stanza completamente libera per tutta la stagione: ripristina la baseline su tutto il range
-      gaps.push({ start: rangeStartStr, end: rangeEndExclusiveStr, boundedByOccupancy: false });
+      gaps.push({ start: rangeStartStr, end: rangeEndExclusiveStr });
     } else {
       // 1. Gap iniziale: da rangeStartStr al checkin del primo blocco occupato
       if (mergedOccupied[0].in > rangeStartStr) {
         const firstGapEnd = mergedOccupied[0].in > rangeEndExclusiveStr ? rangeEndExclusiveStr : mergedOccupied[0].in;
         if (rangeStartStr < firstGapEnd) {
-          gaps.push({
-            start: rangeStartStr,
-            end: firstGapEnd,
-            boundedByOccupancy: mergedOccupied[0].in <= rangeEndExclusiveStr
-          });
+          gaps.push({ start: rangeStartStr, end: firstGapEnd });
         }
       }
 
@@ -560,11 +556,7 @@ export function calculateDynamicMinStay(
           const effectiveStart = prevOut < rangeStartStr ? rangeStartStr : prevOut;
           const effectiveEnd = nextIn > rangeEndExclusiveStr ? rangeEndExclusiveStr : nextIn;
           if (effectiveStart < effectiveEnd) {
-            gaps.push({
-              start: effectiveStart,
-              end: effectiveEnd,
-              boundedByOccupancy: nextIn <= rangeEndExclusiveStr
-            });
+            gaps.push({ start: effectiveStart, end: effectiveEnd });
           }
         }
       }
@@ -574,7 +566,7 @@ export function calculateDynamicMinStay(
       if (lastOut <= rangeEndStr) {
         const effectiveStart = lastOut < rangeStartStr ? rangeStartStr : lastOut;
         if (effectiveStart < rangeEndExclusiveStr) {
-          gaps.push({ start: effectiveStart, end: rangeEndExclusiveStr, boundedByOccupancy: false });
+          gaps.push({ start: effectiveStart, end: rangeEndExclusiveStr });
         }
       }
     }
@@ -583,7 +575,7 @@ export function calculateDynamicMinStay(
       ? canonical.ids
       : [String(motherId || getMotherRatePlanId(roomName) || roomName)];
 
-    gaps.forEach(({ start: gapStart, end: gapEnd, boundedByOccupancy }) => {
+    gaps.forEach(({ start: gapStart, end: gapEnd }) => {
       const pParts = parseThailandDateParts(gapStart);
       const nParts = parseThailandDateParts(gapEnd);
 
@@ -593,22 +585,13 @@ export function calculateDynamicMinStay(
         const gapDays = Math.round((nextInTime - prevOutTime) / (1000 * 60 * 60 * 24));
 
         if (gapDays > 0) {
-          const computeTargetAt = (dateStr: string) => {
-            const baseline = getEffectiveBaselineMinStay(dateStr);
-            if (!boundedByOccupancy) return baseline;
-            const dParts = parseThailandDateParts(dateStr);
-            if (!dParts) return baseline;
-            const curTime = Date.UTC(dParts.year, dParts.month - 1, dParts.day);
-            const remainingNights = Math.round((nextInTime - curTime) / (1000 * 60 * 60 * 24));
-            return Math.min(remainingNights, baseline);
-          };
-
           let cur = gapStart;
           let blockStart = cur;
-          let blockMinStay = computeTargetAt(cur);
+          let blockMinStay = Math.min(gapDays, getEffectiveBaselineMinStay(cur));
 
           while (cur < gapEnd) {
-            const target = computeTargetAt(cur);
+            const baseline = getEffectiveBaselineMinStay(cur);
+            const target = Math.min(gapDays, baseline);
 
             if (target !== blockMinStay) {
               const curParts = parseThailandDateParts(cur);
@@ -624,8 +607,8 @@ export function calculateDynamicMinStay(
                   dateFrom: blockStart,
                   dateTo: blockEndInclusive,
                   minStay: blockMinStay,
-                  reason: blockMinStay < blockBase
-                    ? `Gap-Fill Dinamico (${blockMinStay}d): M=${blockMinStay}`
+                  reason: gapDays < blockBase
+                    ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
                     : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`
                 });
               });
@@ -654,8 +637,8 @@ export function calculateDynamicMinStay(
                 dateFrom: blockStart,
                 dateTo: lastDateInclusive,
                 minStay: blockMinStay,
-                reason: blockMinStay < blockBase
-                  ? `Gap-Fill Dinamico (${blockMinStay}d): M=${blockMinStay}`
+                reason: gapDays < blockBase
+                  ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
                   : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`
               });
             });
