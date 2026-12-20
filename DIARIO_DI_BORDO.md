@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [20/12/2026 - ORE 22:02] · FIX FALSO OVERBOOKING MIRROR HUBITAT (`MIRROR-131048577`) & DATE SPLIT-STAY
+- **Cosa abbiamo fatto:**
+  1. 🛡️ **Pre-Allocazione Chiusa Anti-Overbooking Standby ([octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts))**: Aggiunto `prepareHubitatStandbyNightsForMirror` che imposta temporaneamente `availability: 1` mantenendo **attivi `stopSells`, `closed`, `closedArrival`, `closedDeparture`** sulla sola camera Madre in standby prima della `POST` di creazione (o della `PATCH` di estensione date). Così Octorate scala da `1 → 0` invece di `0 → -1`, eliminando il triangolo rosso di falso overbooking (come su `MIRROR-131048577` / *Room 2* su `619403`) senza mai aprire la camera alle OTA. In caso di fallimento della `POST`/`PATCH`, le notti vengono risigillate subito a `0`.
+  2. 🔀 **Allineamento Segmento 1 Split-Stay nel Mirroring ([verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts#L593-L645))**: Corrette le chiamate a `mirrorReservationToStandby` e `mirrorHubitatReservationToStandby` per passare `primaryCheckIn`, `primaryCheckOut`, `primaryRoomGross` e `primaryNotes` invece delle date e dell'importo dell'intero soggiorno multi-camera.
+  3. 🧪 **Test Contrattuali di Regressione ([structures-and-mirror.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/structures-and-mirror.contract.test.ts))**: Aggiunti 2 test dedicati alla pre-allocazione standby chiusa e ai parametri split-stay in `verify.ts`.
+- **Verifica:** `npx tsc --noEmit` (0 errori), `npm run api:check` (OK) e `npm run test:booking` (`112/112` passati).
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**. *(Nota: la prenotazione `MIRROR-131048577` già esistente su Hubitat `619403` va ricreata o riportata manualmente da `-1` a `0` su Room 2 per `16–17 Gen 2027` per togliere il triangolo rosso residuo.)*
+
+---
+
 ### 📅 [20/12/2026 - ORE 21:50] · RADDOPPIO TETTI BUDGET API OCTORATE (`50/GIORNO`, `1200/MESE`)
 - **Cosa abbiamo fatto:**
   1. 📈 **Raddoppio Limiti API Octorate ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts#L36-L46), [octorate-client.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-client.ts#L53))**: Raddoppiati tutti i limiti di chiamata: avviso giornaliero `25 → 50` (€0,50/gg), discrezionali low `8 → 16` e normal `15 → 30`, automazioni giornaliere `25 → 50` (€0,50/gg) e mensili `600 → 1200` (€12,00/mese). Il badge in Dashboard si aggiorna automaticamente leggendo `/api/octorate-usage`.

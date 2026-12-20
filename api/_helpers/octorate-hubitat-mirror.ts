@@ -153,6 +153,59 @@ export async function sealHubitatRoomStandbyDates(params: {
   return { ok: res.lastStatus >= 200 && res.lastStatus < 300, syncedEntries: res.succeededItems };
 }
 
+/**
+ * Pre-alloca temporaneamente 1 unità CHIUSA (availability: 1, stopSells/closed/closedArrival/closedDeparture: true)
+ * sulla sola camera Madre della struttura Hubitat/FPV in standby prima di un POST o PATCH estensivo del mirror.
+ * In questo modo Octorate scala da 1 -> 0 invece di 0 -> -1 (evitando falsi overbooking con triangolo rosso)
+ * senza mai esporre la camera alle OTA durante la finestra di ~300ms.
+ */
+export async function prepareHubitatStandbyNightsForMirror(params: {
+  accessToken: string;
+  standbyStructureId: HubitatSourceStructureId;
+  twinKey: HubitatTwinRoom['key'];
+  dateFrom: string;
+  dateTo: string;
+  supabaseAdmin?: any;
+}): Promise<{ ok: boolean; syncedEntries: number }> {
+  const { accessToken, standbyStructureId, twinKey, dateFrom, dateTo, supabaseAdmin } = params;
+  if (!accessToken || !dateFrom || !dateTo || dateFrom > dateTo) {
+    return { ok: true, syncedEntries: 0 };
+  }
+
+  const room = HUBITAT_TWIN_ROOMS.find(r => r.key === twinKey);
+  if (!room) {
+    return { ok: true, syncedEntries: 0 };
+  }
+
+  const motherId = standbyStructureId === '619403' ? room.hubitatMotherId : room.fpvMotherId;
+  const bulkItems = [
+    {
+      room: motherId,
+      dateFrom,
+      dateTo,
+      values: {
+        availability: 1,
+        stopSells: true,
+        closed: true,
+        closedArrival: true,
+        closedDeparture: true
+      }
+    }
+  ];
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json'
+  };
+
+  const res = await postOctorateCalendarBulkWithRetry(headers, [bulkItems], {
+    logPrefix: '[HUBITAT-MIRROR:PRE-ALLOC]',
+    supabaseAdmin
+  });
+  return { ok: res.lastStatus >= 200 && res.lastStatus < 300, syncedEntries: res.succeededItems };
+}
+
 function normalizeGuestNameForMatch(name: string | null | undefined): string {
   return String(name || '')
     .toLowerCase()
@@ -566,6 +619,21 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
     }
   };
 
+  const prepareStandbyNights = async (roomKey: HubitatTwinRoom['key'], fromDate: string, toDateExclusive: string) => {
+    if (targetStructureId === activeSource || !fromDate || !toDateExclusive) return;
+    const lastNight = addDaysToIsoDate(toDateExclusive, -1);
+    if (fromDate <= lastNight) {
+      await prepareHubitatStandbyNightsForMirror({
+        accessToken,
+        standbyStructureId: targetStructureId,
+        twinKey: roomKey,
+        dateFrom: fromDate,
+        dateTo: lastNight,
+        supabaseAdmin
+      }).catch(err => console.warn('[HUBITAT MIRROR] Pre-alloc warning:', err));
+    }
+  };
+
   if (!existingMirrorId && sourceReservationId && checkInDate && checkOutDate) {
     const recovered = await findExistingHubitatMirrorsOnTarget({
       accessToken,
@@ -668,6 +736,18 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
         }
 
         if (sameRoom) {
+          const extendedRanges: Array<[string, string]> = [];
+          if (exIn && checkInDate < exIn) {
+            const prepEnd = exIn < checkOutDate ? exIn : checkOutDate;
+            extendedRanges.push([checkInDate, prepEnd]);
+            await prepareStandbyNights(twin.key, checkInDate, prepEnd);
+          }
+          if (exOut && checkOutDate > exOut) {
+            const appStart = checkInDate > exOut ? checkInDate : exOut;
+            extendedRanges.push([appStart, checkOutDate]);
+            await prepareStandbyNights(twin.key, appStart, checkOutDate);
+          }
+
           const patchPayload: any = {
             checkin: `${checkInDate}T14:00:00Z`,
             checkout: `${checkOutDate}T12:00:00Z`,
@@ -710,6 +790,10 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
               await resealStandbyNights(twin.key, checkOutDate, exOut);
             }
             return { mirrored: true, action: 'updated', targetStructureId, targetReservationId: existingMirrorId };
+          }
+
+          for (const [rStart, rEnd] of extendedRanges) {
+            await resealStandbyNights(twin.key, rStart, rEnd);
           }
         }
 
@@ -760,6 +844,8 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
     totalInfants: expectedInfants
   });
 
+  await prepareStandbyNights(twin.key, checkInDate, checkOutDate);
+
   let res = await hubitatMirrorFetch(
     `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}`,
     { method: 'POST', headers: authHeaders, body: JSON.stringify(buildCreatePayload(targetProductId, targetRatePlanId)) },
@@ -776,6 +862,7 @@ export async function mirrorHubitatReservationToStandby(params: HubitatMirrorPar
     );
   }
   if (!res.ok) {
+    await resealStandbyNights(twin.key, checkInDate, checkOutDate);
     const errText = await res.text().catch(() => '');
     return { mirrored: false, action: 'skipped', targetStructureId, reason: `HTTP ${res.status}: ${errText.slice(0, 180)}` };
   }
