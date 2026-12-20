@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [20/12/2026 - ORE 18:05] · FIX CLONI HUBITAT FPV (`971315–971327`) & SCALATURA NOTTE FINALE `minStay=1`
+- **Cosa abbiamo fatto:**
+  1. 🏠 **Inclusione 7 Cloni Hubitat Attivi su FPV `366879` ([octorate-catalog.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-catalog.ts), [update-rateplan-restrictions-bulk.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/update-rateplan-restrictions-bulk.ts), [resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts), [octorate.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate.ts), [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts), [update-restriction.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/update-restriction.ts), [octorateAdmin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/lib/octorateAdmin.ts))**: Aggiunti `971315, 971317, 971319, 971321, 971323, 971325, 971327` (`Room 1–5`, `Lodge 1–2`) a `MOTHER_ACCOMMODATION_IDS.real` e collegato `getHubitatCompanionRateId` + `expandHubitatMinStayEntryWithStandbyKeepAlive` su tutti i percorsi di sincronizzazione MinStay (Sentinel, Dashboard, Corsia 0 e Webhook), rimuovendo anche lo skip che escludeva le 11 unità attive gemelle su FPV durante il controllo buchi odierni.
+  2. 📉 **Scalatura Automatica Ultima Notte Prima di Occupazione ([octorate-minstay.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-minstay.ts), [octorateAdmin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/lib/octorateAdmin.ts))**: Introdotto `boundedByOccupancy` e calcolo giorno per giorno delle notti residue (`Math.min(remainingNights, baseline)`) così l'ultima notte libera prima di una prenotazione (es. `27 Gen` su *Room 2* e *Room 3*) scende automaticamente a `minStay = 1` senza toccare la coda libera a fine stagione.
+  3. 🧪 **Nuovi Test di Regressione ([min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts))**: Aggiunti 2 test dedicati alla scalatura `27 Gen → minStay=1` su *Room 2 / Room 3* e alla copertura dei 7 cloni Hubitat FPV.
+- **Verifica:** `security-audit.mjs`, `npx tsc --noEmit`, `npm run api:check` e `npm run test:booking`.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [20/12/2026 - ORE 17:55] · SUPPORTO PRENOTAZIONI DOPPIE (SPLIT-STAY) SU OFFERTE PRIVATE
 - **Cosa abbiamo fatto:**
   1. 🔀 **Offerte Private Split-Stay ([private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts), [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts))**: Estese le offerte private con supporto opzionale `segments[]` (retrocompatibile al 100%) per soggiorni divisi su più camere con un unico link e un unico acconto.

@@ -18,7 +18,10 @@ import {
   JungleSourceStructureId
 } from "../_helpers/octorate-jungle-mirror.js";
 import {
+  expandHubitatMinStayEntryWithStandbyKeepAlive,
   getActiveHubitatSource,
+  getHubitatCompanionRateId,
+  getHubitatTwinPairByRateId,
   HUBITAT_TWIN_ROOMS,
   HUBITAT_RATE_PAIRS,
   HubitatSourceStructureId,
@@ -777,6 +780,12 @@ export async function handleOctorateMinStay(req: VercelRequest, res: VercelRespo
     }
 
     const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+    const activeHubitatSource = await getActiveHubitatSource(supabaseAdmin);
+    const expandRoomSegments = (roomId: number, df: string, dt: string, ms: number) =>
+      getHubitatTwinPairByRateId(roomId)
+        ? expandHubitatMinStayEntryWithStandbyKeepAlive(roomId, df, dt, ms, activeHubitatSource)
+        : expandMinStayEntryWithStandbyKeepAlive(roomId, df, dt, ms, activeJungleSource);
+
     const roomsPayloadMap = new Map<string, any>();
     for (const item of updateItems) {
       const primaryRoom = Number(item.roomTypeId || item.motherId || item.id || item.octorateId || item.room);
@@ -784,13 +793,13 @@ export async function handleOctorateMinStay(req: VercelRequest, res: VercelRespo
       const dt = item.dateTo || item.to_date || item.endDate;
       const ms = Number(item.minStay || item.min_stay || item.minimumStay || 2);
 
-      for (const seg of expandMinStayEntryWithStandbyKeepAlive(primaryRoom, df, dt, ms, activeJungleSource)) {
+      for (const seg of expandRoomSegments(primaryRoom, df, dt, ms)) {
         roomsPayloadMap.set(`${seg.room}_${seg.dateFrom}_${seg.dateTo}`, seg);
       }
 
-      const companionId = getCompanionRateId(primaryRoom);
+      const companionId = getCompanionRateId(primaryRoom) || getHubitatCompanionRateId(primaryRoom);
       if (companionId) {
-        for (const seg of expandMinStayEntryWithStandbyKeepAlive(companionId, df, dt, ms, activeJungleSource)) {
+        for (const seg of expandRoomSegments(companionId, df, dt, ms)) {
           roomsPayloadMap.set(`${seg.room}_${seg.dateFrom}_${seg.dateTo}`, seg);
         }
       }

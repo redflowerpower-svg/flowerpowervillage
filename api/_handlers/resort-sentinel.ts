@@ -228,7 +228,9 @@ export async function applyStandardOtaConfigLive(
       const seenKey = new Set<string>();
       const pushExpanded = (roomId: number, dateFrom: string, dateTo: string, minStay: number) => {
         if (calDayMapById.size > 0 && !calDayMapById.has(roomId)) return;
-        const segs = expandMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, minStay, activeJungleSource);
+        const segs = getHubitatTwinPairByRateId(roomId)
+          ? expandHubitatMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, minStay, activeHubitatSourcePeak)
+          : expandMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, minStay, activeJungleSource);
         for (const seg of segs) {
           if (
             isDateLockedForRoom(closedLocks, seg.room, seg.dateFrom) &&
@@ -261,7 +263,7 @@ export async function applyStandardOtaConfigLive(
         const primaryId = Number(u.roomTypeId);
         const ms = Number(u.minStay);
         pushExpanded(primaryId, u.dateFrom, u.dateTo, ms);
-        const companionId = getCompanionRateId(primaryId);
+        const companionId = getCompanionRateId(primaryId) || getHubitatCompanionRateId(primaryId);
         if (companionId) pushExpanded(companionId, u.dateFrom, u.dateTo, ms);
       }
 
@@ -1372,23 +1374,15 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     for (const u of gapReductions) {
       if (!(u.dateFrom <= todayStr && u.dateTo >= todayStr)) continue;
 
-      const targetRateId = Number(u.roomTypeId);
+      const rawRateId = Number(u.roomTypeId);
+      const twinPair = getJungleTwinPairByRateId(rawRateId);
+      const hubPair = getHubitatTwinPairByRateId(rawRateId);
+      const targetRateId = twinPair
+        ? (activeJungleSource === '366879' ? twinPair.fpvId : twinPair.jungleId)
+        : hubPair
+          ? (activeHubitatSource === '366879' ? hubPair.fpvId : hubPair.hubitatId)
+          : rawRateId;
       if (isDateLockedForRoom(closedLocks, targetRateId, todayStr)) continue;
-      const twinPair = getJungleTwinPairByRateId(targetRateId);
-      const isStandbyTwin = Boolean(
-        twinPair &&
-        ((activeJungleSource === '807324' && twinPair.fpvId === targetRateId) ||
-          (activeJungleSource === '366879' && twinPair.jungleId === targetRateId))
-      );
-      if (isStandbyTwin) continue;
-
-      const hubPair = getHubitatTwinPairByRateId(targetRateId);
-      const isStandbyHub = Boolean(
-        hubPair &&
-        ((activeHubitatSource === '619403' && hubPair.fpvId === targetRateId) ||
-          (activeHubitatSource === '366879' && hubPair.hubitatId === targetRateId))
-      );
-      if (isStandbyHub) continue;
 
       const companionRateId = getCompanionRateId(targetRateId) || getHubitatCompanionRateId(targetRateId);
       const liveAudited = motherRoomsAudited.find(
@@ -1517,7 +1511,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
       const primaryId = Number(u.roomTypeId);
       const minStayNum = Number(u.minStay);
       collectExpandedSegment(primaryId, u.dateFrom, u.dateTo, minStayNum, u.accommodationName);
-      const companionId = getCompanionRateId(primaryId);
+      const companionId = getCompanionRateId(primaryId) || getHubitatCompanionRateId(primaryId);
       if (companionId) {
         collectExpandedSegment(companionId, u.dateFrom, u.dateTo, minStayNum, u.accommodationName);
       }

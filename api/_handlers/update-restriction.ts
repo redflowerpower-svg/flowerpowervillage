@@ -26,7 +26,15 @@ export {
   TEST_PRODUCT_IDS,
   MOTHER_ACCOMMODATION_IDS
 };
-import { getActiveJungleSource } from "../_helpers/octorate-jungle-mirror.js";
+import {
+  expandMinStayEntryWithStandbyKeepAlive,
+  getActiveJungleSource
+} from "../_helpers/octorate-jungle-mirror.js";
+import {
+  expandHubitatMinStayEntryWithStandbyKeepAlive,
+  getActiveHubitatSource,
+  getHubitatTwinPairByRateId
+} from "../_helpers/octorate-hubitat-mirror.js";
 import { postOctorateCalendarBulkWithRetry } from "../_helpers/octorate-client.js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
@@ -123,6 +131,7 @@ export async function handleUpdateRestriction(req: VercelRequest, res: VercelRes
       const rateIdReal = Number(targetRateIdNum || (planKey ? REAL_PRODUCT_IDS[planKey] : 0));
 
       const activeJungleSource = await getActiveJungleSource(supabaseAdmin);
+      const activeHubitatSource = await getActiveHubitatSource(supabaseAdmin);
 
       // 🌙 NOTTI MINIME (MinStay): Vengono scritte ESCLUSIVAMENTE sulle Camere Madri di Livello 0 (Alloggio Padre)
       // Octorate calcola ed eredita automaticamente il minstay a cascata su tutte le tariffe derivate (BE, 7d, 14d, Airbnb, ecc.)
@@ -200,14 +209,24 @@ export async function handleUpdateRestriction(req: VercelRequest, res: VercelRes
         } else if (strategy === 'minstay' || (minStayNum !== null && minStayNum > 0)) {
           // 🌙 GESTIONE NOTTI MINIME (MIN STAY) SULLA TARIFFA MADRE
           // NOTA: Octorate /calendar/bulk richiede TASSATIVAMENTE il campo in tutto minuscolo "minstay"
-          bulkPayload.push({
-            room: roomId,
-            dateFrom,
-            dateTo,
-            values: {
-              minstay: minStayNum || 1
+          const targetMinStay = minStayNum || 1;
+          if (!testOnly) {
+            const segments = getHubitatTwinPairByRateId(roomId)
+              ? expandHubitatMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, targetMinStay, activeHubitatSource)
+              : expandMinStayEntryWithStandbyKeepAlive(roomId, dateFrom, dateTo, targetMinStay, activeJungleSource);
+            for (const seg of segments) {
+              bulkPayload.push(seg);
             }
-          });
+          } else {
+            bulkPayload.push({
+              room: roomId,
+              dateFrom,
+              dateTo,
+              values: {
+                minstay: targetMinStay
+              }
+            });
+          }
         } else {
           // 🎯 AGGIORNAMENTO SPECIFICO PERIODO (da dateFrom a dateTo)
           if (strategy === 'stopsell' || stopSell) {
