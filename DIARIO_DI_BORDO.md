@@ -3,6 +3,25 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [20/12/2026 - ORE 14:58] · ALLINEAMENTO COMPLETO DASHBOARD RESORT AL MINIMO 2 NOTTI
+- **Cosa abbiamo fatto:**
+  1. 🖥️ **Testi & Badge Dashboard ([StandardRatesProtectionSection.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/StandardRatesProtectionSection.tsx), [ResortDashboard.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/ResortDashboard.tsx))**: Sostituiti tutti i riferimenti obsoleti `5 notti` / `5➔3n` / `3 notti` con la nuova baseline canonica a **2 notti** su tutta la stagione (incluso Peak `16 Dic – 15 Gen`) e Gap-Fill automatico a 1 notte.
+  2. ⚙️ **Default Store, Helper & Report Sentinel ([useResortAdminStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/store/useResortAdminStore.ts), [octorateAdmin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/lib/octorateAdmin.ts), [octorate-minstay.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-minstay.ts), [octorate-standard-ota-window.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-standard-ota-window.ts), [resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts))**: Portato a `2` il valore predefinito di `reducedPeakMinStayNights` / `standardReducedPeakMinStayNights`, aggiornati i messaggi di stato e di ripristino default e rimosso il `5 ➔` fisso dal report Telegram Sentinel.
+- **Verifica:** `npm run test:booking`, `npm run api:check` e `npx tsc --noEmit`.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
+### 📅 [20/12/2026 - ORE 14:45] · RIDUZIONE MINIMO NOTTI CANONICO DEL CALENDARIO A 2 NOTTI
+- **Cosa abbiamo fatto:**
+  1. 🗓️ **Timeline Canonica MinStay Backend & Frontend ([octorate-minstay.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-minstay.ts), [min_stay_canonical_timeline.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/config/min_stay_canonical_timeline.json))**: Ridotto il soggiorno minimo canonico da 3 a 2 notti anche per i periodi Peak (`2026-12-16` → `2027-01-15`) e Alta Stagione Invernale (`2027-01-16` → `2027-03-31`), portando tutta la stagione a 2 notti base con gap-fill da 1 notte preservato.
+  2. 🔄 **Aggiornamento Cache Store & Concierge AI ([useRestrictionsStore-v17.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/store/useRestrictionsStore-v17.ts), [useRestrictionsStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/store/useRestrictionsStore.ts), [ai-booking-concierge.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/ai-booking-concierge.ts))**: Introdotto il flag `_minStayCanonicalVersion: '2026_MINSTAY_2N'` nel merge persistito per aggiornare `plannedMinStayPeriods` ai nuovi valori a 2 notti senza azzerare `plannedPeriods`, e allineato il testo stagionale dell'AI Booking Concierge.
+  3. 🧪 **Aggiornamento Test Contrattuali Booking ([min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts), [standard-ota-window.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/standard-ota-window.contract.test.ts))**: Aggiornate le asserzioni di baseline Alta Stagione/Peak a 2 notti e verifica gap-fill a 1 notte.
+- **Verifica:** `npm run test:booking`, `npm run api:check` e `npm run typecheck`.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [18/12/2026 - ORE 17:58] · VERIFICA AUTOMATICA INCASSO OMISE SU TELEGRAM + PULSANTE MANAGER
 - **Cosa abbiamo fatto:**
   1. 🏦 **Verifica Live Omise Gateway ([_helpers/omise.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/omise.ts))**: Aggiunti `verifyOmiseOrderPayment`, `formatOmiseVerificationFromCharge`, `listRecentOmiseCharges` e `isOmisePizzaOrder` per interrogare `api.omise.co` in automatico su ogni ordine Omise, verificando `livemode`, `paid === true`, `status === 'successful'`, importo esatto, netto accreditato, commissione, rimborsi e orario Thai.

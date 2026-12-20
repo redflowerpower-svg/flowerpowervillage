@@ -8,17 +8,17 @@
   },
   {
     "id": "ms_p2",
-    "name": "Natale & Capodanno Peak (3 Notti)",
+    "name": "Natale & Capodanno Peak (2 Notti)",
     "dateFrom": "2026-12-16",
     "dateTo": "2027-01-15",
-    "minStay": 3
+    "minStay": 2
   },
   {
     "id": "ms_p3",
-    "name": "Alta Stagione Invernale (3 Notti)",
+    "name": "Alta Stagione Invernale (2 Notti)",
     "dateFrom": "2027-01-16",
     "dateTo": "2027-03-31",
-    "minStay": 3
+    "minStay": 2
   },
   {
     "id": "ms_p4",

@@ -1303,13 +1303,18 @@ export const useRestrictionsStore = create<RestrictionsStoreState>()(
       merge: (persistedState: any, currentState: RestrictionsStoreState) => {
         const p = persistedState as any;
         const isLiveVersion = p?._version === '2026_LIVE_MIRROR_V17';
+        const hasMinStay2N = p?._minStayCanonicalVersion === '2026_MINSTAY_2N';
         return {
           ...currentState,
           ...p,
           _version: '2026_LIVE_MIRROR_V17',
+          _minStayCanonicalVersion: '2026_MINSTAY_2N',
           plannedPeriods: (isLiveVersion && p?.plannedPeriods && typeof p.plannedPeriods === 'object')
             ? p.plannedPeriods
             : { ...INITIAL_PLAN_PERIODS },
+          plannedMinStayPeriods: (hasMinStay2N && Array.isArray(p?.plannedMinStayPeriods) && p.plannedMinStayPeriods.length > 0)
+            ? p.plannedMinStayPeriods
+            : [...INITIAL_MIN_STAY_PERIODS],
           liveOctorateRestrictionsMock: (p?.liveOctorateRestrictionsMock && typeof p.liveOctorateRestrictionsMock === 'object')
             ? p.liveOctorateRestrictionsMock
             : { ...INITIAL_LIVE_MOCK }

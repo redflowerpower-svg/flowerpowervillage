@@ -402,11 +402,9 @@ export const StandardRatesProtectionSection: React.FC<StandardRatesProtectionSec
                     RIDUZIONE MINIMO NOTTI PEAK (TARIFFA MADRE · 16 DIC – 15 GEN)
                   </h4>
                   <p className="text-[11px] text-stone-400 mt-0.5 leading-relaxed">
-                    Abbassa il soggiorno minimo da <strong>5</strong> a{' '}
+                    Baseline canonica attuale: <strong>2 notti</strong> su tutta la stagione (incluso Peak 16 Dic – 15 Gen). Se attivata, imposta un tetto di{' '}
                     <strong className="text-violet-300">{standardReducedPeakMinStayNights} notti</strong> sulla
-                    Tariffa Madre <strong>solo dentro i {standardDaysTriggerLimit} giorni aperti</strong>. I{' '}
-                    {standardDaysOpenDuration} giorni successivi Only Check-Out restano protetti a{' '}
-                    <strong>5 notti</strong> e il Gap-Fill per buchi da 1–2 notti rimane sempre attivo.
+                    Tariffa Madre <strong>solo dentro i {standardDaysTriggerLimit} giorni aperti</strong>; il Gap-Fill automatico per buchi isolati da 1 notte rimane sempre attivo.
                   </p>
                 </div>
               </div>
@@ -425,7 +423,7 @@ export const StandardRatesProtectionSection: React.FC<StandardRatesProtectionSec
                     min={2}
                     max={5}
                     value={standardReducedPeakMinStayNights}
-                    onChange={(e) => setStandardReducedPeakMinStayNights(parseInt(e.target.value, 10) || 3)}
+                    onChange={(e) => setStandardReducedPeakMinStayNights(parseInt(e.target.value, 10) || 2)}
                     className="bg-transparent text-white text-xs font-mono font-black w-10 text-center focus:outline-none"
                   />
                 </div>
@@ -489,14 +487,14 @@ export const StandardRatesProtectionSection: React.FC<StandardRatesProtectionSec
 
               <div className="p-2.5 rounded-xl bg-violet-950/30 border border-violet-500/30">
                 <div className="text-[10px] font-black uppercase text-violet-400">
-                  🟣 MinStay Madre (5➔{standardReducedPeakMinStayNights}n)
+                  🟣 MinStay Madre (2n · Peak {standardReducedPeakMinStayNights}n)
                 </div>
                 <div className="font-mono font-bold text-stone-200 mt-0.5">
                   {preview.minStayReducedRange
                     ? `${formatDateShortIT(preview.minStayReducedRange.dateFrom)} ➔ ${formatDateShortIT(preview.minStayReducedRange.dateTo)}`
                     : standardReducePeakMinStay
                     ? 'Nessuna data Peak entro soglia'
-                    : 'Spento (5 notti fisso)'}
+                    : 'Spento (2 notti canonico)'}
                 </div>
               </div>
             </div>

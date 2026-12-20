@@ -392,7 +392,7 @@ export function calculateDynamicMinStay(
   const peakOverrideEnd = peakOverrideToday
     ? addDaysISO(peakOverrideToday, Math.max(1, Math.round(peakMinStayOverride?.openDays || 15)))
     : '';
-  const peakReducedNights = Math.max(2, Math.min(5, Math.round(peakMinStayOverride?.reducedMinStay || 3)));
+  const peakReducedNights = Math.max(2, Math.min(5, Math.round(peakMinStayOverride?.reducedMinStay || 2)));
 
   function getEffectiveBaselineMinStay(dateStr: string): number {
     const base = getBaselineMinStay(dateStr);
