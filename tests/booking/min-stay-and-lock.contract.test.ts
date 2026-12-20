@@ -12,6 +12,10 @@ import {
   type ClosedRoomLock,
 } from "../../api/_helpers/octorate-closed-room-lock.js";
 import { patchCalendarItemsForFreedTwinDates } from "../../api/_helpers/octorate-jungle-mirror.js";
+import {
+  getHubitatCompanionRateId,
+  MOTHER_ACCOMMODATION_IDS,
+} from "../../api/_helpers/octorate-catalog.js";
 
 describe("Notti Minime Dinamiche & Gap-Fill", () => {
   it("risolve gli alloggi canonici per Product ID e per keyword nome", () => {
@@ -162,6 +166,55 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
       (u) => u.roomTypeId === "495796" && u.dateFrom <= "2026-11-29" && u.dateTo >= "2026-11-29"
     );
     assert.equal(nov29After?.minStay, 2);
+  });
+
+  it("scala a minStay=1 l'ultima notte libera prima di una prenotazione (Room 2 & Room 3 27 gen) senza toccare la coda libera", () => {
+    const bookings = [
+      // Room 2 (293959): occupata fino al 25 gen (check-out 25) e poi check-in 28 gen -> 25, 26, 27 libere
+      { product: "293959", status: "CONFIRMED", checkin: "2027-01-22", checkout: "2027-01-25" },
+      { product: "293959", status: "CONFIRMED", checkin: "2027-01-28", checkout: "2027-01-31" },
+      // Room 3 (293948): occupata fino al 26 gen (check-out 26) e poi check-in 28 gen -> 26, 27 libere
+      { product: "293948", status: "CONFIRMED", checkin: "2027-01-20", checkout: "2027-01-26" },
+      { product: "293948", status: "CONFIRMED", checkin: "2027-01-28", checkout: "2027-01-31" },
+    ];
+
+    const updates = calculateServerDynamicMinStay(bookings, {
+      start: "2027-01-25",
+      end: "2027-02-05",
+    });
+
+    const r2Updates = updates.filter((u) => u.roomTypeId === "293959");
+    const r2Main = r2Updates.find((u) => u.dateFrom === "2027-01-25" && u.dateTo === "2027-01-26");
+    const r2Last = r2Updates.find((u) => u.dateFrom === "2027-01-27" && u.dateTo === "2027-01-27");
+    const r2Tail = r2Updates.find((u) => u.dateFrom === "2027-01-31" && u.dateTo === "2027-02-05");
+    assert.equal(r2Main?.minStay, 2);
+    assert.equal(r2Last?.minStay, 1);
+    assert.ok(r2Last?.reason.includes("Gap-Fill"), "Room 2 27 gen deve risultare Gap-Fill");
+    assert.equal(r2Tail?.minStay, 2);
+
+    const r3Updates = updates.filter((u) => u.roomTypeId === "293948");
+    const r3First = r3Updates.find((u) => u.dateFrom === "2027-01-26" && u.dateTo === "2027-01-26");
+    const r3Last = r3Updates.find((u) => u.dateFrom === "2027-01-27" && u.dateTo === "2027-01-27");
+    const r3Tail = r3Updates.find((u) => u.dateFrom === "2027-01-31" && u.dateTo === "2027-02-05");
+    assert.equal(r3First?.minStay, 2);
+    assert.equal(r3Last?.minStay, 1);
+    assert.ok(r3Last?.reason.includes("Gap-Fill"), "Room 3 27 gen deve risultare Gap-Fill");
+    assert.equal(r3Tail?.minStay, 2);
+  });
+
+  it("include tutti i 7 cloni Hubitat attivi su FPV (366879) in MOTHER_ACCOMMODATION_IDS e risolve i companion ID", () => {
+    const fpvHubitatMothers = [971315, 971317, 971319, 971321, 971323, 971325, 971327];
+    for (const id of fpvHubitatMothers) {
+      assert.equal(
+        MOTHER_ACCOMMODATION_IDS.real.includes(id),
+        true,
+        `Manca ID clone Hubitat FPV ${id} in MOTHER_ACCOMMODATION_IDS.real`
+      );
+    }
+    assert.equal(getHubitatCompanionRateId(293959), 971317);
+    assert.equal(getHubitatCompanionRateId(293948), 971319);
+    assert.equal(getHubitatCompanionRateId(971317), 293959);
+    assert.equal(getHubitatCompanionRateId(971319), 293948);
   });
 });
 

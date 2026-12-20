@@ -25,6 +25,7 @@ import {
   getCanonicalAccommodation,
   getCompanionRateId,
   getJungleTwinPairByRateId,
+  HUBITAT_RATE_PAIRS,
   isMirrorReservation,
   JUNGLE_RATE_PAIRS,
   JungleSourceStructureId,
@@ -788,15 +789,21 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               targetIdsByStruct.get(sId)!.add(idNum);
             };
             addTargetId(affectedMotherId);
-            const companionId = getCompanionRateId(affectedMotherId);
+            const companionId = getCompanionRateId(affectedMotherId) || getHubitatCompanionRateId(affectedMotherId);
             if (companionId) addTargetId(companionId);
             // Includi anche l'eventuale BE associato se noto
             const matchedTwinBe = JUNGLE_RATE_PAIRS.find(
               p => p.isBe && (p.key === getJungleTwinPairByRateId(affectedMotherId)?.key)
             );
+            const matchedHubBe = HUBITAT_RATE_PAIRS.find(
+              p => p.isBe && (p.key === getHubitatTwinPairByRateId(affectedMotherId)?.key)
+            );
             if (matchedTwinBe) {
               addTargetId(matchedTwinBe.fpvId);
               addTargetId(matchedTwinBe.jungleId);
+            } else if (matchedHubBe) {
+              addTargetId(matchedHubBe.fpvId);
+              addTargetId(matchedHubBe.hubitatId);
             } else {
               const canon = getCanonicalAccommodation(affectedMotherId);
               const beId = Number((canon as any)?.beRateId || 0);

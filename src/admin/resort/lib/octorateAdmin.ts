@@ -106,43 +106,43 @@ export const ALL_ACCOMMODATIONS_MAP: Record<string, { motherId: number; name: st
   'room 1': {
     motherId: 293963,
     name: 'Room 1',
-    ids: ['293963', '449678', '422300', '332737', '332735', '331976', '916818', '331977', '916402', '921889', '921890', '297033', '421505'],
+    ids: ['293963', '449678', '422300', '332737', '332735', '331976', '916818', '331977', '916402', '921889', '921890', '297033', '421505', '971315', '971329', '971330', '971331', '971332', '971333', '971334', '971335', '971336', '971337', '971392', '971393', '971394'],
     keywords: [["room", "hub", "r1"], ["1", "one"]]
   },
   'room 2': {
     motherId: 293959,
     name: 'Room 2',
-    ids: ['293959', '449684', '422296', '332741', '332739', '331966', '332119', '331967', '332134', '921891', '921900', '297032', '421506'],
+    ids: ['293959', '449684', '422296', '332741', '332739', '331966', '332119', '331967', '332134', '921891', '921900', '297032', '421506', '971317', '971338', '971339', '971340', '971341', '971342', '971343', '971344', '971345', '971346', '971395', '971396', '971397'],
     keywords: [["room", "hub", "r2"], ["2", "two"]]
   },
   'room 3': {
     motherId: 293948,
     name: 'Room 3',
-    ids: ['293948', '449699', '422293', '332743', '332757', '331968', '332121', '331969', '332136', '921892', '921893', '297028', '421507'],
+    ids: ['293948', '449699', '422293', '332743', '332757', '331968', '332121', '331969', '332136', '921892', '921893', '297028', '421507', '971319', '971347', '971348', '971349', '971350', '971351', '971352', '971353', '971354', '971355', '971398', '971399', '971400'],
     keywords: [["room", "hub", "r3"], ["3", "three"]]
   },
   'room 4': {
     motherId: 293945,
     name: 'Room 4',
-    ids: ['293945', '449724', '422265', '332759', '332746', '331970', '332123', '331971', '332138', '921894', '921895', '297029', '421508'],
+    ids: ['293945', '449724', '422265', '332759', '332746', '331970', '332123', '331971', '332138', '921894', '921895', '297029', '421508', '971321', '971356', '971357', '971358', '971359', '971360', '971361', '971362', '971363', '971364', '971401', '971402', '971403'],
     keywords: [["room", "hub", "r4"], ["4", "four"]]
   },
   'room 5': {
     motherId: 293943,
     name: 'Room 5',
-    ids: ['293943', '449730', '422213', '332765', '332763', '331972', '332125', '331973', '332140', '921896', '921897', '297031', '421509'],
+    ids: ['293943', '449730', '422213', '332765', '332763', '331972', '332125', '331973', '332140', '921896', '921897', '297031', '421509', '971323', '971365', '971366', '971367', '971368', '971369', '971370', '971371', '971372', '971373', '971404', '971405', '971406'],
     keywords: [["room", "hub", "r5"], ["5", "five"]]
   },
   'lodge 1': {
     motherId: 293951,
     name: 'Lodge 1',
-    ids: ['293951', '449736', '422149', '332769', '332767', '331974', '332129', '422157', '332142', '921884', '921885', '297030', '421510'],
+    ids: ['293951', '449736', '422149', '332769', '332767', '331974', '332129', '422157', '332142', '921884', '921885', '297030', '421510', '971325', '971374', '971375', '971376', '971377', '971378', '971379', '971380', '971381', '971382', '971407', '971408', '971409'],
     keywords: [["lodge"], ["1", "one"]]
   },
   'lodge 2': {
     motherId: 883795,
     name: 'Lodge 2',
-    ids: ['883795', '923905', '916110', '916107', '916109', '916114', '916829', '916105', '916830', '921886', '921887', '916103', '916104'],
+    ids: ['883795', '923905', '916110', '916107', '916109', '916114', '916829', '916105', '916830', '921886', '921887', '916103', '916104', '971327', '971383', '971384', '971385', '971386', '971387', '971388', '971389', '971390', '971391', '971410', '971411', '971412'],
     keywords: [["lodge"], ["2", "two"]]
   },
   'fake bungalow 1': {
@@ -418,7 +418,21 @@ export function calculateDynamicMinStay(
       960389: { roomKey: 'jungle villa', beId: 960403, companionMotherId: 529773, companionBeId: 529784 },
       960385: { roomKey: 'jungle villa left', beId: 960415, companionMotherId: 495795, companionBeId: 495807 },
       960387: { roomKey: 'jungle villa right', beId: 960427, companionMotherId: 495796, companionBeId: 495980 },
-      960383: { roomKey: 'peace & love villa', beId: 960391, companionMotherId: 494840, companionBeId: 495566 }
+      960383: { roomKey: 'peace & love villa', beId: 960391, companionMotherId: 494840, companionBeId: 495566 },
+      293963: { roomKey: 'room 1', beId: 449678, companionMotherId: 971315, companionBeId: 971329 },
+      293959: { roomKey: 'room 2', beId: 449684, companionMotherId: 971317, companionBeId: 971338 },
+      293948: { roomKey: 'room 3', beId: 449699, companionMotherId: 971319, companionBeId: 971347 },
+      293945: { roomKey: 'room 4', beId: 449724, companionMotherId: 971321, companionBeId: 971356 },
+      293943: { roomKey: 'room 5', beId: 449730, companionMotherId: 971323, companionBeId: 971365 },
+      293951: { roomKey: 'lodge 1', beId: 449736, companionMotherId: 971325, companionBeId: 971374 },
+      883795: { roomKey: 'lodge 2', beId: 923905, companionMotherId: 971327, companionBeId: 971383 },
+      971315: { roomKey: 'room 1', beId: 971329, companionMotherId: 293963, companionBeId: 449678 },
+      971317: { roomKey: 'room 2', beId: 971338, companionMotherId: 293959, companionBeId: 449684 },
+      971319: { roomKey: 'room 3', beId: 971347, companionMotherId: 293948, companionBeId: 449699 },
+      971321: { roomKey: 'room 4', beId: 971356, companionMotherId: 293945, companionBeId: 449724 },
+      971323: { roomKey: 'room 5', beId: 971365, companionMotherId: 293943, companionBeId: 449730 },
+      971325: { roomKey: 'lodge 1', beId: 971374, companionMotherId: 293951, companionBeId: 449736 },
+      971327: { roomKey: 'lodge 2', beId: 971383, companionMotherId: 883795, companionBeId: 923905 }
     };
 
     const calById = new Map<number, any>();
@@ -503,7 +517,7 @@ export function calculateDynamicMinStay(
     // Costruisce la sequenza di gap da analizzare:
     // 1. Dalla data di inizio range (oggi) alla prima prenotazione (se non inizia oggi)
     // 2. Tra tutte le prenotazioni consecutive
-    const gaps: Array<{ start: string; end: string }> = [];
+    const gaps: Array<{ start: string; end: string; boundedByOccupancy: boolean }> = [];
 
     // 2. Unione degli intervalli sovrapposti o adiacenti (Interval Merging canonico)
     const mergedOccupied: Array<{ in: string; out: string }> = [];
@@ -524,13 +538,17 @@ export function calculateDynamicMinStay(
 
     if (mergedOccupied.length === 0) {
       // Stanza completamente libera per tutta la stagione: ripristina la baseline su tutto il range
-      gaps.push({ start: rangeStartStr, end: rangeEndExclusiveStr });
+      gaps.push({ start: rangeStartStr, end: rangeEndExclusiveStr, boundedByOccupancy: false });
     } else {
       // 1. Gap iniziale: da rangeStartStr al checkin del primo blocco occupato
       if (mergedOccupied[0].in > rangeStartStr) {
         const firstGapEnd = mergedOccupied[0].in > rangeEndExclusiveStr ? rangeEndExclusiveStr : mergedOccupied[0].in;
         if (rangeStartStr < firstGapEnd) {
-          gaps.push({ start: rangeStartStr, end: firstGapEnd });
+          gaps.push({
+            start: rangeStartStr,
+            end: firstGapEnd,
+            boundedByOccupancy: mergedOccupied[0].in <= rangeEndExclusiveStr
+          });
         }
       }
 
@@ -542,7 +560,11 @@ export function calculateDynamicMinStay(
           const effectiveStart = prevOut < rangeStartStr ? rangeStartStr : prevOut;
           const effectiveEnd = nextIn > rangeEndExclusiveStr ? rangeEndExclusiveStr : nextIn;
           if (effectiveStart < effectiveEnd) {
-            gaps.push({ start: effectiveStart, end: effectiveEnd });
+            gaps.push({
+              start: effectiveStart,
+              end: effectiveEnd,
+              boundedByOccupancy: nextIn <= rangeEndExclusiveStr
+            });
           }
         }
       }
@@ -552,7 +574,7 @@ export function calculateDynamicMinStay(
       if (lastOut <= rangeEndStr) {
         const effectiveStart = lastOut < rangeStartStr ? rangeStartStr : lastOut;
         if (effectiveStart < rangeEndExclusiveStr) {
-          gaps.push({ start: effectiveStart, end: rangeEndExclusiveStr });
+          gaps.push({ start: effectiveStart, end: rangeEndExclusiveStr, boundedByOccupancy: false });
         }
       }
     }
@@ -561,7 +583,7 @@ export function calculateDynamicMinStay(
       ? canonical.ids
       : [String(motherId || getMotherRatePlanId(roomName) || roomName)];
 
-    gaps.forEach(({ start: gapStart, end: gapEnd }) => {
+    gaps.forEach(({ start: gapStart, end: gapEnd, boundedByOccupancy }) => {
       const pParts = parseThailandDateParts(gapStart);
       const nParts = parseThailandDateParts(gapEnd);
 
@@ -571,13 +593,22 @@ export function calculateDynamicMinStay(
         const gapDays = Math.round((nextInTime - prevOutTime) / (1000 * 60 * 60 * 24));
 
         if (gapDays > 0) {
+          const computeTargetAt = (dateStr: string) => {
+            const baseline = getEffectiveBaselineMinStay(dateStr);
+            if (!boundedByOccupancy) return baseline;
+            const dParts = parseThailandDateParts(dateStr);
+            if (!dParts) return baseline;
+            const curTime = Date.UTC(dParts.year, dParts.month - 1, dParts.day);
+            const remainingNights = Math.round((nextInTime - curTime) / (1000 * 60 * 60 * 24));
+            return Math.min(remainingNights, baseline);
+          };
+
           let cur = gapStart;
           let blockStart = cur;
-          let blockMinStay = Math.min(gapDays, getEffectiveBaselineMinStay(cur));
+          let blockMinStay = computeTargetAt(cur);
 
           while (cur < gapEnd) {
-            const baseline = getEffectiveBaselineMinStay(cur);
-            const target = Math.min(gapDays, baseline);
+            const target = computeTargetAt(cur);
 
             if (target !== blockMinStay) {
               const curParts = parseThailandDateParts(cur);
@@ -593,8 +624,8 @@ export function calculateDynamicMinStay(
                   dateFrom: blockStart,
                   dateTo: blockEndInclusive,
                   minStay: blockMinStay,
-                  reason: gapDays < blockBase
-                    ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
+                  reason: blockMinStay < blockBase
+                    ? `Gap-Fill Dinamico (${blockMinStay}d): M=${blockMinStay}`
                     : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`
                 });
               });
@@ -623,8 +654,8 @@ export function calculateDynamicMinStay(
                 dateFrom: blockStart,
                 dateTo: lastDateInclusive,
                 minStay: blockMinStay,
-                reason: gapDays < blockBase
-                  ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
+                reason: blockMinStay < blockBase
+                  ? `Gap-Fill Dinamico (${blockMinStay}d): M=${blockMinStay}`
                   : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`
               });
             });

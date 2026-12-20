@@ -260,17 +260,21 @@ export function calculateServerDynamicMinStay(
       }
     }
 
-    const gaps: Array<{ start: string; end: string }> = [];
+    const gaps: Array<{ start: string; end: string; boundedByOccupancy: boolean }> = [];
 
     if (mergedOccupied.length === 0) {
       // Stanza completamente libera (o dopo cancellazione totale): ripristina l'intera stagione
-      gaps.push({ start: dateRange.start, end: rangeEndExclusive });
+      gaps.push({ start: dateRange.start, end: rangeEndExclusive, boundedByOccupancy: false });
     } else {
       // Gap iniziale
       if (mergedOccupied[0].in > dateRange.start) {
         const firstGapEnd = mergedOccupied[0].in > rangeEndExclusive ? rangeEndExclusive : mergedOccupied[0].in;
         if (dateRange.start < firstGapEnd) {
-          gaps.push({ start: dateRange.start, end: firstGapEnd });
+          gaps.push({
+            start: dateRange.start,
+            end: firstGapEnd,
+            boundedByOccupancy: mergedOccupied[0].in <= rangeEndExclusive
+          });
         }
       }
 
@@ -282,7 +286,11 @@ export function calculateServerDynamicMinStay(
           const effectiveStart = prevOut < dateRange.start ? dateRange.start : prevOut;
           const effectiveEnd = nextIn > rangeEndExclusive ? rangeEndExclusive : nextIn;
           if (effectiveStart < effectiveEnd) {
-            gaps.push({ start: effectiveStart, end: effectiveEnd });
+            gaps.push({
+              start: effectiveStart,
+              end: effectiveEnd,
+              boundedByOccupancy: nextIn <= rangeEndExclusive
+            });
           }
         }
       }
@@ -292,24 +300,29 @@ export function calculateServerDynamicMinStay(
       if (lastOut <= dateRange.end) {
         const effectiveStart = lastOut < dateRange.start ? dateRange.start : lastOut;
         if (effectiveStart < rangeEndExclusive) {
-          gaps.push({ start: effectiveStart, end: rangeEndExclusive });
+          gaps.push({ start: effectiveStart, end: rangeEndExclusive, boundedByOccupancy: false });
         }
       }
     }
 
     const prodIds = targetProductIds && targetProductIds.length > 0 ? targetProductIds : [String(motherId)];
 
-    gaps.forEach(({ start: gapStart, end: gapEnd }) => {
+    gaps.forEach(({ start: gapStart, end: gapEnd, boundedByOccupancy }) => {
       const gapDays = daysDiffISO(gapStart, gapEnd);
 
       if (gapDays > 0) {
+        const remainingAt = (dateStr: string) => daysDiffISO(dateStr, gapEnd);
+        const computeTarget = (dateStr: string) => {
+          const base = getEffectiveBaselineMinStay(dateStr);
+          return boundedByOccupancy ? Math.min(remainingAt(dateStr), base) : base;
+        };
+
         let cur = gapStart;
         let blockStart = cur;
-        let blockMinStay = Math.min(gapDays, getEffectiveBaselineMinStay(cur));
+        let blockMinStay = computeTarget(cur);
 
         while (cur < gapEnd) {
-          const baseline = getEffectiveBaselineMinStay(cur);
-          const target = Math.min(gapDays, baseline);
+          const target = computeTarget(cur);
 
           if (target !== blockMinStay) {
             const blockEnd = addDaysISO(cur, -1);
@@ -321,8 +334,8 @@ export function calculateServerDynamicMinStay(
                 dateFrom: blockStart,
                 dateTo: blockEnd,
                 minStay: blockMinStay,
-                reason: gapDays < blockBase
-                  ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
+                reason: blockMinStay < blockBase
+                  ? `Gap-Fill Dinamico (${blockMinStay}d): M=${blockMinStay}`
                   : (blockBase < getBaselineMinStay(blockStart)
                     ? `Riduzione Peak Dinamica (${peakMinStayOverride?.openDays || 15}gg): M=${blockMinStay}`
                     : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`)
@@ -344,8 +357,8 @@ export function calculateServerDynamicMinStay(
               dateFrom: blockStart,
               dateTo: lastDate,
               minStay: blockMinStay,
-              reason: gapDays < blockBase
-                ? `Gap-Fill Dinamico (${gapDays}d): M=${blockMinStay}`
+              reason: blockMinStay < blockBase
+                ? `Gap-Fill Dinamico (${blockMinStay}d): M=${blockMinStay}`
                 : (blockBase < getBaselineMinStay(blockStart)
                   ? `Riduzione Peak Dinamica (${peakMinStayOverride?.openDays || 15}gg): M=${blockMinStay}`
                   : `Minimo da Gestione Tariffe Derivate: M=${blockMinStay}`)
