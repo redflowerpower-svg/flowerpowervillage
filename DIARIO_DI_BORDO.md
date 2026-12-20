@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [20/12/2026 - ORE 17:55] · SUPPORTO PRENOTAZIONI DOPPIE (SPLIT-STAY) SU OFFERTE PRIVATE
+- **Cosa abbiamo fatto:**
+  1. 🔀 **Offerte Private Split-Stay ([private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts), [private-offer.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/private-offer.ts))**: Estese le offerte private con supporto opzionale `segments[]` (retrocompatibile al 100%) per soggiorni divisi su più camere con un unico link e un unico acconto.
+  2. 💳 **Checkout & Doppia Registrazione Octorate ([checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts), [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts))**: Al pagamento andato a buon fine, `finalizeWebsiteBooking` crea automaticamente entrambe le prenotazioni collegate su Octorate (con bypass overbooking controllato per offerte private, mirror Hubitat, Auto-Shield su entrambe le camere e notifica Telegram con entrambi gli ID).
+  3. 🖥️ **Pagina Offerta Multi-Camera ([PrivateOfferPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/booking/pages/PrivateOfferPage.tsx))**: Aggiunta la visualizzazione dettagliata dei singoli tratti camera, sconto 10% solo sulle camere, colazioni non scontate e nota AC esclusa. Generato il link dedicato per Ewa Krowicka (Room 2 `16–18 Gen` + Room 3 `18–27 Gen`, 11 notti).
+- **Verifica:** `security-audit.mjs` (0 secret) e `npx tsc --noEmit` (0 errori).
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` + `main`)**.
+
+---
+
 ### 📅 [20/12/2026 - ORE 14:58] · ALLINEAMENTO COMPLETO DASHBOARD RESORT AL MINIMO 2 NOTTI
 - **Cosa abbiamo fatto:**
   1. 🖥️ **Testi & Badge Dashboard ([StandardRatesProtectionSection.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/StandardRatesProtectionSection.tsx), [ResortDashboard.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/resort/components/ResortDashboard.tsx))**: Sostituiti tutti i riferimenti obsoleti `5 notti` / `5➔3n` / `3 notti` con la nuova baseline canonica a **2 notti** su tutta la stagione (incluso Peak `16 Dic – 15 Gen`) e Gap-Fill automatico a 1 notte.
