@@ -275,4 +275,41 @@ describe("Hubitat Mirror Anti-Overbooking & Split-Stay Primary Mirror Contract",
     assert.ok(hubitatBlock.includes("totalGross: primaryRoomGross"));
     assert.ok(hubitatBlock.includes("origPrivateNotes: primaryNotes"));
   });
+
+  it("esenta lookup/pre-alloc/cancel-seal dal tetto API e blinda il mirror Hubitat in modalità fail-closed + lock atomico", () => {
+    const fetchSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_helpers/octorate-fetch.ts"),
+      "utf8"
+    );
+    for (const exemptCaller of [
+      "hubitat-mirror:find-existing",
+      "hubitat-mirror:pre-alloc",
+      "hubitat-mirror:cancel-seal",
+      "jungle-mirror:find-existing",
+    ]) {
+      assert.ok(
+        fetchSrc.includes(`'${exemptCaller}'`),
+        `Caller critico anti-duplicato '${exemptCaller}' mancante in NEVER_BLOCK_CUSTOMER_CALLERS`
+      );
+    }
+
+    const mirrorSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_helpers/octorate-hubitat-mirror.ts"),
+      "utf8"
+    );
+    assert.ok(mirrorSrc.includes("lookupOk: boolean"), "findExistingHubitatMirrorsOnTarget deve restituire lookupOk");
+    assert.ok(
+      mirrorSrc.includes("Target lookup failed (fail-closed anti-duplicate)"),
+      "mirrorHubitatReservationToStandby deve bloccarsi fail-closed se la lookup fallisce"
+    );
+    assert.ok(
+      mirrorSrc.includes("exRes.status === 404") &&
+        mirrorSrc.includes("Failed to verify existing mirror (fail-closed anti-duplicate)"),
+      "verify-existing deve ricreare il mirror solo su HTTP 404 reale (fail-closed sugli altri errori)"
+    );
+    assert.ok(
+      mirrorSrc.includes("hubitat_mirror_lock_") && mirrorSrc.includes("Mirror already in flight (anti-duplicate lock)"),
+      "mirrorHubitatReservationToStandby deve acquisire e rilasciare il lock atomico in-flight"
+    );
+  });
 });
