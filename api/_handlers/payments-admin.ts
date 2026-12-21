@@ -441,8 +441,27 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       }
 
       const txList: any[] = [];
+      const anomalies: Array<{
+        sessionId: string;
+        status: string;
+        gateway: string;
+        guestName: string;
+        guestEmail: string;
+        guestPhone: string;
+        accommodationName: string;
+        checkIn: string;
+        checkOut: string;
+        depositAmount: number;
+        grandTotal: number;
+        offerToken: string | null;
+        replacesOctorateId: string | null;
+        octorateError: string | null;
+        createdAt: number;
+        updatedAt: number;
+      }> = [];
       const seenKeys = new Set<string>();
       const reconciledMonths = new Set(Object.keys(VERIFIED_RECONCILED_KSHER_BY_MONTH));
+      const anomalyCutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
 
       // 0. Inject verified Kasikornbank-reconciled Ksher settlements (e.g. 2026-11)
       for (const [ym, rows] of Object.entries(VERIFIED_RECONCILED_KSHER_BY_MONTH)) {
@@ -506,10 +525,38 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
 
             const sessionId = String(rec.sessionId || row.id.replace(/^pending_booking_/, "")).trim();
             const isKsher = rec.gateway === "ksher" || sessionId.startsWith("FP");
-            const isConfirmed = rec.status === "confirmed" || row.chat_id === "confirmed";
+            const effectiveStatus = String(rec.status || row.chat_id || "pending");
+            const isConfirmed = effectiveStatus === "confirmed";
+            const ts = Number(rec.createdAt || rec.updatedAt || (row.updated_at ? Date.parse(row.updated_at) : 0) || Date.now());
+            const updatedTs = Number(rec.updatedAt || (row.updated_at ? Date.parse(row.updated_at) : 0) || ts);
+
+            if (
+              !isConfirmed &&
+              ["overbooking_blocked", "octorate_failed", "processing", "pending"].includes(effectiveStatus) &&
+              updatedTs >= anomalyCutoffMs
+            ) {
+              anomalies.push({
+                sessionId,
+                status: effectiveStatus,
+                gateway: String(rec.gateway || (isKsher ? "ksher" : "unknown")),
+                guestName: String(rec.guestName || "Guest"),
+                guestEmail: String(rec.guestEmail || ""),
+                guestPhone: String(rec.guestPhone || ""),
+                accommodationName: String(rec.accommodationName || ""),
+                checkIn: String(rec.checkIn || ""),
+                checkOut: String(rec.checkOut || ""),
+                depositAmount: Number(rec.depositAmount ?? 0),
+                grandTotal: Number(rec.grandTotal ?? 0),
+                offerToken: rec.offerToken ? String(rec.offerToken) : null,
+                replacesOctorateId: rec.replacesOctorateId ? String(rec.replacesOctorateId) : null,
+                octorateError: rec.octorateError ? String(rec.octorateError) : null,
+                createdAt: ts,
+                updatedAt: updatedTs
+              });
+            }
+
             if (!isKsher || !isConfirmed) continue;
 
-            const ts = rec.createdAt || rec.updatedAt || row.updated_at || Date.now();
             const rowYm = new Intl.DateTimeFormat("en-CA", {
               timeZone: "Asia/Bangkok",
               year: "numeric",
@@ -548,7 +595,8 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
       } catch (_) {}
 
       txList.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-      return res.status(200).json({ success: true, transactions: txList });
+      anomalies.sort((a, b) => b.updatedAt - a.updatedAt);
+      return res.status(200).json({ success: true, transactions: txList, anomalies });
     }
 
     // 5. RECORD TRANSACTION
@@ -922,97 +970,51 @@ export async function handlePaymentsAdmin(req: VercelRequest, res: VercelRespons
 
     // 12. KSHER AUTO-RECONCILE PENDING BOOKINGS (Safety net cron & admin recovery)
     if (action === "ksher-reconcile-pending" || req.query.action === "ksher-reconcile-pending") {
-      if (!supabase) {
-        return res.status(500).json({ success: false, error: "Supabase not connected" });
+      try {
+        const summary = await reconcilePendingKsherBookings(supabase);
+        return res.status(200).json(summary);
+      } catch (recErr: any) {
+        return res.status(500).json({ success: false, error: recErr?.message || "Reconcile error" });
+      }
+    }
+
+    // 13. KSHER MANUAL RECOVERY FOR A SINGLE PAID ORDER (Staff-authenticated)
+    if (req.method === "POST" && (action === "ksher-recover-order" || req.query.action === "ksher-recover-order")) {
+      if (!(await isAuthorizedStaff(req, supabase))) {
+        return res.status(401).json({ success: false, error: "Autenticazione Admin richiesta." });
+      }
+      const sessionId = String(req.body?.sessionId || req.body?.mch_order_no || req.query.sessionId || "").trim();
+      if (!sessionId) {
+        return res.status(400).json({ success: false, error: "sessionId mancante." });
       }
 
-      const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
-      const cutoffIso = new Date(cutoffMs).toISOString();
-      const { data: kvRows, error: kvErr } = await supabase
-        .from("telegram_config")
-        .select("id, bot_token, chat_id, updated_at")
-        .like("id", "pending_booking_%")
-        .in("chat_id", ["pending", "processing", "octorate_failed"])
-        .gte("updated_at", cutoffIso);
-
-      if (kvErr) {
-        return res.status(500).json({ success: false, error: kvErr.message });
+      const { isPaid, queryData } = await queryKsherOrderAuthoritative(sessionId);
+      const ksherResult = String(queryData?.data?.result || queryData?.data?.trade_state || queryData?.msg || "UNPAID");
+      if (!isPaid) {
+        return res.status(409).json({
+          success: false,
+          paid: false,
+          sessionId,
+          ksherResult,
+          error: `Ordine Ksher ${sessionId} non risulta pagato (stato Ksher: ${ksherResult}).`
+        });
       }
 
-      let checked = 0;
-      let reconciled = 0;
-      let expired = 0;
-      const details: Array<{ sessionId: string; status: string; octorateReservationId?: string | null; result?: string }> = [];
-
-      for (const row of kvRows || []) {
-        if (!row?.bot_token) continue;
-        let pending: PendingBookingRecord | null = null;
-        try {
-          pending = JSON.parse(row.bot_token) as PendingBookingRecord;
-        } catch {
-          continue;
-        }
-        if (!pending?.sessionId) continue;
-
-        const isKsher = pending.gateway === "ksher" || pending.sessionId.startsWith("FP");
-        if (!isKsher) continue;
-        if (pending.status === "confirmed" && pending.octorateReservationId) continue;
-
-        checked++;
-        try {
-          const { isPaid, queryData } = await queryKsherOrderAuthoritative(pending.sessionId);
-          const ksherResult = String(queryData?.data?.result || queryData?.data?.trade_state || queryData?.msg || "");
-
-          if (isPaid) {
-            const finalized = await finalizePendingKsherBooking(pending);
-            reconciled++;
-            details.push({
-              sessionId: pending.sessionId,
-              status: finalized?.octorateReservationId ? "confirmed" : "octorate_failed",
-              octorateReservationId: finalized?.octorateReservationId || null,
-              result: ksherResult || "SUCCESS"
-            });
-          } else {
-            const ageMs = Date.now() - Number(pending.createdAt || Date.parse(row.updated_at || "") || Date.now());
-            const isUnpaidExpiredState = ["NOTSURE", "FAIL", "CLOSED", "EXPIRED", "NOTPAY"].includes(ksherResult.toUpperCase()) || !ksherResult;
-            if (ageMs > 2 * 60 * 60 * 1000 && pending.status === "pending" && isUnpaidExpiredState) {
-              const updated = await updatePendingBookingStatusAsync(
-                pending.sessionId,
-                { status: "expired" },
-                supabase
-              );
-              if (updated) {
-                await backupBookingToGoogleDrive(updated, supabase).catch(() => null);
-              }
-              expired++;
-              details.push({
-                sessionId: pending.sessionId,
-                status: "expired",
-                result: ksherResult || "UNPAID_TIMEOUT"
-              });
-            } else {
-              details.push({
-                sessionId: pending.sessionId,
-                status: pending.status || "pending",
-                result: ksherResult || "WAITING"
-              });
-            }
-          }
-        } catch (orderErr: any) {
-          details.push({
-            sessionId: pending.sessionId,
-            status: "error",
-            result: orderErr?.message || "Query error"
-          });
-        }
+      const pending = await getPendingBookingAsync(sessionId, supabase);
+      if (!pending) {
+        return res.status(404).json({
+          success: false,
+          paid: true,
+          sessionId,
+          error: `Nessun metadato pending_booking_${sessionId} trovato su Supabase.`
+        });
       }
 
+      const result = await finalizePendingKsherBooking(pending);
       return res.status(200).json({
-        success: true,
-        checked,
-        reconciled,
-        expired,
-        details
+        success: Boolean(result?.octorateReservationId),
+        ksherResult,
+        ...result
       });
     }
 
@@ -1104,37 +1106,189 @@ async function queryKsherOrderAuthoritative(mchOrderNo: string): Promise<{ isPai
   return { isPaid, queryData };
 }
 
+async function isAuthorizedStaff(req: VercelRequest, sb: any): Promise<boolean> {
+  const authHeader = String(req.headers.authorization || "");
+  const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (!bearer) return false;
+
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const adminSecret = process.env.ADMIN_API_SECRET || "";
+  if ((serviceKey && bearer === serviceKey) || (adminSecret && bearer === adminSecret)) {
+    return true;
+  }
+
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb.auth.getUser(bearer);
+    return !error && Boolean(data?.user);
+  } catch {
+    return false;
+  }
+}
+
+export function buildKsherFinalizeMetadata(pending: PendingBookingRecord): Record<string, string> {
+  return {
+    accommodationId: String(pending.accommodationId),
+    accommodationName: pending.accommodationName,
+    checkIn: pending.checkIn,
+    checkOut: pending.checkOut,
+    nights: String(pending.nights),
+    guests: String(pending.guests),
+    guestName: pending.guestName,
+    guestEmail: pending.guestEmail,
+    guestPhone: pending.guestPhone,
+    extraBreakfast: String(pending.extraBreakfast),
+    extraAC: String(pending.extraAC),
+    acType: String(pending.acType || ""),
+    acPricePerNight: String(pending.acPricePerNight || 0),
+    acTotal: String(pending.acTotal || 0),
+    grandTotal: String(pending.grandTotal),
+    totalPrice: String(pending.grandTotal),
+    depositAmount: String(pending.depositAmount),
+    depositPaid: String(pending.depositAmount),
+    balanceDue: String(pending.balanceDue),
+    promoCode: pending.promoCode || "",
+    discountType: String(pending.discountType || ""),
+    discountValue: String(pending.discountValue || ""),
+    discountAmount: String(pending.discountAmount || 0),
+    offerToken: pending.offerToken || "",
+    replacesOctorateId: pending.replacesOctorateId || "",
+    lang: pending.lang || "EN",
+    gateway: "ksher"
+  };
+}
+
 async function finalizePendingKsherBooking(pending: PendingBookingRecord) {
   return finalizeWebsiteBooking({
     sessionId: pending.sessionId,
     gateway: "ksher",
     paymentIntentId: `KSHER-${pending.sessionId}`,
     websiteUrl: pending.origin || "https://www.flowerpowervillage.com",
-    metadata: {
-      accommodationId: String(pending.accommodationId),
-      accommodationName: pending.accommodationName,
-      checkIn: pending.checkIn,
-      checkOut: pending.checkOut,
-      nights: String(pending.nights),
-      guests: String(pending.guests),
-      guestName: pending.guestName,
-      guestEmail: pending.guestEmail,
-      guestPhone: pending.guestPhone,
-      extraBreakfast: String(pending.extraBreakfast),
-      extraAC: String(pending.extraAC),
-      grandTotal: String(pending.grandTotal),
-      totalPrice: String(pending.grandTotal),
-      depositAmount: String(pending.depositAmount),
-      depositPaid: String(pending.depositAmount),
-      balanceDue: String(pending.balanceDue),
-      promoCode: pending.promoCode || "",
-      discountType: String(pending.discountType || ""),
-      discountValue: String(pending.discountValue || ""),
-      discountAmount: String(pending.discountAmount || 0),
-      lang: pending.lang || "EN",
-      gateway: "ksher"
-    }
+    metadata: buildKsherFinalizeMetadata(pending)
   });
+}
+
+export async function reconcilePendingKsherBookings(supabaseClient?: any): Promise<{
+  success: boolean;
+  checked: number;
+  reconciled: number;
+  expired: number;
+  details: Array<{ sessionId: string; status: string; octorateReservationId?: string | null; result?: string }>;
+}> {
+  const sb = supabaseClient || supabase;
+  if (!sb) {
+    throw new Error("Supabase not connected");
+  }
+
+  const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+  const cutoffIso = new Date(cutoffMs).toISOString();
+  const { data: kvRows, error: kvErr } = await sb
+    .from("telegram_config")
+    .select("id, bot_token, chat_id, updated_at")
+    .like("id", "pending_booking_%")
+    .in("chat_id", ["pending", "processing", "octorate_failed", "overbooking_blocked"])
+    .gte("updated_at", cutoffIso);
+
+  if (kvErr) {
+    throw new Error(kvErr.message);
+  }
+
+  let checked = 0;
+  let reconciled = 0;
+  let expired = 0;
+  const details: Array<{ sessionId: string; status: string; octorateReservationId?: string | null; result?: string }> = [];
+
+  for (const row of kvRows || []) {
+    if (!row?.bot_token) continue;
+    let pending: PendingBookingRecord | null = null;
+    try {
+      pending = JSON.parse(row.bot_token) as PendingBookingRecord;
+    } catch {
+      continue;
+    }
+    if (!pending?.sessionId) continue;
+
+    const isKsher = pending.gateway === "ksher" || pending.sessionId.startsWith("FP");
+    if (!isKsher) continue;
+    if (pending.status === "confirmed" && pending.octorateReservationId) continue;
+    // Keep real non-offer overbookings strictly locked; only re-check blocked rows tied to a Private Offer.
+    if (pending.status === "overbooking_blocked" && !pending.offerToken) continue;
+
+    checked++;
+    try {
+      const { isPaid, queryData } = await queryKsherOrderAuthoritative(pending.sessionId);
+      const ksherResult = String(queryData?.data?.result || queryData?.data?.trade_state || queryData?.msg || "");
+
+      if (isPaid) {
+        const finalized = await finalizePendingKsherBooking(pending);
+        const finalStatus = finalized?.overbookingBlocked
+          ? "overbooking_blocked"
+          : finalized?.octorateReservationId
+            ? "confirmed"
+            : finalized?.octorateStatus === "processing"
+              ? "processing"
+              : "octorate_failed";
+        if (finalStatus === "confirmed") {
+          reconciled++;
+        } else if (finalStatus === "octorate_failed") {
+          await sendDepartmentTelegramMessage(
+            "village",
+            `🚨 <b>Riconciliazione Ksher: Pagamento Confermato ma Octorate Fallito</b>\n` +
+              `👤 ${pending.guestName} (${pending.guestPhone || pending.guestEmail})\n` +
+              `🏡 ${pending.accommodationName} (${pending.checkIn} → ${pending.checkOut})\n` +
+              `💰 Caparra: ${pending.depositAmount} THB | Ordine: <code>${pending.sessionId}</code>` +
+              (pending.offerToken ? `\n🎟️ Offerta Privata: <code>${pending.offerToken}</code>` : ""),
+            { topic: "ALERTS_OVERBOOKING", isCritical: true }
+          ).catch(() => null);
+        }
+        details.push({
+          sessionId: pending.sessionId,
+          status: finalStatus,
+          octorateReservationId: finalized?.octorateReservationId || null,
+          result: ksherResult || "SUCCESS"
+        });
+      } else {
+        const ageMs = Date.now() - Number(pending.createdAt || Date.parse(row.updated_at || "") || Date.now());
+        const isUnpaidExpiredState = ["NOTSURE", "FAIL", "CLOSED", "EXPIRED", "NOTPAY"].includes(ksherResult.toUpperCase()) || !ksherResult;
+        if (ageMs > 2 * 60 * 60 * 1000 && pending.status === "pending" && isUnpaidExpiredState) {
+          const updated = await updatePendingBookingStatusAsync(
+            pending.sessionId,
+            { status: "expired" },
+            sb
+          );
+          if (updated) {
+            await backupBookingToGoogleDrive(updated, sb).catch(() => null);
+          }
+          expired++;
+          details.push({
+            sessionId: pending.sessionId,
+            status: "expired",
+            result: ksherResult || "UNPAID_TIMEOUT"
+          });
+        } else {
+          details.push({
+            sessionId: pending.sessionId,
+            status: pending.status || "pending",
+            result: ksherResult || "WAITING"
+          });
+        }
+      }
+    } catch (orderErr: any) {
+      details.push({
+        sessionId: pending.sessionId,
+        status: "error",
+        result: orderErr?.message || "Query error"
+      });
+    }
+  }
+
+  return {
+    success: true,
+    checked,
+    reconciled,
+    expired,
+    details
+  };
 }
 
 /**
@@ -1169,8 +1323,8 @@ export async function handleKsherWebhook(req: VercelRequest, res: VercelResponse
       return res.status(200).json({ result: "SUCCESS", msg: "Already processed" });
     }
 
-    if (pending.status === "overbooking_blocked") {
-      console.log(`[Ksher Webhook] Order ${mchOrderNo} already marked overbooking_blocked. Skipping retry alert.`);
+    if (pending.status === "overbooking_blocked" && !pending.offerToken) {
+      console.log(`[Ksher Webhook] Order ${mchOrderNo} already marked overbooking_blocked (non-private-offer). Skipping retry alert.`);
       return res.status(200).json({ result: "SUCCESS", msg: "Already processed (overbooking_blocked)" });
     }
 

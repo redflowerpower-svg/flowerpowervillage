@@ -260,8 +260,9 @@ export function createPrivateOfferRecord(input: CreatePrivateOfferInput): Privat
       };
     });
 
+    const sortedCheckIns = normalizedSegments.map((s) => s.checkIn).sort();
+    const sortedCheckOuts = normalizedSegments.map((s) => s.checkOut).sort();
     const first = normalizedSegments[0];
-    const last = normalizedSegments[normalizedSegments.length - 1];
     const totalNights = normalizedSegments.reduce((acc, s) => acc + s.nights, 0);
     const totalAmount = normalizedSegments.reduce((acc, s) => acc + s.subtotal, 0);
     const depositAmount = Math.round(totalAmount * (depositPercent / 100));
@@ -274,8 +275,8 @@ export function createPrivateOfferRecord(input: CreatePrivateOfferInput): Privat
       guestPhone: String(input.guestPhone || '').trim(),
       accommodationId: first.accommodationId,
       roomName: combinedRoomName,
-      checkIn: first.checkIn,
-      checkOut: last.checkOut,
+      checkIn: sortedCheckIns[0],
+      checkOut: sortedCheckOuts[sortedCheckOuts.length - 1],
       nights: totalNights,
       adults: first.adults,
       children: first.children,
@@ -690,6 +691,38 @@ export async function cancelPrivateOffer(
   const updated: PrivateBookingOffer = {
     ...existing,
     status: 'cancelled'
+  };
+  await savePrivateOffer(updated, supabase);
+  return updated;
+}
+
+export function classifyOfferSegments(
+  segments?: PrivateOfferSegment[]
+): 'single' | 'contiguous' | 'concurrent' | 'mixed' {
+  if (!segments || segments.length < 2) return 'single';
+  const sameDates = segments.every(
+    (s) => s.checkIn === segments[0].checkIn && s.checkOut === segments[0].checkOut
+  );
+  if (sameDates) return 'concurrent';
+  const sorted = [...segments].sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+  const isContiguous = sorted.every(
+    (s, i) => i === 0 || s.checkIn === sorted[i - 1].checkOut
+  );
+  return isContiguous ? 'contiguous' : 'mixed';
+}
+
+export async function updatePrivateOfferContact(
+  token: string,
+  patch: { guestEmail?: string; guestPhone?: string },
+  supabase: any
+): Promise<PrivateBookingOffer | null> {
+  if (!token || !supabase) return null;
+  const existing = await getPrivateOffer(token, supabase);
+  if (!existing) return null;
+  const updated: PrivateBookingOffer = {
+    ...existing,
+    guestEmail: patch.guestEmail !== undefined ? String(patch.guestEmail).trim() : existing.guestEmail,
+    guestPhone: patch.guestPhone !== undefined ? String(patch.guestPhone).trim() : (existing.guestPhone || '')
   };
   await savePrivateOffer(updated, supabase);
   return updated;

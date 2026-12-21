@@ -258,6 +258,37 @@ export default function PrivateOfferPage() {
       }
 
       if (data.url) {
+        if (data.sessionId) {
+          try {
+            const pendingPayload = JSON.stringify({
+              sessionId: data.sessionId,
+              gateway: paymentMethod,
+              offerToken: offer.token,
+              replacesOctorateId: offer.replacesOctorateId || null,
+              accommodationId: offer.accommodationId,
+              accommodationName: offer.roomName,
+              checkIn: offer.checkIn,
+              checkOut: offer.checkOut,
+              nights: offer.nights,
+              guests: offer.adults + offer.children,
+              guestName: guestName.trim(),
+              guestEmail: guestEmail.trim(),
+              guestPhone: guestPhone.trim(),
+              extraBreakfast: offer.breakfastCount > 0,
+              extraAC: Boolean(offer.extraAC),
+              grandTotal: data.grandTotal ?? offer.totalAmount,
+              depositAmount: data.depositAmount ?? payableDeposit,
+              balanceDue: data.balanceDue ?? balanceDue,
+              lang: "EN"
+            });
+            sessionStorage.setItem(`pending_booking_${data.sessionId}`, pendingPayload);
+            localStorage.setItem(`pending_booking_${data.sessionId}`, pendingPayload);
+            sessionStorage.setItem("latest_pending_booking", pendingPayload);
+            localStorage.setItem("latest_pending_booking", pendingPayload);
+          } catch {
+            // Non-blocking: server-side Supabase store remains authoritative
+          }
+        }
         window.location.href = data.url;
       } else {
         throw new Error("Payment gateway URL missing.");

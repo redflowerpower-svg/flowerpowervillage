@@ -3,13 +3,40 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🛡️ [21/12/2026 - ORE 21:30] · BLINDATURA GLOBALE PAGAMENTI KSHER / STRIPE / PAYPAL, OFFERTE PRIVATE & SPLIT-STAY (CASO `FPBK61906956`)
+- **Causa radice risolta:** il webhook Ksher (`finalizePendingKsherBooking`) non inoltrava `offerToken` e `replacesOctorateId` a `finalizeWebsiteBooking()`, quindi le offerte private split-stay (come `FPBK61906956` di *Dana Korandová*, `15.293 THB` incassati su Ksher alle `21:05:56`) venivano bloccate come `overbooking_blocked` contro la vecchia prenotazione Booking dell'ospite stessa, avvelenando lo stato per il redirect browser e sparendo dalla vista in `get-transactions`.
+- **Cosa abbiamo fatto:**
+  1. 🔒 **Persistenza completa metadati ([pending-bookings.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/pending-bookings.ts))**: `buildFallbackPendingRecord` preserva ora `offerToken`, `replacesOctorateId`, `acType`, `acPricePerNight`, `acTotal`; aggiunto retry controllato `allowRetryOverbookingBlocked` (default `false` per bloccare sempre i veri overbooking non-offerta).
+  2. 🧠 **Source of Truth & Self-Healing ([verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts))**: recupero automatico di `offerToken`/`replacesOctorateId`/AC da Supabase se un chiamante li omette, auto-ripristino controllato solo per offerte private ancora `active`, `markPrivateOfferRedeemed` eseguito solo dopo `octorateReservationId` reale, fix etichette gateway per PayPal e `stripe.checkout.sessions.update` limitato alle sole sessioni Stripe.
+  3. 🔄 **Webhook, Riconciliazione, Recovery & Anomalie ([payments-admin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/payments-admin.ts))**: estratto `buildKsherFinalizeMetadata` completo, `reconcilePendingKsherBookings` con alert critico Telegram e recupero di offerte private `overbooking_blocked`, nuovo endpoint Admin protetto `POST ?action=ksher-recover-order`, e array `anomalies` separato in `get-transactions` (senza mai alterare i totali fiscali).
+  4. 💳 **Stripe & Offerte Private Frontend ([checkout.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/checkout.ts), [PrivateOfferPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/booking/pages/PrivateOfferPage.tsx))**: metadata completi + salvataggio `pending_booking_*` anche su Stripe, e cache locale `pending_booking_${sessionId}` prima del redirect da Link Privato.
+  5. 🖥️ **Pannello Anomalie & Recupero 1-Click ([AccountingReportsTab.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/payments/components/AccountingReportsTab.tsx))**: visibilità immediata degli ordini `overbooking_blocked` / `octorate_failed` / `processing` / `pending` degli ultimi 14 giorni con pulsanti di recupero singolo e riconciliazione globale Ksher.
+  6. 🧪 **Firewall di regressione ([ksher-private-offer-flow.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/ksher-private-offer-flow.contract.test.ts))**: test unitari e contrattuali su metadati Ksher, parser webhook, Stripe, `verify.ts`, `pending-bookings.ts` e `PrivateOfferPage.tsx`.
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Dopo il deploy in produzione (`MARKDOWN-WEBSITE`), recuperare in 1 click **`FPBK61906956`** (*Dana Korandová*, `Jungle Villa Right + Room 3`, 17 notti) dal pannello Admin → Pagamenti/Contabilità prima di darle il via libera per cancellare Booking `#5074788057`.
+
+---
+
+### 📅 [21/12/2026 - ORE 20:00] · TELEGRAM `/booking` MULTI-CAMERA (CONTIGUA, CONTEMPORANEA, PERSONALIZZATA) + SALTA EMAIL & MODIFICA CONTATTI
+- **Cosa abbiamo fatto:**
+  1. 🔀 **Esteso helper offerte private ([private-offers.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/private-offers.ts))**: aggiunto `classifyOfferSegments` (`single` / `contiguous` / `concurrent` / `mixed`), corretto `checkIn`/`checkOut` multi-camera usando `min(checkIn)` e `max(checkOut)`, e aggiunto `updatePrivateOfferContact` per aggiornare email/telefono su offerte già create senza rigenerare il link.
+  2. 📲 **Potenziato wizard Telegram `/booking` ([telegram.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/telegram.ts))**:
+     - Dopo la scelta ospiti di ogni camera compaiono **`➕ Aggiungi un'altra camera`** e **`✅ Prosegui con i dati cliente`**.
+     - Aggiungendo una 2ª/3ª camera, compaiono 3 modalità rapide per le date: **`📅 Stesse date (contemporanea)`**, **`➡️ Dopo check-out (contigua)`** e **`✏️ Date personalizzate`**.
+     - Aggiunto pulsante **`⏭️ Salta email (la inserisce il cliente)`** nel passaggio email.
+     - Aggiunti pulsanti **`✏️ Cambia Email`** e **`📱 Cambia Telefono`** sotto il riepilogo finale dell'offerta per modificare i contatti live direttamente da Telegram.
+     - Riepilogo multi-camera differenziato automaticamente (`camere in contemporanea` vs `Split-Stay contiguo`).
+- **Verifica:** `security-audit.mjs` (**0 segreti**), `npx tsc --noEmit` (0 errori), `npm run api:check` (OK) e `npm run test:booking` (**115/115 passati**, 32 suite).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per attivarlo subito sul bot Telegram in produzione.
+
+---
+
 ### 📅 [21/12/2026 - ORE 19:00] · PULIZIA 3 PRENOTAZIONI CANCELLATE (`Coutelle ×2`, `van der himst`) & RIPRISTINO LIVE `Shannon Docherty` (`19–24 APR`)
 - **Cosa abbiamo fatto:**
   1. 🗑️ **Rimosse 3 prenotazioni cancellate su entrambe le strutture (`366879` + `807324`)**: eliminati con `HTTP 200` `#130833198`/`#123142547` (*Coutelle Jerome*, JVL `17–21 Feb`), `#130833197`/`#123142462` (*Coutelle Jerome*, JVR `17–21 Feb`) e `#130833195`/`#126071535` (*van der himst Marcel*, JVL `24–31 Mar`).
   2. 🟢 **Riapertura pulita date liberate (tariffe AC blindate)**: `17–20 Feb 2027` (`JV`, `JVL`, `JVR`) e `24–30 Mar 2027` (`JV`, `JVL`, `JVR`) tutte verificate live a **`1O/m2`**.
-  3. 🛡️ **Inserita Shannon Docherty (`#131067903`, Booking `6901105310`) su `366879`**: `JVR 7d` (`Room Only`), `2027-04-19 → 2027-04-24`, `11.353,54 THB`, `2` adulti; bloccate `960387` (`JVR`) e `960389` (`JV`) a `0S/m2`. *(Nota: in coda da riaprire `960385` `JVL` su `19–23 Apr` passata a `0O` per cascata suite — pronto [fix-jvl-apr19-23.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/fix-jvl-apr19-23.mjs)).*
+  3. 🛡️ **Inserita Shannon Docherty (`#131067903`, Booking `6901105310`) su `366879`**: `JVR 7d` (`Room Only`), `2027-04-19 → 2027-04-24`, `11.353,54 THB`, `2` adulti; bloccate `960387` (`JVR`) e `960389` (`JV`) a `0S/m2`. Ripristinata **`960385` (`JVL`) a `1O/m2`** su `19–23 Apr 2027` via [fix-jvl-apr19-23.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/fix-jvl-apr19-23.mjs) (`HTTP 200`, cache `grid_master_v1` riscaldata e verificata live su `flowerpowervillage.com`).
   4. ✅ **Verifica live Booking.com FPV (`156` prenotazioni live)**: **0** prenotazioni cancellate residue, **0** prenotazioni XLS mancanti su tutte e 3 le strutture.
-- **Stato:** 🟢 **COMPLETATO LIVE SU OCTORATE** *(ultimo ritocco opzionale: `node scratch/fix-jvl-apr19-23.mjs` per riaprire l'ala sinistra `JVL` ad aprile)*.
+- **Stato:** 🟢 **COMPLETATO & VERIFICATO LIVE SU OCTORATE E SITO**.
 
 ---
 
@@ -22,7 +49,7 @@
   5. ✂️ **Taglio Sprechi API Mirror Hubitat ([octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts))**: Aggiunto `&status=CONFIRMED` in `reconcileHubitatTwinReservations` e fast-path che evita `verify-existing` quando `canonicalMirror` combacia già per date e camera.
   6. 🧪 **Test Contrattuali ([min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts), [structures-and-mirror.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/structures-and-mirror.contract.test.ts))**: Aggiunti test di regressione per tutte le 5 protezioni.
   7. 🌐 **Riallineamento Live Octorate (`Internal Room`, `23 Dic 2026`)**: Rimosso cache poisoning via `forceRefresh=1` (confermato `av=1, ms=2` live), inviato `POST /api/octorate-min-stay` su `293942` → `minStay=1` (`HTTP 200`), verificato read-back live: **`293942 Internal room` = `av=1, ms=1`** e **`449742 Internal BE` = `av=1, ms=1`**.
-- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per rilasciare le fix di codice in produzione.
+- **Stato:** 🟢 **RILASCIATO IN PRODUZIONE (`staging` `6397bd4` + `main` `d971be3`)**.
 
 ---
 
