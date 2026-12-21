@@ -1101,7 +1101,7 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             }
 
             // Invio sequenziale con backoff anti-quota per evitare HTTP 403 API_QUOTA_EXCEEDED su Octorate
-            const { lastStatus } = await postOctorateCalendarBulkWithRetry(
+            const { lastStatus, succeededItems } = await postOctorateCalendarBulkWithRetry(
               {
                 'Authorization': `Bearer ${accessToken}`,
                 'Content-Type': 'application/json',
@@ -1117,11 +1117,29 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               }
             );
             octorateStatus = lastStatus || 200;
-            await applyBulkPatchToGridCache(supabaseAdmin, roomsPayload, 'webhook-gap-fill');
-            clearOctorateGridCache();
+            const bulkSucceeded = succeededItems > 0 && lastStatus >= 200 && lastStatus < 300;
+            if (bulkSucceeded) {
+              await applyBulkPatchToGridCache(supabaseAdmin, roomsPayload, 'webhook-gap-fill');
+              clearOctorateGridCache();
 
-            // Sincronizzazione Gap-Fill su Octorate completata silenziosamente (zero spam Telegram)
-            console.log(`[OCTORATE WEBHOOK 24/7] Gap-fill diff sync completed: ${roomsPayload.length} blocks (${changedMinStayByRoom.size} rooms) sent to Octorate.`);
+              // Sincronizzazione Gap-Fill su Octorate completata silenziosamente (zero spam Telegram)
+              console.log(`[OCTORATE WEBHOOK 24/7] Gap-fill diff sync completed: ${succeededItems}/${roomsPayload.length} blocks (${changedMinStayByRoom.size} rooms) sent to Octorate.`);
+            } else {
+              console.error(`[OCTORATE WEBHOOK 24/7] ❌ Gap-fill bulk FAILED (HTTP ${lastStatus}, succeededItems=${succeededItems}/${roomsPayload.length}). Cache NON aggiornata per evitare falsi allineamenti!`);
+              const failedSummary = roomsPayload
+                .slice(0, 6)
+                .map(b => `• Room <code>${b.room}</code>: <code>${b.dateFrom}</code>➔<code>${b.dateTo}</code> → <b>M=${b.values.minstay}</b>`)
+                .join('\n');
+              const extraLine = roomsPayload.length > 6 ? `\n<i>...e altri ${roomsPayload.length - 6} blocchi.</i>` : '';
+              await sendDepartmentTelegramMessage(
+                'village',
+                `🚨 <b>[ERRORE SYNC MINSTAY DINAMICO WEBHOOK]</b>\n` +
+                `HTTP <b>${lastStatus}</b> · Inviati <b>${succeededItems}/${roomsPayload.length}</b> blocchi.\n` +
+                `La cache Supabase <b>NON</b> è stata sovrascritta per permettere il retry automatico.\n\n` +
+                `${failedSummary}${extraLine}`,
+                { topic: 'ALERTS_OVERBOOKING', isCritical: true }
+              ).catch(() => {});
+            }
           } else {
             octorateStatus = 200;
             console.log(`[OCTORATE WEBHOOK 24/7] Gap-fill diff sync: 0 mismatches vs Octorate live -> 0 /calendar/bulk calls.`);

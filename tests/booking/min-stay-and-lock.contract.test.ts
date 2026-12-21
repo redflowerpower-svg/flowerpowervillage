@@ -1,10 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import {
   calculateServerDynamicMinStay,
   getCanonicalAccommodation,
 } from "../../api/_handlers/octorate-webhook.js";
+import { isCustomerOrManualOctorateCaller } from "../../api/_helpers/octorate-fetch.js";
 import {
   getActiveLocksForRoom,
   isDateLockedForRoom,
@@ -210,6 +213,56 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     assert.equal(getHubitatCompanionRateId(293948), 971319);
     assert.equal(getHubitatCompanionRateId(971317), 293959);
     assert.equal(getHubitatCompanionRateId(971319), 293948);
+  });
+
+  it("esenta i caller critici MinStay di webhook/sentinel dal muro budget, ma blocca ancora gli scan completi", () => {
+    for (const caller of [
+      "OCTORATE WEBHOOK 24/7",
+      "octorate-webhook:targeted-cal",
+      "octorate-webhook:single-res",
+      "OCTORATE WEBHOOK HARD-LOCK",
+      "Resort SentinelWave 1",
+    ]) {
+      assert.equal(
+        isCustomerOrManualOctorateCaller(caller),
+        true,
+        `Caller '${caller}' deve essere esente dal blocco budget automazioni`
+      );
+    }
+
+    for (const cappedCaller of [
+      "resort-sentinel:cal-full",
+      "cascade-sync:live-prices",
+    ]) {
+      assert.equal(
+        isCustomerOrManualOctorateCaller(cappedCaller),
+        false,
+        `Caller '${cappedCaller}' deve rimanere soggetto al tetto budget automazioni`
+      );
+    }
+  });
+
+  it("impedisce l'avvelenamento cache nel webhook e usa la domenica Thailandia nel Sentinel", () => {
+    const webhookSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_handlers/octorate-webhook.ts"),
+      "utf8"
+    );
+    assert.ok(
+      webhookSrc.includes("const bulkSucceeded = succeededItems > 0 && lastStatus >= 200 && lastStatus < 300;") &&
+        webhookSrc.includes("if (bulkSucceeded)") &&
+        webhookSrc.includes("applyBulkPatchToGridCache(supabaseAdmin, roomsPayload, 'webhook-gap-fill')"),
+      "La patch cache 'webhook-gap-fill' deve essere eseguita solo se succeededItems > 0 && HTTP 2xx"
+    );
+
+    const sentinelSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_handlers/resort-sentinel.ts"),
+      "utf8"
+    );
+    assert.ok(
+      sentinelSrc.includes("new Date(`${todayStr}T12:00:00Z`).getUTCDay() === 0") &&
+        sentinelSrc.includes("!options?.alertOnly"),
+      "isWeeklyFullAudit deve usare todayStr (ora Thailandia) ed escludere options?.alertOnly"
+    );
   });
 });
 

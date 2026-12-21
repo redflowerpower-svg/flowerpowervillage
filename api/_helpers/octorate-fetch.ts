@@ -71,7 +71,12 @@ const NEVER_BLOCK_CUSTOMER_CALLERS = [
   'handleoctorateminstay',
   'update-restriction',
   'update-rateplan',
-  'update-prices'
+  'update-prices',
+  'octorate webhook 24/7',
+  'octorate-webhook:targeted-cal',
+  'octorate-webhook:single-res',
+  'octorate webhook hard-lock',
+  'resort sentinelwave'
 ];
 
 export function isCustomerOrManualOctorateCaller(caller: string): boolean {
@@ -468,12 +473,13 @@ async function notifyHardWallOncePerDay(
       });
     }
 
-    const label = reason === 'monthly' ? 'MENSILE (€6,00)' : 'GIORNALIERO (€0,25)';
+    const capEur = (cap * OCTORATE_COST_PER_CALL_EUR).toFixed(2).replace('.', ',');
+    const label = reason === 'monthly' ? `MENSILE (€${capEur})` : `GIORNALIERO (€${capEur})`;
     await sendDepartmentTelegramMessage(
       'village',
       `🧱 <b>[MURO INVALICABILE OCTORATE ATTIVO — ${label}]</b>\n` +
-      `📊 Raggiunte <b>${currentCalls}/${cap}</b> chiamate automazioni (<b>€${(currentCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2)}</b>).\n` +
-      `🛑 Tutte le automazioni (<code>${caller}</code>, webhook, Sentinel, bulk) sono state <b>fermate automaticamente</b> per proteggere il budget di €6/mese.\n` +
+      `📊 Raggiunte <b>${currentCalls}/${cap}</b> chiamate automazioni (<b>€${(currentCalls * OCTORATE_COST_PER_CALL_EUR).toFixed(2).replace('.', ',')}</b>).\n` +
+      `🛑 Tutte le automazioni (<code>${caller}</code>, webhook, Sentinel, bulk) sono state <b>fermate automaticamente</b> per proteggere il budget di €${capEur}.\n` +
       `✅ Il sito continua a rispondere dalla <b>Cache Supabase</b> e il checkout dei clienti paganti resta sempre attivo.`,
       { topic: 'ALERTS_OVERBOOKING', isCritical: true }
     );

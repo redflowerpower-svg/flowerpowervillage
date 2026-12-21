@@ -311,5 +311,10 @@ describe("Hubitat Mirror Anti-Overbooking & Split-Stay Primary Mirror Contract",
       mirrorSrc.includes("hubitat_mirror_lock_") && mirrorSrc.includes("Mirror already in flight (anti-duplicate lock)"),
       "mirrorHubitatReservationToStandby deve acquisire e rilasciare il lock atomico in-flight"
     );
+    assert.ok(
+      mirrorSrc.includes("status=CONFIRMED&startDate=${dateFrom}&endDate=${dateTo}") &&
+        mirrorSrc.includes("cmIn === checkInDate && cmOut === checkOutDate && cmTwin?.key === twin.key"),
+      "reconcileHubitatTwinReservations deve filtrare status=CONFIRMED e saltare mirrorHubitatReservationToStandby se lo specchio combacia già"
+    );
   });
 });

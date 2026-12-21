@@ -64,6 +64,7 @@ import {
   recordOctorateApiCall
 } from "../_helpers/octorate-fetch.js";
 import {
+  applyBulkPatchToGridCache,
   buildMasterGridPayload,
   CACHE_KEY_BOOKINGS_MASTER,
   CACHE_KEY_GRID_MASTER,
@@ -424,8 +425,9 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   const todayStr = getThailandTodayStr();
   const currentYear = new Date().getFullYear();
   const endSeasonStr = `${currentYear + 1}-10-31`;
-  // Full 298-rate Audit + /connection check solo la Domenica (o su ?fullAudit=1); Lun-Sab usa query mirata `product[]=` (5-6 call totali!)
-  const isWeeklyFullAudit = new Date().getUTCDay() === 0 || Boolean(options?.fullAudit);
+  // Full 298-rate Audit + /connection check solo la Domenica ora Thailandia (non su ?alertOnly=1) o su ?fullAudit=1
+  const isThailandSunday = new Date(`${todayStr}T12:00:00Z`).getUTCDay() === 0;
+  const isWeeklyFullAudit = Boolean(options?.fullAudit) || (isThailandSunday && !options?.alertOnly);
 
   const standardOtaConfig = await loadStandardOtaConfig(supabaseAdmin);
   const standardOtaRanges = computeStandardOtaRanges(todayStr, standardOtaConfig);
@@ -1752,6 +1754,7 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     }
 
     if (healedCount > 0) {
+      await applyBulkPatchToGridCache(supabaseAdmin, uniqueHealList, 'resort-sentinel-heal');
       clearOctorateGridCache();
       console.info(`[Resort Sentinel] ✅ Auto-Guarigione completata: ${healedCount}/${uniqueHealList.length} blocchi risigillati/aggiornati su Octorate.`);
 

@@ -12,10 +12,12 @@
 import { ALL_OCTORATE_STRUCTURE_IDS, getOctorateStructureByRoomId } from './octorate-structures.js';
 import {
   AGODA_BUNGALOW_AC_IDS,
+  ALL_ACCOMMODATIONS_MAP,
   getCompanionRateId,
   getHubitatCompanionRateId,
   getHubitatTwinPairByRateId,
   getJungleTwinPairByRateId,
+  HUBITAT_RATE_PAIRS,
   JUNGLE_RATE_PAIRS,
   MOTHER_ROOM_INFOS
 } from './octorate-catalog.js';
@@ -690,7 +692,28 @@ export async function applyBulkPatchToGridCache(
 ): Promise<void> {
   if (!supabaseAdmin || !Array.isArray(blocks) || blocks.length === 0) return;
 
+  const resolveBeRateIdForMother = (roomId: number): number | null => {
+    const jPair = getJungleTwinPairByRateId(roomId);
+    if (jPair?.isMother) {
+      const isFpv = jPair.fpvId === roomId;
+      const bePair = JUNGLE_RATE_PAIRS.find((p) => p.key === jPair.key && p.isBe);
+      return bePair ? (isFpv ? bePair.fpvId : bePair.jungleId) : null;
+    }
+    const hPair = getHubitatTwinPairByRateId(roomId);
+    if (hPair?.isMother) {
+      const isFpv = hPair.fpvId === roomId;
+      const bePair = HUBITAT_RATE_PAIRS.find((p) => p.key === hPair.key && p.isBe);
+      return bePair ? (isFpv ? bePair.fpvId : bePair.hubitatId) : null;
+    }
+    const entry = Object.values(ALL_ACCOMMODATIONS_MAP).find((a) => a.motherId === roomId);
+    const beId = entry?.ids?.[1] ? Number(entry.ids[1]) : 0;
+    return beId > 0 ? beId : null;
+  };
+
   const syntheticByRoom = new Map<number, Map<string, any>>();
+  const explicitMinStayRoomDates = new Set<string>();
+  const mirroredBeMinStay: Array<{ beId: number; date: string; minstay: number }> = [];
+
   for (const b of blocks) {
     const roomId = Number(b?.room);
     if (!roomId || !b?.dateFrom || !b?.dateTo || !b?.values) continue;
@@ -704,14 +727,21 @@ export async function applyBulkPatchToGridCache(
     const end = new Date(`${b.dateTo.slice(0, 10)}T00:00:00Z`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
 
+    const beRateId = b.values.minstay !== undefined ? resolveBeRateIdForMother(roomId) : null;
+
     // Cap a 400 giorni per sicurezza
     for (let i = 0; i < 400 && start <= end; i++) {
       const ds = start.toISOString().slice(0, 10);
       const patch: Record<string, any> = { date: ds };
       if (b.values.price !== undefined) patch.price = Number(b.values.price);
       if (b.values.minstay !== undefined) {
-        patch.minStay = Number(b.values.minstay);
-        patch.minstay = Number(b.values.minstay);
+        const msVal = Number(b.values.minstay);
+        patch.minStay = msVal;
+        patch.minstay = msVal;
+        explicitMinStayRoomDates.add(`${roomId}_${ds}`);
+        if (beRateId && beRateId !== roomId) {
+          mirroredBeMinStay.push({ beId: beRateId, date: ds, minstay: msVal });
+        }
       }
       if (b.values.stopSells !== undefined) patch.stopSells = Boolean(b.values.stopSells);
       if (b.values.closed !== undefined) patch.closed = Boolean(b.values.closed);
@@ -719,6 +749,22 @@ export async function applyBulkPatchToGridCache(
       dMap.set(ds, { ...(dMap.get(ds) || {}), ...patch });
       start.setUTCDate(start.getUTCDate() + 1);
     }
+  }
+
+  // Propaga in cache il minStay dalla Madre alla corrispondente BE (solo se non esiste un blocco BE esplicito)
+  for (const m of mirroredBeMinStay) {
+    if (explicitMinStayRoomDates.has(`${m.beId}_${m.date}`)) continue;
+    let beMap = syntheticByRoom.get(m.beId);
+    if (!beMap) {
+      beMap = new Map<string, any>();
+      syntheticByRoom.set(m.beId, beMap);
+    }
+    beMap.set(m.date, {
+      ...(beMap.get(m.date) || {}),
+      date: m.date,
+      minStay: m.minstay,
+      minstay: m.minstay
+    });
   }
 
   const updatedItems = Array.from(syntheticByRoom.entries()).map(([id, dMap]) => ({
