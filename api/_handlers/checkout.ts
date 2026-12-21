@@ -456,6 +456,13 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
 
     // 2. STRIPE CHECKOUT (FALLBACK)
     if (paymentMethod === 'stripe') {
+      const effectiveRoomName = activePrivateOffer?.roomName || room.name;
+      const effectiveExtraBreakfast = activePrivateOffer ? activePrivateOffer.breakfastCount > 0 : (extraBreakfast === true || extraBreakfast === "true");
+      const effectiveExtraAC = activePrivateOffer ? Boolean(activePrivateOffer.extraAC) : (isAcRequested && acConfig.available);
+      const effectiveAcPricePerNight = activePrivateOffer?.extraAC ? Number(activePrivateOffer.acNightlyPrice || acConfig.pricePerNightTotal) : acConfig.pricePerNightTotal;
+      const effectiveAcTotal = activePrivateOffer?.extraAC ? Number(activePrivateOffer.acNightlyPrice || 0) * nights : totalACPrice;
+      const effectiveDiscountAmount = promoDiscountAmount || directDiscountAmount || 0;
+
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ["card"],
         line_items: [
@@ -463,7 +470,7 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
             price_data: {
               currency: "thb",
               product_data: {
-                name: `Acconto Prenotazione - ${room.name}`,
+                name: `Acconto Prenotazione - ${effectiveRoomName}`,
                 description: `${nights} notti (${checkIn} / ${checkOut}), ${guests} ospiti. Saldo da pagare all'arrivo: ${balanceDue.toLocaleString()} THB`,
               },
               unit_amount: payableDepositAmount * 100,
@@ -472,10 +479,72 @@ export async function handleCreateCheckoutSession(req: VercelRequest, res: Verce
           },
         ],
         mode: "payment",
-        success_url: `${cleanOrigin}/village?session_id={CHECKOUT_SESSION_ID}&booking=success`,
+        success_url: `${cleanOrigin}/village?session_id={CHECKOUT_SESSION_ID}&booking=success&gateway=stripe`,
         cancel_url: `${cleanOrigin}/village?booking=cancelled`,
-        customer_email: guestEmail
+        customer_email: guestEmail,
+        metadata: {
+          accommodationId: String(accommodationId),
+          accommodationName: String(effectiveRoomName),
+          checkIn: String(checkIn),
+          checkOut: String(checkOut),
+          nights: String(nights),
+          guests: String(guests),
+          guestName: String(guestName),
+          guestEmail: String(guestEmail),
+          guestPhone: String(guestPhone),
+          extraBreakfast: String(effectiveExtraBreakfast),
+          extraAC: String(effectiveExtraAC),
+          acType: String(acConfig.type || ""),
+          acPricePerNight: String(effectiveAcPricePerNight || 0),
+          acTotal: String(effectiveAcTotal || 0),
+          grandTotal: String(grandTotal),
+          totalPrice: String(grandTotal),
+          depositAmount: String(payableDepositAmount),
+          depositPaid: String(payableDepositAmount),
+          balanceDue: String(balanceDue),
+          promoCode: String(promoCode || ""),
+          discountType: String(discountType || ""),
+          discountValue: String(discountValue || ""),
+          discountAmount: String(effectiveDiscountAmount),
+          offerToken: String(activePrivateOffer?.token || ""),
+          replacesOctorateId: String(activePrivateOffer?.replacesOctorateId || ""),
+          lang: String(lang || "EN"),
+          gateway: "stripe"
+        }
       });
+
+      const pendingStripeRecord: PendingBookingRecord = {
+        sessionId: session.id,
+        gateway: 'stripe',
+        accommodationId: Number(accommodationId),
+        accommodationName: effectiveRoomName,
+        checkIn,
+        checkOut,
+        nights,
+        guests: Number(guests),
+        guestName,
+        guestEmail,
+        guestPhone,
+        extraBreakfast: effectiveExtraBreakfast,
+        extraAC: effectiveExtraAC,
+        acType: acConfig.type,
+        acPricePerNight: effectiveAcPricePerNight,
+        acTotal: effectiveAcTotal,
+        grandTotal,
+        depositAmount: payableDepositAmount,
+        balanceDue,
+        promoCode: promoCode || null,
+        discountType: discountType || null,
+        discountValue: discountValue || null,
+        discountAmount: effectiveDiscountAmount,
+        offerToken: activePrivateOffer?.token || null,
+        replacesOctorateId: activePrivateOffer?.replacesOctorateId || null,
+        lang: lang || 'EN',
+        origin: cleanOrigin,
+        status: 'pending',
+        createdAt: Date.now()
+      };
+      await savePendingBookingAsync(pendingStripeRecord, supabase);
 
       return res.status(200).json({
         sessionId: session.id,

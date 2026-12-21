@@ -99,6 +99,12 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
   const sb = input.supabaseOverride || supabase;
   const { sessionId, metadata } = input;
   const isKsher = input.gateway === "ksher" || sessionId.startsWith("FPBK");
+  const isStripe = input.gateway === "stripe" || sessionId.startsWith("cs_");
+  const isPaypal = input.gateway === "paypal";
+  const gatewayLabel = isKsher ? "Ksher" : isPaypal ? "PayPal" : "Stripe";
+  const gatewayNotesLabel = isKsher ? "Ksher (PromptPay/Card)" : isPaypal ? "PayPal" : "Stripe";
+  const channelLabelEn = `Website Direct (${gatewayLabel})`;
+  const channelLabelIt = `Sito Web Diretto (${gatewayLabel})`;
   const paymentIntentId = input.paymentIntentId || (isKsher ? `KSHER-${sessionId}` : "");
 
   const {
@@ -188,40 +194,67 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
     };
   };
 
-  if (isKsher && sb) {
-    const existingRecord = await getPendingBookingAsync(sessionId, sb);
-    if (existingRecord?.status === "confirmed" && existingRecord.octorateReservationId) {
-      console.log(`[Verify API] Ksher session ${sessionId} already finalized on Octorate (#${existingRecord.octorateReservationId}). Returning cached result.`);
-      return buildResolvedResult(existingRecord);
+  const existingRecord = sb ? await getPendingBookingAsync(sessionId, sb) : null;
+  const effectiveOfferToken = String(metadata?.offerToken || existingRecord?.offerToken || "").trim();
+  const effectiveReplacesOctorateId = String(metadata?.replacesOctorateId || existingRecord?.replacesOctorateId || "").trim();
+  const effectiveAcType = String(metadata?.acType || existingRecord?.acType || "");
+  const effectiveAcPricePerNight = Number(metadata?.acPricePerNight ?? existingRecord?.acPricePerNight ?? 0) || undefined;
+  const effectiveAcTotal = Number(metadata?.acTotal ?? existingRecord?.acTotal ?? 0) || undefined;
+
+  let prefetchedPrivateOffer: any = null;
+  let allowRetryOverbookingBlocked = false;
+
+  if (existingRecord?.status === "confirmed" && existingRecord.octorateReservationId) {
+    console.log(`[Verify API] Session ${sessionId} already finalized on Octorate (#${existingRecord.octorateReservationId}). Returning cached result.`);
+    return buildResolvedResult(existingRecord);
+  }
+
+  if (existingRecord?.status === "overbooking_blocked") {
+    if (effectiveOfferToken && sb) {
+      prefetchedPrivateOffer = await getPrivateOffer(effectiveOfferToken, sb).catch(() => null);
+      if (prefetchedPrivateOffer && prefetchedPrivateOffer.status === "active") {
+        allowRetryOverbookingBlocked = true;
+        console.warn(`[Verify API] Self-healing stale overbooking_blocked for active private offer ${effectiveOfferToken} (session ${sessionId}).`);
+      }
     }
-    if (existingRecord?.status === "overbooking_blocked") {
-      console.log(`[Verify API] Ksher session ${sessionId} already marked overbooking_blocked. Returning cached result.`);
+    if (!allowRetryOverbookingBlocked) {
+      console.log(`[Verify API] Session ${sessionId} already marked overbooking_blocked. Returning cached result.`);
       return buildResolvedResult(existingRecord);
     }
   }
 
   if (sb) {
-    const claim = await claimPendingBookingForProcessingAsync(sessionId, sb, {
-      gateway: input.gateway || (isKsher ? "ksher" : "stripe"),
-      accommodationId: Number(accommodationId || 0),
-      accommodationName: accommodationName || metadata?.roomName || "",
-      checkIn,
-      checkOut,
-      nights: Number(metadata?.nights || 1),
-      guests: Number(guests || 1),
-      guestName,
-      guestEmail,
-      guestPhone,
-      extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
-      extraAC: extraAC === true || extraAC === "true",
-      grandTotal: finalTotalAmt,
-      depositAmount: depositPaidAmt,
-      balanceDue: balanceDueAmt,
-      promoCode: promoCodeVal,
-      discountAmount: discountAmountVal,
-      lang: metadata?.lang || "EN",
-      origin: input.websiteUrl
-    });
+    const claim = await claimPendingBookingForProcessingAsync(
+      sessionId,
+      sb,
+      {
+        gateway: input.gateway || (isKsher ? "ksher" : "stripe"),
+        accommodationId: Number(accommodationId || 0),
+        accommodationName: accommodationName || metadata?.roomName || "",
+        checkIn,
+        checkOut,
+        nights: Number(metadata?.nights || 1),
+        guests: Number(guests || 1),
+        guestName,
+        guestEmail,
+        guestPhone,
+        extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
+        extraAC: extraAC === true || extraAC === "true",
+        acType: effectiveAcType || undefined,
+        acPricePerNight: effectiveAcPricePerNight,
+        acTotal: effectiveAcTotal,
+        grandTotal: finalTotalAmt,
+        depositAmount: depositPaidAmt,
+        balanceDue: balanceDueAmt,
+        promoCode: promoCodeVal,
+        discountAmount: discountAmountVal,
+        offerToken: effectiveOfferToken || null,
+        replacesOctorateId: effectiveReplacesOctorateId || null,
+        lang: metadata?.lang || "EN",
+        origin: input.websiteUrl
+      },
+      { allowRetryOverbookingBlocked }
+    );
 
     if (!claim.acquired) {
       const existing = claim.existing;
@@ -267,12 +300,12 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
   // Bypass controllato SOLO se la prenotazione proviene da un'offerta privata che sostituisce un'occupazione esistente.
   let skipPreInsertForPrivateOffer = false;
   let privateOfferForSplit: any = null;
-  if (metadata?.offerToken && sb) {
-    const offer = await getPrivateOffer(String(metadata.offerToken), sb).catch(() => null);
+  if (effectiveOfferToken && sb) {
+    const offer = prefetchedPrivateOffer || await getPrivateOffer(effectiveOfferToken, sb).catch(() => null);
     if (offer && offer.status === "active") {
       skipPreInsertForPrivateOffer = true;
       privateOfferForSplit = offer;
-      console.log(`[Verify API] 🎟️ Controlled overbooking bypass for private offer ${offer.token} (replacing #${offer.replacesOctorateId || 'manual_block'})`);
+      console.log(`[Verify API] 🎟️ Controlled overbooking bypass for private offer ${offer.token} (replacing #${effectiveReplacesOctorateId || offer.replacesOctorateId || 'manual_block'})`);
     }
   }
 
@@ -315,7 +348,8 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         `🏡 <b>Alloggio richiesto:</b> ${target.roomName || accommodationName || `#${accommodationId}`} (Struttura ${target.structureId})`,
         `📅 <b>Soggiorno:</b> ${checkIn} → ${checkOut}`,
         `💰 <b>Caparra Incassata:</b> ${depositPaidAmt.toLocaleString("en")} ฿ | <b>Totale:</b> ${finalTotalAmt.toLocaleString("en")} ฿`,
-        `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${isKsher ? "Ksher" : "Stripe"})`,
+        `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${gatewayLabel})`,
+        ...(effectiveOfferToken ? [`🎟️ <b>Offerta Privata:</b> <code>${effectiveOfferToken}</code> (stato: ${prefetchedPrivateOffer?.status || 'verifica richiesta'})`] : []),
         `⚡ <b>Motivo Blocco:</b> ${conflictDetail}`
       ];
       await sendDepartmentTelegramMessage("village", alertLines.join("\n"), { topic: "ALERTS_OVERBOOKING", isCritical: true });
@@ -447,7 +481,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         notesLines.push(promoLine);
       }
       notesLines.push(
-        `Gateway & Session   : ${isKsher ? "Ksher (PromptPay/Card)" : "Stripe"} - ${sessionId}`,
+        `Gateway & Session   : ${gatewayNotesLabel} - ${sessionId}`,
         `===============================================`
       );
 
@@ -571,7 +605,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
             referenceTime: new Date().toISOString(),
             amount: depositPaidAmt,
             transaction: paymentIntentId || sessionId,
-            description: `Deposit paid via ${isKsher ? "Ksher" : "Stripe"} - Session: ${sessionId}`,
+            description: `Deposit paid via ${gatewayLabel} - Session: ${sessionId}`,
             status: "NORMAL"
           };
 
@@ -606,7 +640,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                 guestName,
                 isCancelled: false,
                 channelId: 233,
-                channelName: isKsher ? "Website Direct (Ksher)" : "Website Direct (Stripe)",
+                channelName: channelLabelEn,
                 totalGross: primaryRoomGross,
                 origPrivateNotes: primaryNotes,
                 totalGuest,
@@ -631,7 +665,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                 guestName,
                 status: "CONFIRMED",
                 channelId: 233,
-                channelName: isKsher ? "Website Direct (Ksher)" : "Website Direct (Stripe)",
+                channelName: channelLabelEn,
                 totalGross: primaryRoomGross,
                 origPrivateNotes: primaryNotes,
                 totalGuest,
@@ -654,7 +688,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
               productId: usedProductId,
               reservationId: octorateReservationId,
               guestName,
-              channelName: isKsher ? "Sito Web Diretto (Ksher)" : "Sito Web Diretto (Stripe)",
+              channelName: channelLabelIt,
               supabaseAdmin: sb
             });
           } catch (shieldErr) {
@@ -677,7 +711,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                   `Breakfast: ${seg.breakfastCount > 0 ? `${seg.breakfastCount}/day @ ${seg.breakfastUnitPrice} THB (no discount)` : "Not included"}`,
                   `AC: ${seg.extraAC ? "Included" : "Not included"}`,
                   `Segment Total: ${Number(seg.subtotal).toLocaleString("en")} THB | Full Offer Deposit: ${depositPaidAmt.toLocaleString("en")} THB`,
-                  `Gateway & Session: ${isKsher ? "Ksher" : input.gateway} - ${sessionId}`
+                  `Gateway & Session: ${gatewayLabel} - ${sessionId}`
                 ].join("\n");
 
                 const segBody = (pid: number) => ({
@@ -723,7 +757,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                         guestName,
                         status: "CONFIRMED",
                         channelId: 233,
-                        channelName: isKsher ? "Website Direct (Ksher)" : "Website Direct (Stripe)",
+                        channelName: channelLabelEn,
                         totalGross: Number(seg.subtotal),
                         origPrivateNotes: segNotes,
                         totalGuest: Math.max(1, Number(seg.adults || 1) + Number(seg.children || 0)),
@@ -739,7 +773,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                       productId: segProductId,
                       reservationId: segResId,
                       guestName,
-                      channelName: isKsher ? "Sito Web Diretto (Ksher)" : "Sito Web Diretto (Stripe)",
+                      channelName: channelLabelIt,
                       supabaseAdmin: sb
                     }).catch(() => null);
                   }
@@ -775,7 +809,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         console.error(`[Verify API] ${octorateError}`);
       }
     } else {
-      octorateError = `Octorate non connesso (token mancante). Prenotazione registrata solo su ${isKsher ? "Ksher" : "Stripe"}.`;
+      octorateError = `Octorate non connesso (token mancante). Prenotazione registrata solo su ${gatewayLabel}.`;
       console.error(`[Verify API] ${octorateError}`);
     }
   } catch (octErr: any) {
@@ -803,16 +837,21 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       guestPhone,
       extraBreakfast: extraBreakfast === true || extraBreakfast === "true",
       extraAC: extraAC === true || extraAC === "true",
+      acType: effectiveAcType || undefined,
+      acPricePerNight: effectiveAcPricePerNight,
+      acTotal: effectiveAcTotal,
       grandTotal: finalTotalAmt,
       depositAmount: depositPaidAmt,
       balanceDue: balanceDueAmt,
       promoCode: promoCodeVal,
       discountAmount: discountAmountVal,
+      offerToken: effectiveOfferToken || null,
+      replacesOctorateId: effectiveReplacesOctorateId || null,
       lang: metadata?.lang || "EN"
     };
     savedBookingRecord = await updatePendingBookingStatusAsync(sessionId, statusPatch, sb);
-    if (metadata?.offerToken && sb) {
-      await markPrivateOfferRedeemed(String(metadata.offerToken), sessionId, sb);
+    if (effectiveOfferToken && octorateReservationId && sb) {
+      await markPrivateOfferRedeemed(effectiveOfferToken, sessionId, sb);
       await sendDepartmentTelegramMessage(
         "village",
         `🎟️ <b>Offerta Privata Pagata & Confermata!</b>\n` +
@@ -842,7 +881,8 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         `🏡 <b>Alloggio:</b> ${target.roomName || accommodationName || `#${accommodationId}`} (Struttura ${target.structureId})`,
         `📅 <b>Soggiorno:</b> ${checkIn} → ${checkOut}`,
         `💰 <b>Totale:</b> ${finalTotalAmt.toLocaleString("en")} ฿ | <b>Caparra Pagata:</b> ${depositPaidAmt.toLocaleString("en")} ฿ | <b>Saldo:</b> ${balanceDueAmt.toLocaleString("en")} ฿`,
-        `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${isKsher ? "Ksher" : "Stripe"})`,
+        `🧾 <b>Sessione Gateway:</b> <code>${sessionId}</code> (${gatewayLabel})`,
+        ...(effectiveOfferToken ? [`🎟️ <b>Offerta Privata:</b> <code>${effectiveOfferToken}</code>`] : []),
         `❌ <b>Errore Octorate:</b> <code>${String(octorateError).slice(0, 300)}</code>`,
         ...(driveBackupRes?.folderUrl ? [`📁 <b>Backup Google Drive:</b> ${driveBackupRes.folderUrl}`] : [])
       ];
@@ -873,7 +913,9 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         discountAmount: discountAmountVal,
         promoDiscountAmount: discountAmountVal,
         extraBreakfast: String(extraBreakfast === true || extraBreakfast === "true"),
-        extraAC: String(extraAC === true || extraAC === "true")
+        extraAC: String(extraAC === true || extraAC === "true"),
+        offerToken: effectiveOfferToken,
+        replacesOctorateId: effectiveReplacesOctorateId
       };
 
       const pdfBuffer = await generateConfirmationPDF(fullMetadata, octorateReservationId, websiteUrl);
@@ -907,7 +949,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
           await backupBookingToGoogleDrive(emailUpdated, sb).catch(() => null);
         }
       }
-      if (!isKsher) {
+      if (isStripe) {
         console.log(`[Verify API] Updating Stripe Checkout Session ${sessionId} metadata...`);
         await stripe.checkout.sessions.update(sessionId, {
           metadata: {

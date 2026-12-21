@@ -270,6 +270,9 @@ function buildFallbackPendingRecord(
     guestPhone: seed?.guestPhone || '',
     extraBreakfast: Boolean(seed?.extraBreakfast),
     extraAC: Boolean(seed?.extraAC),
+    acType: seed?.acType,
+    acPricePerNight: seed?.acPricePerNight,
+    acTotal: seed?.acTotal,
     grandTotal: Number(seed?.grandTotal || 0),
     depositAmount: Number(seed?.depositAmount || 0),
     balanceDue: Number(seed?.balanceDue || 0),
@@ -277,6 +280,8 @@ function buildFallbackPendingRecord(
     discountType: seed?.discountType ?? null,
     discountValue: seed?.discountValue ?? null,
     discountAmount: seed?.discountAmount ?? 0,
+    offerToken: seed?.offerToken ?? null,
+    replacesOctorateId: seed?.replacesOctorateId ?? null,
     lang: seed?.lang || 'EN',
     origin: seed?.origin,
     createdAt: seed?.createdAt || Date.now(),
@@ -293,8 +298,10 @@ function buildFallbackPendingRecord(
 export async function claimPendingBookingForProcessingAsync(
   sessionId: string,
   supabaseAdmin?: any,
-  seedRecord?: Partial<PendingBookingRecord>
+  seedRecord?: Partial<PendingBookingRecord>,
+  options?: { allowRetryOverbookingBlocked?: boolean }
 ): Promise<{ acquired: boolean; existing: PendingBookingRecord | null }> {
+  const allowRetryOverbookingBlocked = Boolean(options?.allowRetryOverbookingBlocked);
   if (!sessionId) return { acquired: false, existing: null };
 
   const client = supabaseAdmin || getDefaultSupabaseAdmin();
@@ -349,7 +356,7 @@ export async function claimPendingBookingForProcessingAsync(
       savePendingBooking(existing);
       return { acquired: false, existing };
     }
-    if (rowStatus === 'overbooking_blocked' || existing?.status === 'overbooking_blocked') {
+    if ((rowStatus === 'overbooking_blocked' || existing?.status === 'overbooking_blocked') && !allowRetryOverbookingBlocked) {
       if (existing) savePendingBooking(existing);
       return { acquired: false, existing };
     }

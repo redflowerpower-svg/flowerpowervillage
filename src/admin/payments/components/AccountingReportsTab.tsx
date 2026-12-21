@@ -41,6 +41,25 @@ export interface PaymentInvoiceRecord {
   reconciled?: boolean;
 }
 
+export interface PaymentAnomalyRecord {
+  sessionId: string;
+  status: string;
+  gateway: string;
+  guestName: string;
+  guestEmail: string;
+  guestPhone: string;
+  accommodationName: string;
+  checkIn: string;
+  checkOut: string;
+  depositAmount: number;
+  grandTotal: number;
+  offerToken: string | null;
+  replacesOctorateId: string | null;
+  octorateError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 const RECONCILED_KSHER_MONTHS = new Set(['2026-11']);
 
 function getMonthBounds(ym: string): { from: string; to: string } {
@@ -95,6 +114,10 @@ export const AccountingReportsTab: React.FC = () => {
   const [dateTo, setDateTo] = useState<string>(() => getMonthBounds(getDefaultAccountingMonth()).to);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [records, setRecords] = useState<PaymentInvoiceRecord[]>([]);
+  const [paymentAnomalies, setPaymentAnomalies] = useState<PaymentAnomalyRecord[]>([]);
+  const [recoveringSessionId, setRecoveringSessionId] = useState<string | null>(null);
+  const [reconcilingAll, setReconcilingAll] = useState<boolean>(false);
+  const [anomalyFeedback, setAnomalyFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(true);
   const [previewGateway, setPreviewGateway] = useState<'ksher' | 'omise' | 'paypal'>('ksher');
@@ -166,17 +189,17 @@ export const AccountingReportsTab: React.FC = () => {
     };
   } | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
+  const loadTransactionsAndAnomalies = () => {
     setLoading(true);
-    Promise.all([
-      fetch('/api/payments-admin?action=get-transactions').then((r) => r.json()).catch(() => ({ transactions: [] })),
+    return Promise.all([
+      fetch('/api/payments-admin?action=get-transactions').then((r) => r.json()).catch(() => ({ transactions: [], anomalies: [] })),
       fetch('/api/payments-admin?action=omise-list-charges').then((r) => r.json()).catch(() => ({ charges: [] }))
     ])
       .then(([txData, omiseData]) => {
-        if (!isMounted) return;
         setLoading(false);
         const dbRecords: PaymentInvoiceRecord[] = Array.isArray(txData?.transactions) ? txData.transactions : [];
+        const anomalyRows: PaymentAnomalyRecord[] = Array.isArray(txData?.anomalies) ? txData.anomalies : [];
+        setPaymentAnomalies(anomalyRows);
         const omiseRecords: PaymentInvoiceRecord[] = (Array.isArray(omiseData?.charges) ? omiseData.charges : [])
           .filter((ch: any) => ch.paid && ch.status === 'successful' && !ch.refunded)
           .map((ch: any) => {
@@ -208,15 +231,75 @@ export const AccountingReportsTab: React.FC = () => {
         setOmiseTransfers(Array.isArray(omiseData?.transfers) ? omiseData.transfers : []);
       })
       .catch((err) => {
-        if (!isMounted) return;
         setLoading(false);
         setRecords([]);
         console.warn('Could not fetch DB/Omise transactions:', err);
       });
-    return () => {
-      isMounted = false;
-    };
+  };
+
+  useEffect(() => {
+    void loadTransactionsAndAnomalies();
   }, []);
+
+  const handleRecoverKsherOrder = async (sessionId: string) => {
+    setRecoveringSessionId(sessionId);
+    setAnomalyFeedback(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) {
+        setAnomalyFeedback({ type: 'err', text: 'Sessione Admin non attiva per recuperare ordini Ksher.' });
+        return;
+      }
+      const res = await fetch('/api/payments-admin?action=ksher-recover-order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({ sessionId })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setAnomalyFeedback({
+          type: 'err',
+          text: data?.error || `Recupero non riuscito per ${sessionId} (stato: ${data?.octorateStatus || data?.ksherResult || 'errore'}).`
+        });
+      } else {
+        setAnomalyFeedback({
+          type: 'ok',
+          text: `Ordine ${sessionId} recuperato e confermato su Octorate (#${data.octorateReservationId}).`
+        });
+      }
+      await loadTransactionsAndAnomalies();
+    } catch (err: any) {
+      setAnomalyFeedback({ type: 'err', text: err?.message || 'Errore di rete durante il recupero Ksher.' });
+    } finally {
+      setRecoveringSessionId(null);
+    }
+  };
+
+  const handleReconcileAllKsherPending = async () => {
+    setReconcilingAll(true);
+    setAnomalyFeedback(null);
+    try {
+      const res = await fetch('/api/payments-admin?action=ksher-reconcile-pending');
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setAnomalyFeedback({ type: 'err', text: data?.error || 'Errore durante la riconciliazione Ksher.' });
+      } else {
+        setAnomalyFeedback({
+          type: 'ok',
+          text: `Riconciliazione completata: controllati ${data.checked || 0}, recuperati ${data.reconciled || 0}, scaduti ${data.expired || 0}.`
+        });
+      }
+      await loadTransactionsAndAnomalies();
+    } catch (err: any) {
+      setAnomalyFeedback({ type: 'err', text: err?.message || 'Errore di rete durante la riconciliazione.' });
+    } finally {
+      setReconcilingAll(false);
+    }
+  };
 
   const fetchKsherEtaxPreview = async () => {
     if (!dateFrom || !dateTo) return;
@@ -486,6 +569,113 @@ export const AccountingReportsTab: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Anomalies / Stuck / Blocked Payments Panel (Excluded from Tax Totals) */}
+      {(paymentAnomalies.length > 0 || anomalyFeedback) && (
+        <section
+          id="ksher-anomalies-panel"
+          aria-label="Ordini bloccati o in attesa di conferma"
+          className="bg-red-950/40 border border-red-500/40 rounded-3xl p-5 shadow-xl space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/20 border border-red-500/40 flex items-center justify-center text-red-300 flex-shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-red-200">
+                  Ordini in Sospeso / Bloccati / Da Verificare ({paymentAnomalies.length})
+                </h3>
+                <p className="text-xs text-red-200/80 mt-0.5">
+                  Ultimi 14 giorni. Questi ordini non alterano i totali fiscali finché non risultano confermati su Octorate.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-reconcile-ksher-pending"
+              disabled={reconcilingAll}
+              onClick={handleReconcileAllKsherPending}
+              className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-stone-950 rounded-xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer self-start sm:self-auto"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${reconcilingAll ? 'animate-spin' : ''}`} />
+              <span>{reconcilingAll ? 'Riconciliazione...' : 'Riconcilia Tutti i Pending Ksher'}</span>
+            </button>
+          </div>
+
+          {anomalyFeedback && (
+            <div
+              className={`rounded-xl px-4 py-2.5 text-xs font-bold border ${
+                anomalyFeedback.type === 'ok'
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                  : 'bg-red-950/70 border-red-500/50 text-red-200'
+              }`}
+            >
+              {anomalyFeedback.text}
+            </div>
+          )}
+
+          {paymentAnomalies.length > 0 && (
+            <div className="space-y-2.5">
+              {paymentAnomalies.map((an) => {
+                const isKsherRow = an.gateway === 'ksher' || an.sessionId.startsWith('FP');
+                const badgeClass =
+                  an.status === 'overbooking_blocked'
+                    ? 'bg-red-500/20 text-red-200 border-red-400/50'
+                    : an.status === 'octorate_failed'
+                      ? 'bg-orange-500/20 text-orange-200 border-orange-400/50'
+                      : 'bg-amber-500/20 text-amber-200 border-amber-400/50';
+                return (
+                  <div
+                    key={an.sessionId}
+                    className="bg-stone-950/70 border border-stone-800 rounded-2xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-black text-white">{an.sessionId}</span>
+                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${badgeClass}`}>
+                          {an.status}
+                        </span>
+                        {an.offerToken && (
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200 border border-purple-400/40">
+                            Offerta Privata
+                          </span>
+                        )}
+                        <span className="text-[11px] font-bold text-stone-400">
+                          {an.gateway.toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="text-xs text-stone-200">
+                        <span className="font-bold">{an.guestName}</span>
+                        {an.guestEmail ? ` (${an.guestEmail})` : ''} · {an.accommodationName || 'Alloggio'} · {an.checkIn} → {an.checkOut} ·{' '}
+                        <span className="font-black text-amber-300">Caparra {Number(an.depositAmount || 0).toLocaleString('it-IT')} THB</span>
+                      </p>
+                      {an.octorateError && (
+                        <p className="text-[11px] text-red-300/90 break-words">{an.octorateError}</p>
+                      )}
+                    </div>
+                    {isKsherRow && (
+                      <button
+                        type="button"
+                        disabled={recoveringSessionId === an.sessionId}
+                        onClick={() => handleRecoverKsherOrder(an.sessionId)}
+                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white rounded-xl text-xs font-black flex items-center gap-2 whitespace-nowrap cursor-pointer self-start lg:self-auto"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${recoveringSessionId === an.sessionId ? 'animate-spin' : ''}`} />
+                        <span>
+                          {recoveringSessionId === an.sessionId
+                            ? 'Verifica Ksher...'
+                            : 'Verifica Ksher & Recupera su Octorate'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Header Banner */}
       <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-6 shadow-xl backdrop-blur-md">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
