@@ -3,6 +3,40 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📅 [21/12/2026 - ORE 19:00] · PULIZIA 3 PRENOTAZIONI CANCELLATE (`Coutelle ×2`, `van der himst`) & RIPRISTINO LIVE `Shannon Docherty` (`19–24 APR`)
+- **Cosa abbiamo fatto:**
+  1. 🗑️ **Rimosse 3 prenotazioni cancellate su entrambe le strutture (`366879` + `807324`)**: eliminati con `HTTP 200` `#130833198`/`#123142547` (*Coutelle Jerome*, JVL `17–21 Feb`), `#130833197`/`#123142462` (*Coutelle Jerome*, JVR `17–21 Feb`) e `#130833195`/`#126071535` (*van der himst Marcel*, JVL `24–31 Mar`).
+  2. 🟢 **Riapertura pulita date liberate (tariffe AC blindate)**: `17–20 Feb 2027` (`JV`, `JVL`, `JVR`) e `24–30 Mar 2027` (`JV`, `JVL`, `JVR`) tutte verificate live a **`1O/m2`**.
+  3. 🛡️ **Inserita Shannon Docherty (`#131067903`, Booking `6901105310`) su `366879`**: `JVR 7d` (`Room Only`), `2027-04-19 → 2027-04-24`, `11.353,54 THB`, `2` adulti; bloccate `960387` (`JVR`) e `960389` (`JV`) a `0S/m2`. *(Nota: in coda da riaprire `960385` `JVL` su `19–23 Apr` passata a `0O` per cascata suite — pronto [fix-jvl-apr19-23.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scratch/fix-jvl-apr19-23.mjs)).*
+  4. ✅ **Verifica live Booking.com FPV (`156` prenotazioni live)**: **0** prenotazioni cancellate residue, **0** prenotazioni XLS mancanti su tutte e 3 le strutture.
+- **Stato:** 🟢 **COMPLETATO LIVE SU OCTORATE** *(ultimo ritocco opzionale: `node scratch/fix-jvl-apr19-23.mjs` per riaprire l'ala sinistra `JVL` ad aprile)*.
+
+---
+
+### 📅 [21/12/2026 - ORE 17:55] · FIX DEFINITIVO MINSTAY DINAMICO (MURO BUDGET, CACHE POISONING, FUSO ORARIO SENTINEL & SPRECO MIRROR HUBITAT) + RIALLINEAMENTO LIVE `Internal Room` (`23 DIC`)
+- **Cosa abbiamo fatto:**
+  1. 🔓 **Esenzione Caller Critici MinStay Webhook/Sentinel ([octorate-fetch.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-fetch.ts))**: Aggiunti `'octorate webhook 24/7'`, `'octorate-webhook:targeted-cal'`, `'octorate-webhook:single-res'`, `'octorate webhook hard-lock'` e `'resort sentinelwave'` a `NEVER_BLOCK_CUSTOMER_CALLERS` (mantenendo sotto tetto gli scan completi come `cal-full` e `cascade-sync`), e resi dinamici gli importi € negli alert Telegram di `notifyHardWallOncePerDay`.
+  2. 🛡️ **Stop Cache Poisoning & Alert Critico Telegram ([octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts))**: La patch cache `'webhook-gap-fill'` viene eseguita ora **solo** se `succeededItems > 0 && lastStatus >= 200 && lastStatus < 300`; in caso di errore invia subito un alert critico Telegram senza sovrascrivere la cache.
+  3. 🔄 **Propagazione Cache Madre → BE ([octorate-cache.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-cache.ts))**: `applyBulkPatchToGridCache` riflette ora il `minstay` della Madre anche sulla relativa tariffa BE (senza sovrascrivere eventuali blocchi BE espliciti).
+  4. 🌏 **Fix Fuso Orario Domenica Thailandia & Cache Sync Sentinel ([resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts))**: Corretto `isWeeklyFullAudit` usando il giorno settimanale di `todayStr` (`Asia/Bangkok`) ed escludendo `options?.alertOnly`; aggiunta patch `applyBulkPatchToGridCache` (`'resort-sentinel-heal'`) quando `healedCount > 0`.
+  5. ✂️ **Taglio Sprechi API Mirror Hubitat ([octorate-hubitat-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-hubitat-mirror.ts))**: Aggiunto `&status=CONFIRMED` in `reconcileHubitatTwinReservations` e fast-path che evita `verify-existing` quando `canonicalMirror` combacia già per date e camera.
+  6. 🧪 **Test Contrattuali ([min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts), [structures-and-mirror.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/structures-and-mirror.contract.test.ts))**: Aggiunti test di regressione per tutte le 5 protezioni.
+  7. 🌐 **Riallineamento Live Octorate (`Internal Room`, `23 Dic 2026`)**: Rimosso cache poisoning via `forceRefresh=1` (confermato `av=1, ms=2` live), inviato `POST /api/octorate-min-stay` su `293942` → `minStay=1` (`HTTP 200`), verificato read-back live: **`293942 Internal room` = `av=1, ms=1`** e **`449742 Internal BE` = `av=1, ms=1`**.
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per rilasciare le fix di codice in produzione.
+
+---
+
+### 📅 [20/12/2026 - ORE 22:16] · FIX GHOST STOP-SELL `Jungle Villa Right` (`01–04 FEB`) & `Room 4` (`18–19 GEN`, `19–23/28 FEB`) + AUDIT TOTALE 18 CAMERE × 316 GG
+- **Causa reale trovata:** Su **Jungle Villa Right** (`960387`, BE `960427`, AirBnB `960433`), le date `01–04 Feb 2027` avevano un **ghost `stopSells=true`** pur essendo `Main bnb-7d` (`960429`) aperta e senza prenotazioni fino al check-in di *Dana Korandova* (`05 Feb`). Questo: (1) faceva risultare il `31 Gen` come falso buco isolato da 1 notte (`minStay=1`), e (2) bloccava Mother/BE/AirBnB sul `04 Feb` nascondendo il triangolino di avviso su Octorate. Trovati e puliti ghost `stopSells` analoghi anche su **Room 4** (`BE 971356` `18–19 Gen`; `BE 971356` + `AirBnB 971362` `19–23 Feb` e `28 Feb`).
+- **Verifica live post-fix:**
+  - `Jungle Villa Right` (tutti i 13 rate plan): `31 Gen .. 04 Feb` tutti a **`minStay=2`** e aperti (`Mother`, `BE`, `Main bnb-7d`, `AirBnB`); tariffe AC rimaste sigillate (`S`).
+  - Audit totale **18 camere × 316 giorni (`2026-12-20 .. 2027-10-31`)**: **`0 mismatches`** su tutte le 18 camere (Mother + BE).
+  - Audit `stopSells` `Mother/BE/AirBnB vs Main bnb-7d` su tutte le 9 camere aperte: **`0 mismatches`**.
+  - Invalidata `octorate_cache_store` (`grid_master_v1`).
+- **Stato:** 🟢 **RISOLTO LIVE SU OCTORATE PMS** (nessuna modifica sorgente necessaria).
+
+---
+
 ### 📅 [20/12/2026 - ORE 22:08] · ELIMINAZIONE LIVE DUPLICATI HUBITAT (`ROOM 2 2` & `ROOM 3 2`) + BLINDATURA ANTI-DUPLICATO 3 LIVELLI
 - **Cosa abbiamo fatto:**
   1. 🧹 **Pulizia Live su Octorate Hubitat `619403`**: Rimossi i 2 specchi duplicati di *Ewa Krowicka* che generavano la riga rossa `Overbooking`:

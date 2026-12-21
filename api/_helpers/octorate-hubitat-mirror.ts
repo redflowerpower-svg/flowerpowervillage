@@ -1070,7 +1070,7 @@ export async function reconcileHubitatTwinReservations(
     let page = 0;
     while (page < 10) {
       const r = await hubitatMirrorFetch(
-        `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&startDate=${dateFrom}&endDate=${dateTo}&size=100&page=${page}`,
+        `https://api.octorate.com/connect/rest/v1/reservation/${structId}?type=STAY&status=CONFIRMED&startDate=${dateFrom}&endDate=${dateTo}&size=100&page=${page}`,
         { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
         'hubitat-mirror:reconcile-list',
         supabaseAdmin
@@ -1198,6 +1198,18 @@ export async function reconcileHubitatTwinReservations(
               { id: `hubitat_mirror_target_${canonicalMirror.id}`, bot_token: srcId, chat_id: srcStruct, updated_at: nowIso }
             ]);
           }
+        }
+
+        // Fast-path anti-spreco API: se lo specchio canonico è già presente con stesse date e stessa camera, evita verify-existing
+        const cmIn = toThailandDateStr(canonicalMirror?.checkin || canonicalMirror?.checkIn);
+        const cmOut = toThailandDateStr(canonicalMirror?.checkout || canonicalMirror?.checkOut);
+        const cmTwin = resolveHubitatTwinByProductOrName(
+          canonicalMirror?.product || canonicalMirror?.pmsProduct || canonicalMirror?.accommodation_id || canonicalMirror?.roomId,
+          canonicalMirror?.roomName || canonicalMirror?.accommodation_name
+        );
+        if (cmIn === checkInDate && cmOut === checkOutDate && cmTwin?.key === twin.key) {
+          skipped++;
+          continue;
         }
       }
 
