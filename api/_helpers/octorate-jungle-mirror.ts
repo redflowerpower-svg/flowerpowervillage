@@ -383,24 +383,41 @@ export function resolveMirrorTargetProductId(
  * con doppia protezione anti-loop tramite MIRROR_TAG e registro inverso Supabase.
  */
 /**
- * Cancella una prenotazione su Octorate tramite DELETE con fallback PATCH status=CANCELLED.
+ * Cancella una prenotazione su Octorate tramite DELETE con fallback PATCH status=CANCELLED,
+ * verificando esplicitamente l'esito reale di entrambe le chiamate.
  */
 async function cancelOctorateReservationDirect(
   accessToken: string,
   structureId: string,
   reservationId: string,
-  privateNotes: string
-): Promise<void> {
-  const delRes = await mirrorFetch(
-    `https://api.octorate.com/connect/rest/v1/reservation/${structureId}/${reservationId}`,
-    {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-    },
-    'jungle-mirror:cancel'
-  );
-  if (!delRes.ok) {
-    await mirrorFetch(
+  privateNotes: string,
+  supabaseAdmin?: any
+): Promise<{ ok: boolean; method: 'DELETE' | 'PATCH' | 'failed'; status?: number; error?: string }> {
+  let delStatus: number | undefined;
+  let delError = '';
+  try {
+    const delRes = await mirrorFetch(
+      `https://api.octorate.com/connect/rest/v1/reservation/${structureId}/${reservationId}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
+      },
+      'jungle-mirror:cancel',
+      supabaseAdmin
+    );
+    delStatus = delRes?.status;
+    if (delRes && (delRes.ok || delRes.status === 404)) {
+      return { ok: true, method: 'DELETE', status: delRes.status };
+    }
+    delError = delRes ? await delRes.text().catch(() => '') : 'Empty DELETE response';
+  } catch (err: any) {
+    delError = err?.message || String(err);
+  }
+
+  let patchStatus: number | undefined;
+  let patchError = '';
+  try {
+    const patchRes = await mirrorFetch(
       `https://api.octorate.com/connect/rest/v1/reservation/${structureId}/${reservationId}`,
       {
         method: 'PATCH',
@@ -413,13 +430,28 @@ async function cancelOctorateReservationDirect(
           status: 'CANCELLED',
           privateNotes
         })
-      }
+      },
+      'jungle-mirror:cancel',
+      supabaseAdmin
     );
+    patchStatus = patchRes?.status;
+    if (patchRes && (patchRes.ok || patchRes.status === 404)) {
+      return { ok: true, method: 'PATCH', status: patchRes.status };
+    }
+    patchError = patchRes ? await patchRes.text().catch(() => '') : 'Empty PATCH response';
+  } catch (err: any) {
+    patchError = err?.message || String(err);
   }
+
+  const finalStatus = patchStatus ?? delStatus;
+  const finalError = `DELETE(${delStatus ?? 'err'}): ${String(delError).slice(0, 160)} | PATCH(${patchStatus ?? 'err'}): ${String(patchError).slice(0, 160)}`;
+  console.error(`[JUNGLE MIRROR] ❌ Cancellazione fallita su Octorate ${structureId} #${reservationId}: ${finalError}`);
+  return { ok: false, method: 'failed', status: finalStatus, error: finalError };
 }
 
 /**
- * Salva e logga eventuali errori del mapping bidirezionale mirror_res / mirror_target su Supabase.
+ * Salva e logga eventuali errori del mapping bidirezionale mirror_res / mirror_target su Supabase,
+ * rimuovendo eventuali chiavi reverse obsolete quando uno specchio viene rimpiazzato da un nuovo ID.
  */
 async function upsertMirrorMapping(
   supabaseAdmin: any,
@@ -429,10 +461,26 @@ async function upsertMirrorMapping(
   targetReservationId: string
 ): Promise<void> {
   if (!supabaseAdmin) return;
+  const mapKey = `mirror_res_${srcStruct}_${sourceReservationId}`;
+  try {
+    const { data: existingRow } = await supabaseAdmin
+      .from('telegram_config')
+      .select('bot_token, chat_id')
+      .eq('id', mapKey)
+      .maybeSingle();
+    if (existingRow?.chat_id && String(existingRow.chat_id) !== String(targetReservationId)) {
+      const oldStruct = String(existingRow.bot_token || targetStructureId);
+      const oldReverseKey = `mirror_target_${oldStruct}_${existingRow.chat_id}`;
+      await supabaseAdmin.from('telegram_config').delete().eq('id', oldReverseKey);
+    }
+  } catch (cleanupErr) {
+    console.warn(`[JUNGLE MIRROR] Warning pulizia vecchio mapping reverse per #${sourceReservationId}:`, cleanupErr);
+  }
+
   const now = new Date().toISOString();
   const { error } = await supabaseAdmin.from('telegram_config').upsert([
     {
-      id: `mirror_res_${srcStruct}_${sourceReservationId}`,
+      id: mapKey,
       bot_token: String(targetStructureId),
       chat_id: String(targetReservationId),
       updated_at: now
@@ -467,39 +515,64 @@ async function findExistingMirrorsOnTarget(params: {
   targetStructureId: JungleSourceStructureId;
   checkInDate: string;
   checkOutDate: string;
+  includeNonConfirmed?: boolean;
 }): Promise<{ canonicalId: string | null; extraDuplicateIds: string[] }> {
-  const { accessToken, srcStruct, sourceReservationId, targetStructureId, checkInDate, checkOutDate } = params;
+  const {
+    accessToken,
+    srcStruct,
+    sourceReservationId,
+    targetStructureId,
+    checkInDate,
+    checkOutDate,
+    includeNonConfirmed
+  } = params;
   const startDate = shiftIsoDays(checkInDate, -1);
   const endDate = shiftIsoDays(checkOutDate, 1);
   const canonicalRefer = `MIRROR-${sourceReservationId}`.slice(0, 25);
   const referPrefix = `MIRROR-${sourceReservationId}-`;
   const origMarkerRegex = new RegExp(`Orig:\\s*${srcStruct}\\s*#${sourceReservationId}(?:\\D|$)`);
+  const inactiveStatuses = new Set(['CANCELLED', 'CANCELED', 'DELETED', 'VOID', 'REJECTED']);
 
   const matches: Array<{ id: string; refer: string }> = [];
-  for (let page = 0; page < 5; page++) {
-    const url = `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}?type=STAY&status=CONFIRMED&startDate=${startDate}&endDate=${endDate}&size=100&page=${page}`;
-    const res = await mirrorFetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
-    }, 'jungle-mirror:find-existing').catch(() => null);
-    if (!res || !res.ok) break;
-    const json: any = await res.json().catch(() => ({}));
-    const rows: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
-    if (rows.length === 0) break;
+  const scanWindow = async (winStart: string, winEnd: string) => {
+    for (let page = 0; page < 5; page++) {
+      const statusFilter = includeNonConfirmed ? '' : '&status=CONFIRMED';
+      const url = `https://api.octorate.com/connect/rest/v1/reservation/${targetStructureId}?type=STAY${statusFilter}&startDate=${winStart}&endDate=${winEnd}&size=100&page=${page}`;
+      const res = await mirrorFetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
+      }, 'jungle-mirror:find-existing').catch(() => null);
+      if (!res || !res.ok) break;
+      const json: any = await res.json().catch(() => ({}));
+      const rows: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+      if (rows.length === 0) break;
 
-    for (const r of rows) {
-      const status = String(r.status || '').toUpperCase();
-      if (status === 'CANCELLED' || status === 'CANCELED') continue;
-      const refer = String(r.refer || '');
-      const notes = String(r.privateNotes || '');
-      const isMatch =
-        refer === canonicalRefer ||
-        refer.startsWith(referPrefix) ||
-        origMarkerRegex.test(notes);
-      if (isMatch && r.id) {
-        matches.push({ id: String(r.id), refer });
+      for (const r of rows) {
+        const status = String(r.status || '').toUpperCase().trim();
+        if (inactiveStatuses.has(status)) continue;
+        const refer = String(r.refer || '');
+        const notes = String(r.privateNotes || '');
+        const isMatch =
+          refer === canonicalRefer ||
+          refer.startsWith(referPrefix) ||
+          origMarkerRegex.test(notes);
+        if (isMatch && r.id) {
+          matches.push({ id: String(r.id), refer });
+        }
       }
+      if (rows.length < 100) break;
     }
-    if (rows.length < 100) break;
+  };
+
+  await scanWindow(startDate, endDate);
+
+  // Fallback per numero prenotazione (indipendente dalle date) se la cancellazione non trova lo specchio nella finestra stretta
+  if (matches.length === 0 && includeNonConfirmed) {
+    const wideStart = shiftIsoDays(checkInDate, -90);
+    const wideEnd = shiftIsoDays(checkOutDate, 90);
+    await scanWindow(wideStart, wideEnd);
+    if (matches.length > 0) {
+      console.log(`[JUNGLE MIRROR] Specchio per #${sourceReservationId} trovato via fallback numero prenotazione (±90gg):`, matches.map(m => m.id));
+    }
   }
 
   if (matches.length === 0) {
@@ -527,7 +600,8 @@ async function findExistingMirrorsOnTarget(params: {
 }
 
 /**
- * Cancella uno specchio esistente su Octorate (struttura target) e ripulisce il mapping Supabase.
+ * Cancella uno specchio esistente su Octorate (struttura target) e ripulisce il mapping Supabase
+ * SOLO se la cancellazione su Octorate è confermata (o restituisce 404 già eliminata).
  */
 async function cancelExistingMirrorReservation(params: {
   supabaseAdmin: any;
@@ -537,7 +611,7 @@ async function cancelExistingMirrorReservation(params: {
   targetStructureId: JungleSourceStructureId;
   existingMirrorId: string;
   reasonNote: string;
-}): Promise<void> {
+}): Promise<{ cancelled: boolean; method: 'DELETE' | 'PATCH' | 'failed'; status?: number; error?: string }> {
   const {
     supabaseAdmin,
     accessToken,
@@ -548,18 +622,36 @@ async function cancelExistingMirrorReservation(params: {
     reasonNote
   } = params;
 
-  await cancelOctorateReservationDirect(
+  const cancelRes = await cancelOctorateReservationDirect(
     accessToken,
     targetStructureId,
     existingMirrorId,
-    `${MIRROR_TAG} ${reasonNote} (${srcStruct} #${sourceReservationId})`
+    `${MIRROR_TAG} ${reasonNote} (${srcStruct} #${sourceReservationId})`,
+    supabaseAdmin
   );
+
+  if (!cancelRes.ok) {
+    console.error(
+      `[JUNGLE MIRROR] 🛡️ Mapping Supabase PRESERVATO per ${srcStruct} #${sourceReservationId} -> ${targetStructureId} #${existingMirrorId} perché la cancellazione su Octorate è fallita.`
+    );
+    return {
+      cancelled: false,
+      method: 'failed',
+      status: cancelRes.status,
+      error: cancelRes.error
+    };
+  }
 
   if (supabaseAdmin) {
     const mapKey = `mirror_res_${srcStruct}_${sourceReservationId}`;
     const reverseKey = `mirror_target_${targetStructureId}_${existingMirrorId}`;
     await supabaseAdmin.from('telegram_config').delete().in('id', [mapKey, reverseKey]);
   }
+  return {
+    cancelled: true,
+    method: cancelRes.method,
+    status: cancelRes.status
+  };
 }
 
 export async function mirrorReservationToStandby(params: MirrorParams): Promise<{
@@ -640,7 +732,8 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       sourceReservationId,
       targetStructureId,
       checkInDate,
-      checkOutDate
+      checkOutDate,
+      includeNonConfirmed: isCancelled
     });
     if (!isCancelled && recoveredMirrors.extraDuplicateIds.length > 0) {
       for (const dupId of recoveredMirrors.extraDuplicateIds) {
@@ -648,7 +741,8 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
           accessToken,
           targetStructureId,
           dupId,
-          `${MIRROR_TAG} Auto-deduplicated duplicate mirror for (${srcStruct} #${sourceReservationId})`
+          `${MIRROR_TAG} Auto-deduplicated duplicate mirror for (${srcStruct} #${sourceReservationId})`,
+          supabaseAdmin
         );
       }
     }
@@ -662,7 +756,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
   if (!twin) {
     // Se la prenotazione è stata spostata fuori dalle 4 ville (es. Fake Bungalow 1), cancella l'eventuale specchio esistente
     if (existingMirrorId) {
-      await cancelExistingMirrorReservation({
+      const movedCancelRes = await cancelExistingMirrorReservation({
         supabaseAdmin,
         accessToken,
         srcStruct,
@@ -671,6 +765,15 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         existingMirrorId,
         reasonNote: 'Moved out of twin room'
       });
+      if (!movedCancelRes.cancelled) {
+        return {
+          mirrored: false,
+          action: 'skipped',
+          targetStructureId,
+          targetReservationId: existingMirrorId,
+          reason: `Mirror cancellation failed on Octorate: ${movedCancelRes.error || movedCancelRes.status || 'unknown'}`
+        };
+      }
       return {
         mirrored: true,
         action: 'cancelled',
@@ -699,7 +802,7 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
       return { mirrored: false, action: 'skipped', reason: 'No existing mirror reservation to cancel' };
     }
     for (const mId of allMirrorIdsToCancel) {
-      await cancelExistingMirrorReservation({
+      const cancelRes = await cancelExistingMirrorReservation({
         supabaseAdmin,
         accessToken,
         srcStruct,
@@ -708,6 +811,15 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         existingMirrorId: mId,
         reasonNote: 'Cancelled from'
       });
+      if (!cancelRes.cancelled) {
+        return {
+          mirrored: false,
+          action: 'skipped',
+          targetStructureId,
+          targetReservationId: mId,
+          reason: `Mirror cancellation failed on Octorate: ${cancelRes.error || cancelRes.status || 'unknown'}`
+        };
+      }
     }
     return {
       mirrored: true,
@@ -981,7 +1093,8 @@ export async function mirrorReservationToStandby(params: MirrorParams): Promise<
         accessToken,
         targetStructureId,
         dupId,
-        `${MIRROR_TAG} Auto-deduplicated on 400 conflict (${srcStruct} #${sourceReservationId})`
+        `${MIRROR_TAG} Auto-deduplicated on 400 conflict (${srcStruct} #${sourceReservationId})`,
+        supabaseAdmin
       );
     }
     if (conflictCheck.canonicalId) {
@@ -2911,7 +3024,8 @@ export async function verifyAndRepairTwinReservationsBeforeSwitch(
           accessToken,
           mirrorStruct,
           dup.id,
-          `${MIRROR_TAG} Pre-flight duplicate mirror cleanup (${oppositeStruct} #${dup.origSourceId || canonical.id})`
+          `${MIRROR_TAG} Pre-flight duplicate mirror cleanup (${oppositeStruct} #${dup.origSourceId || canonical.id})`,
+          supabaseAdmin
         );
         repairedCancelled++;
       }

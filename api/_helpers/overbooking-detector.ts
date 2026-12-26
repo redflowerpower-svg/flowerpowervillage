@@ -86,6 +86,149 @@ const INACTIVE_STATUSES = new Set([
   'EXPIRED', 'REFUSED', 'DENIED', 'FAILED'
 ]);
 
+const GENERIC_GUEST_NAMES = new Set([
+  'ospite ota',
+  'ospite non specificato',
+  'guest',
+  'guest guest',
+  'n/a',
+  'na',
+  'unknown'
+]);
+
+function normalizeGuestTokens(rawName: string): string[] {
+  const cleaned = String(rawName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || GENERIC_GUEST_NAMES.has(cleaned)) return [];
+  return Array.from(new Set(cleaned.split(' ').filter(tok => tok.length >= 2)));
+}
+
+/**
+ * Confronta due nomi ospite in modo indipendente dall'ordine (es. "Dana Korandova" == "Korandova Dana"),
+ * ignorando placeholder generici come "Ospite OTA".
+ */
+export function isSameGuestName(nameA: string, nameB: string): boolean {
+  const tokensA = normalizeGuestTokens(nameA);
+  const tokensB = normalizeGuestTokens(nameB);
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+  if (tokensA.length === 1 && tokensB.length === 1) return tokensA[0] === tokensB[0];
+  const setB = new Set(tokensB);
+  const matches = tokensA.filter(t => setB.has(t)).length;
+  return matches >= Math.min(tokensA.length, tokensB.length) && matches >= 2;
+}
+
+/**
+ * Riconosce se una prenotazione proviene da un canale diretto (Booking Engine Octorate / Ksher / sito).
+ */
+export function isDirectBookingChannel(booking: any): boolean {
+  if (!booking) return false;
+  if (Number(booking.channelId) === 233) return true;
+  const channelHay = `${booking.channelName || ''} ${booking.channel || ''} ${booking.ota || ''}`.toLowerCase();
+  if (
+    channelHay.includes('octorate') ||
+    channelHay.includes('direct') ||
+    channelHay.includes('booking engine') ||
+    channelHay.includes('website') ||
+    channelHay.includes('ksher')
+  ) {
+    return true;
+  }
+  const notesHay = String(booking.privateNotes || '').toLowerCase();
+  if (notesHay.includes('flower power village — booking summary') || notesHay.includes('flower power village - booking summary') || notesHay.includes('ksher')) {
+    return true;
+  }
+  return false;
+}
+
+export interface OrphanActiveMirror {
+  mirrorId: string;
+  mirrorRefer: string;
+  mirrorStructureId: string;
+  origStructureId: string;
+  origId: string;
+  reason: 'orig_cancelled' | 'orig_missing';
+  guestName: string;
+  checkin: string;
+  checkout: string;
+  roomName: string;
+}
+
+function isBookingInactive(b: any): boolean {
+  const st = String(b?.status || '').toUpperCase().trim();
+  return INACTIVE_STATUSES.has(st) || Boolean(b?.cancelled) || Boolean(b?.isCancelled);
+}
+
+/**
+ * Scansiona un elenco di prenotazioni (zero chiamate API extra) e restituisce eventuali
+ * specchi [MIRROR_SYNC] ancora attivi la cui prenotazione originale risulta CANCELLED o assente.
+ */
+export function findOrphanActiveMirrors(bookings: any[]): OrphanActiveMirror[] {
+  if (!Array.isArray(bookings) || bookings.length === 0) return [];
+  const byId = new Map<string, any>();
+  for (const b of bookings) {
+    const idStr = String(b?.id ?? '').trim();
+    if (idStr) byId.set(idStr, b);
+  }
+
+  const orphans: OrphanActiveMirror[] = [];
+  const seenMirrorIds = new Set<string>();
+
+  for (const b of bookings) {
+    if (!b || !isMirrorReservation(b) || isBookingInactive(b)) continue;
+    const mirrorId = String(b?.id ?? '').trim();
+    if (!mirrorId || seenMirrorIds.has(mirrorId)) continue;
+
+    const notes = String(b?.privateNotes || '');
+    const refer = String(b?.refer || '');
+    let origStructureId = '';
+    let origId = '';
+
+    const notesMatch = notes.match(/Orig:\s*(\d+)\s*#(\d+)/);
+    if (notesMatch) {
+      origStructureId = notesMatch[1];
+      origId = notesMatch[2];
+    } else {
+      const refMatch = refer.match(/^MIRROR-(\d+)/i);
+      if (refMatch) origId = refMatch[1];
+    }
+    if (!origId) continue;
+
+    const orig = byId.get(origId);
+    const reason: 'orig_cancelled' | 'orig_missing' | null = !orig
+      ? 'orig_missing'
+      : isBookingInactive(orig)
+        ? 'orig_cancelled'
+        : null;
+    if (!reason) continue;
+
+    seenMirrorIds.add(mirrorId);
+    const bookerGuest = (b.guests || []).find((g: any) => g.type === 'BOOKER') || b.guests?.[0];
+    const guestName = bookerGuest
+      ? `${bookerGuest.givenName || ''} ${bookerGuest.familyName || ''}`.trim()
+      : (`${b.firstName || ''} ${b.lastName || ''}`.trim() || b.guestName || 'Ospite Non Specificato');
+
+    orphans.push({
+      mirrorId,
+      mirrorRefer: refer || `MIRROR-${origId}`,
+      mirrorStructureId: String(b.accommodation?.id ?? b.structureId ?? ''),
+      origStructureId: origStructureId || String(orig?.accommodation?.id ?? orig?.structureId ?? ''),
+      origId,
+      reason,
+      guestName,
+      checkin: toThailandDateStr(b.checkin || b.checkIn),
+      checkout: toThailandDateStr(b.checkout || b.checkOut),
+      roomName: String(b.roomName || b.accommodation_name || b.room_name || b.product || '')
+    });
+  }
+
+  return orphans;
+}
+
 /**
  * Scansiona le prenotazioni attive per rilevare collisioni/overbooking su alloggi identici o collegati,
  * inviando una notifica istantanea su Telegram per ogni nuovo conflitto rilevato (con deduplicazione).
@@ -209,8 +352,42 @@ export async function checkAndNotifyOverbookings(
           ? firstBooking.canonical.name
           : `${firstBooking.canonical.name} ⚡ ${secondBooking.canonical.name} (Conflitto Unità Collegata)`;
 
-        const alertMessage =
-          `🚨 <b>ALLERTA OVERBOOKING IMMEDIATA!</b>
+        const firstIsDirect = isDirectBookingChannel(firstBooking.raw);
+        const secondIsDirect = isDirectBookingChannel(secondBooking.raw);
+        const isDirectVsOtaSameGuest =
+          isSameGuestName(firstBooking.guestName, secondBooking.guestName) &&
+          firstIsDirect !== secondIsDirect;
+
+        let alertMessage: string;
+        if (isDirectVsOtaSameGuest) {
+          const directBooking = firstIsDirect ? firstBooking : secondBooking;
+          const otaBooking = firstIsDirect ? secondBooking : firstBooking;
+          const otaStruct = otaBooking.raw?.accommodation?.id ?? otaBooking.raw?.structureId ?? '';
+          const otaStructLabel = otaStruct ? `Struttura <code>${otaStruct}</code> / ` : '';
+
+          alertMessage =
+            `⚠️ <b>CONVERSIONE DIRETTA CON VECCHIA OTA ANCORA APERTA!</b>
+━━━━━━━━━━━━━━━━━━━━
+🏨 <b>Alloggio:</b> <b>${roomTitle}</b>
+📅 <b>Periodo:</b> ${formatDateDMY(directBooking.checkin)} ➔ ${formatDateDMY(directBooking.checkout)}
+👤 <b>Ospite:</b> ${directBooking.guestName}
+
+<b>✅ Nuova Prenotazione Diretta:</b>
+• <b>Canale:</b> ${directBooking.channel} (ID <code>#${directBooking.id}</code>)
+• <b>Data Creazione:</b> ${formatThaiDateTime(directBooking.created)}
+• <b>Importo:</b> ${directBooking.totalPrice}
+
+<b>⚠️ Vecchia Prenotazione OTA ancora CONFIRMED:</b>
+• <b>Canale:</b> ${otaBooking.channel} (${otaStructLabel}ID <code>#${otaBooking.id}</code>)
+• <b>Data Creazione:</b> ${formatThaiDateTime(otaBooking.created)}
+• <b>Importo:</b> ${otaBooking.totalPrice}
+
+━━━━━━━━━━━━━━━━━━━━
+👉 <b>Azione Consigliata:</b>
+Verificare se la cancellazione su Booking.com/OTA non è arrivata in Octorate e cancellare manualmente la vecchia scheda OTA per evitare doppi blocchi.`;
+        } else {
+          alertMessage =
+            `🚨 <b>ALLERTA OVERBOOKING IMMEDIATA!</b>
 ━━━━━━━━━━━━━━━━━━━━
 🏨 <b>Alloggio:</b> <b>${roomTitle}</b>
 📅 <b>Periodo Conflitto:</b> ${formatDateDMY(firstBooking.checkin)} ➔ ${formatDateDMY(firstBooking.checkout)}
@@ -231,6 +408,7 @@ export async function checkAndNotifyOverbookings(
 ━━━━━━━━━━━━━━━━━━━━
 ⚠️ <b>Azione Richiesta:</b>
 Verificare tempestivamente l'alloggio per contattare i clienti o il supporto OTA per una riallocazione protetta.`;
+        }
 
         console.log(`[Overbooking Detector] 🚨 Rilevato overbooking #${firstBooking.id} & #${secondBooking.id} su ${roomTitle}. Invio Telegram...`);
 

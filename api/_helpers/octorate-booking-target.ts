@@ -80,10 +80,14 @@ export function resolveOctorateBookingTargetPure(
   const numId = Number(accommodationId);
 
   // 1. Check if this accommodation is one of the 4 Jungle Villas (twin between 807324 & 366879)
+  // Guard: never hijack a known non-Jungle numeric ID (e.g. Room 4 = 449724) via a combined split-stay roomNameHint
+  // like "Room 4 + Jungle Villa Right".
+  const hubPairEarly = getHubitatTwinPairByRateId(numId);
+  const isKnownStaticNonJungle = Boolean(STATIC_BE_TO_MOTHER[numId]);
   const pair = getJungleTwinPairByRateId(numId);
   const twin = pair
     ? JUNGLE_TWIN_ROOMS.find((r) => r.key === pair.key) || null
-    : resolveTwinByProductOrName(numId, roomNameHint);
+    : (!hubPairEarly && !isKnownStaticNonJungle ? resolveTwinByProductOrName(numId, roomNameHint) : null);
 
   if (twin) {
     const bePair = JUNGLE_RATE_PAIRS.find((p) => p.key === twin.key && p.isBe);
