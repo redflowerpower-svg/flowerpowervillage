@@ -62,6 +62,7 @@ import { handleBookingConcierge } from "./_handlers/booking-concierge.js";
 import { handleSyncKnowledgeFromSheet } from "./_handlers/sync-sheet.js";
 import { handleMetaWebhook } from "./_handlers/meta-webhook.js";
 import { handlePrivateOffer } from "./_handlers/private-offer.js";
+import { handleAccountingLocalGuard } from "./_handlers/accounting-local-guard.js";
 
 async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
   if (req.url?.includes('meta-webhook') || req.url?.includes('webhook/whatsapp')) {
@@ -107,6 +108,10 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
 
   if (cleanPath.startsWith('meta-webhook') || cleanPath.startsWith('webhook/whatsapp') || cleanPath.startsWith('whatsapp-webhook') || cleanPath === 'webhook') {
     return handleMetaWebhook(req, res);
+  }
+
+  if (cleanPath === 'acc' || cleanPath.startsWith('acc/')) {
+    return handleAccountingLocalGuard(req, res);
   }
 
   if (cleanPath.startsWith('social-callback') || cleanPath.startsWith('social/callback') || cleanPath.startsWith('tiktok-callback')) {

@@ -1,0 +1,1375 @@
+import fs from "fs";
+import path from "path";
+import { execFile } from "child_process";
+import type { IncomingMessage, ServerResponse } from "http";
+import type { Plugin } from "vite";
+import * as XLSX from "xlsx";
+import { getAccountingEnv } from "./envLoader";
+import {
+  getVillageMenuDishes,
+  getVillageResiduals,
+  isSupabaseConfigured,
+  replaceVillageMenuDishes,
+  upsertVillageResidual,
+} from "./supabaseAdmin";
+import { resolveDriveSubpath } from "./drive/resolveDriveRoot";
+import {
+  ArchiveSummaryInput,
+  ArchiveTicketInput,
+  buildSummaryPdfHtml,
+  buildTicketsA42x2Html,
+  formatEnglishMonthYear,
+  getArchiveBaseName,
+  renderHtmlToPdfFile,
+  resolveArchivePeriodFolder,
+} from "./drive/archiveOutput";
+import {
+  PonUploadSlot,
+  renameExistingPonFiles,
+  resolvePonPeriodFolder,
+  saveUploadedPonFile,
+  scanPonMonthStatus,
+  syncTicketsToPon,
+  unlockExistingKpsrInPon,
+} from "./pon/accountingPon";
+import { parseCostsExcelBuffer } from "./accounting-pizza/parseCostsExcel";
+import {
+  buildLoyverseImportSnapshot,
+  parseLoyverseItemsCsv,
+  parseLoyverseReceiptsCsv,
+} from "./accounting-pizza/parseLoyverseCsv";
+import {
+  getDishAnalytics,
+  getOrCreateMonthRecord,
+  getStaffRoster,
+  getYearBalances,
+  saveMonthRecord,
+  saveStaffRoster,
+} from "./accounting-pizza/supabaseStore";
+import {
+  isGoogleSheetSyncEnabled,
+  pullMonthFromSheet,
+  pushAllLocalToSheet,
+  pushMonthToSheet,
+  pushStaffToSheet,
+} from "./accounting-pizza/googleSheetSync";
+import { generateMonthlyTickets } from "../../src/admin/accounting/lib/accounting/solver";
+import { parseKsherCsvToPayments } from "../../src/admin/accounting/lib/accounting/csvParser";
+import type {
+  DailyIncomeInput,
+  Dish,
+  ManualFixedReceipt,
+  MonthlyGenerationResult,
+  MonthlyResidualRecord,
+  OnlinePayment,
+} from "../../src/admin/accounting/lib/accounting/types";
+import {
+  AgencyInvoice,
+  CostEntry,
+  LINEMAN_DEFAULT_COMMISSION_RATE,
+  SHOPEE_DEFAULT_COMMISSION_RATE,
+  SalaryEntry,
+  StaffMember,
+  computeMonthlyBalance,
+  resolveAgencyInvoice,
+  round2,
+} from "../../src/admin/accounting/lib/accounting-pizza/types";
+
+const MAX_BODY_BYTES = 50 * 1024 * 1024; // 50 MB (no Vercel 4.5 MB limit locally)
+
+function sendJson(res: ServerResponse, status: number, payload: unknown) {
+  const body = JSON.stringify(payload);
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(body);
+}
+
+function readBodyBuffer(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error(`Payload troppo grande (limite ${Math.round(maxBytes / 1024 / 1024)} MB).`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  const buf = await readBodyBuffer(req);
+  if (buf.length === 0) return {} as T;
+  return JSON.parse(buf.toString("utf8")) as T;
+}
+
+async function readFormData(req: IncomingMessage): Promise<FormData> {
+  const buf = await readBodyBuffer(req);
+  const contentType = req.headers["content-type"] || "";
+  const webReq = new Request("http://localhost/upload", {
+    method: "POST",
+    headers: { "content-type": contentType },
+    body: new Uint8Array(buf),
+  });
+  return await webReq.formData();
+}
+
+function parseYearMonth(yearRaw: string | null, monthRaw: string | null) {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const year = yearRaw ? Number.parseInt(yearRaw, 10) : prev.getFullYear();
+  const month = monthRaw ? Number.parseInt(monthRaw, 10) : prev.getMonth() + 1;
+  return {
+    year: Number.isFinite(year) ? year : prev.getFullYear(),
+    month: Number.isFinite(month) && month >= 1 && month <= 12 ? month : prev.getMonth() + 1,
+  };
+}
+
+function dmyToIso(raw: string): string {
+  const m = raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (!m) return raw.slice(0, 10);
+  return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
+function resolveDriveAccountingRoot(): string {
+  return resolveDriveSubpath(
+    "Tickets Flower Power Village",
+    ["Flower Power Accounting"],
+    getAccountingEnv("DRIVE_ACCOUNTING_ROOT")
+  );
+}
+
+function resolveDrivePizzaRoot(): string {
+  return resolveDriveSubpath(
+    "Tickets Flower Power Pizza",
+    [],
+    getAccountingEnv("DRIVE_PIZZA_ROOT")
+  );
+}
+
+type PizzaCsvKind = "dati1" | "dati2" | "kpsr";
+
+function classifyPizzaCsv(filePath: string, fileName: string): PizzaCsvKind | null {
+  const lower = fileName.toLowerCase();
+  if (lower === "dati1-item.csv" || lower.startsWith("receipts-by-item")) return "dati1";
+  if (lower === "dati2.csv" || lower.startsWith("receipts-")) return "dati2";
+  if (lower.startsWith("kpsr")) return "kpsr";
+
+  try {
+    const head = fs.readFileSync(filePath, "utf-8").slice(0, 1024).toLowerCase();
+    if (
+      head.includes("transaction report") ||
+      (head.includes("date time") && head.includes("amount"))
+    ) {
+      return "kpsr";
+    }
+    if (head.includes("receipt number") && head.includes("item") && head.includes("net sales")) {
+      return "dati1";
+    }
+    if (head.includes("receipt number") && head.includes("payment type")) {
+      return "dati2";
+    }
+  } catch {
+    // Ignore unreadable files
+  }
+  return null;
+}
+
+function scanPizzaDriveFolder(folderPath: string) {
+  if (!fs.existsSync(folderPath)) {
+    return {
+      exists: false,
+      csvFiles: [] as string[],
+      detected: {
+        dati1: null as string | null,
+        dati2: null as string | null,
+        kpsr: null as string | null,
+      },
+    };
+  }
+
+  const csvFiles = fs.readdirSync(folderPath).filter((f) => f.toLowerCase().endsWith(".csv"));
+  const detected: { dati1: string | null; dati2: string | null; kpsr: string | null } = {
+    dati1: null,
+    dati2: null,
+    kpsr: null,
+  };
+
+  for (const f of csvFiles) {
+    const kind = classifyPizzaCsv(path.join(folderPath, f), f);
+    if (kind && !detected[kind]) detected[kind] = f;
+  }
+
+  return { exists: true, csvFiles, detected };
+}
+
+function findLoyverseCsvsInDrive(year: number, month: number): {
+  itemsPath: string | null;
+  receiptsPath: string | null;
+  folderUsed: string | null;
+} {
+  const period = `${year}-${String(month).padStart(2, "0")}`;
+  const candidates = [
+    path.join(resolveDrivePizzaRoot(), period),
+    resolveDriveSubpath("Accounting Flower Power Pizza", []),
+  ];
+
+  for (const dir of candidates) {
+    if (!fs.existsSync(dir)) continue;
+    const files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".csv"));
+    let itemsPath: string | null = null;
+    let receiptsPath: string | null = null;
+
+    for (const f of files) {
+      const lower = f.toLowerCase();
+      if (!itemsPath && (lower.startsWith("receipts-by-item") || lower === "dati1-item.csv")) {
+        itemsPath = path.join(dir, f);
+      } else if (!receiptsPath && (lower.startsWith("receipts-") || lower === "dati2.csv")) {
+        receiptsPath = path.join(dir, f);
+      }
+    }
+
+    if (itemsPath || receiptsPath) {
+      return { itemsPath, receiptsPath, folderUsed: dir };
+    }
+  }
+
+  return { itemsPath: null, receiptsPath: null, folderUsed: null };
+}
+
+async function buildAccountingPizzaPayload(
+  year: number,
+  month: number,
+  balanceYear?: number,
+  dishYear?: number,
+  dishMonth?: number,
+  dishQuery?: string
+) {
+  const rawRecord = await getOrCreateMonthRecord(year, month);
+  const record = {
+    ...rawRecord,
+    lineman: resolveAgencyInvoice(
+      rawRecord.lineman,
+      LINEMAN_DEFAULT_COMMISSION_RATE,
+      rawRecord.isSeededHistorical
+    ),
+    shopee: resolveAgencyInvoice(
+      rawRecord.shopee,
+      SHOPEE_DEFAULT_COMMISSION_RATE,
+      rawRecord.isSeededHistorical
+    ),
+  };
+  const balance = computeMonthlyBalance(record);
+  const bYear = balanceYear || year;
+  const yearBalances = await getYearBalances(bYear);
+  const prevYearBalances = await getYearBalances(year - 1);
+  const prevYearMonthBalance = prevYearBalances.find((b) => b.month === month) || null;
+  const staff = await getStaffRoster();
+  const dishAnalytics = await getDishAnalytics({
+    year: dishYear,
+    month: dishMonth,
+    query: dishQuery,
+  });
+
+  return {
+    record,
+    balance,
+    balanceYear: bYear,
+    yearBalances,
+    prevYearMonthBalance,
+    staff,
+    dishAnalytics,
+    sheetSyncEnabled: isGoogleSheetSyncEnabled(),
+  };
+}
+
+async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const rawUrl = req.url || "";
+  if (!rawUrl.startsWith("/api/acc")) return false;
+
+  const url = new URL(rawUrl, "http://localhost");
+  const route = url.pathname.replace(/^\/api\/acc\/?/, "").replace(/\/$/, "").toLowerCase();
+  const method = (req.method || "GET").toUpperCase();
+
+  try {
+    // 0. Health / Local Mode Status
+    if (route === "status" && (method === "GET" || method === "HEAD")) {
+      const driveRoot = resolveDriveAccountingRoot();
+      const driveMounted = fs.existsSync(path.dirname(driveRoot));
+      sendJson(res, 200, {
+        localMode: true,
+        environment: "local",
+        driveMounted,
+        sheetSyncEnabled: isGoogleSheetSyncEnabled(),
+        supabaseConnected: isSupabaseConfigured(),
+      });
+      return true;
+    }
+
+    // 1. Village Menu Database (Supabase acc_village_menu_dishes)
+    if (route === "database") {
+      if (method === "GET") {
+        const dishes = await getVillageMenuDishes();
+        sendJson(res, 200, { dishes });
+        return true;
+      }
+      if (method === "PUT") {
+        const body = await readJsonBody<{ dishes?: Dish[] }>(req);
+        if (!Array.isArray(body.dishes)) {
+          sendJson(res, 400, { error: "Formato listino non valido." });
+          return true;
+        }
+        const count = await replaceVillageMenuDishes(body.dishes);
+        sendJson(res, 200, { ok: true, count });
+        return true;
+      }
+    }
+
+    // 2. Village Monthly Residuals (Supabase acc_village_monthly_residuals)
+    if (route === "residuals") {
+      if (method === "GET") {
+        const period = url.searchParams.get("period");
+        const result = await getVillageResiduals(period);
+        if (period) {
+          sendJson(res, 200, { period, record: result.record ?? null });
+        } else {
+          sendJson(res, 200, { residuals: result.residuals ?? {} });
+        }
+        return true;
+      }
+      if (method === "PUT") {
+        const body = await readJsonBody<Partial<MonthlyResidualRecord>>(req);
+        if (!body.period || !/^\d{4}-\d{2}$/.test(body.period)) {
+          sendJson(res, 400, { error: "Periodo non valido (atteso formato YYYY-MM)." });
+          return true;
+        }
+        const record = await upsertVillageResidual({ ...body, period: body.period });
+        sendJson(res, 200, { ok: true, record });
+        return true;
+      }
+    }
+
+    // 3. Village Ticket Generator
+    if (route === "generate" && method === "POST") {
+      const body = await readJsonBody<{
+        year: number;
+        month: number;
+        startTicketNumber: number;
+        dailyInputs?: DailyIncomeInput[];
+        closedDates?: string[];
+        targetTotalIncome: number;
+        onlinePayments: OnlinePayment[];
+        manualReceipts?: ManualFixedReceipt[];
+        baseSeed?: number;
+      }>(req);
+
+      const dishes = await getVillageMenuDishes();
+      const result = generateMonthlyTickets({
+        year: Number(body.year),
+        month: Number(body.month),
+        startTicketNumber: Number(body.startTicketNumber) || 1,
+        dailyInputs: body.dailyInputs || [],
+        closedDates: body.closedDates || [],
+        targetTotalIncome: Number(body.targetTotalIncome) || 0,
+        onlinePayments: body.onlinePayments || [],
+        manualReceipts: body.manualReceipts || [],
+        dishes,
+        baseSeed: body.baseSeed,
+      });
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // 4. Village Excel Export
+    if (route === "export-excel" && method === "POST") {
+      const data = await readJsonBody<MonthlyGenerationResult>(req);
+      const wb = XLSX.utils.book_new();
+
+      const riepRows: Array<Array<string | number>> = [
+        ["ONLY PON CO., LTD.", `Mese ${data.month}/${data.year}`, "", "", "", ""],
+        [
+          "Totale Mese",
+          data.totalGeneratedIncome,
+          data.totalTickets,
+          data.ticketRange,
+          data.totalVat7,
+          data.totalBeforeVat,
+        ],
+        ["Date", "Income", "Tickets", "Ticket Codes", "Vat 7%", "Before Vat"],
+        ...data.dailySummary.map((r) => [
+          r.date,
+          r.income,
+          r.ticketsCount,
+          r.ticketCodes,
+          r.vat7,
+          r.beforeVat,
+        ]),
+      ];
+
+      if (data.supplierSummary) {
+        const nextMonth = data.month === 12 ? 1 : data.month + 1;
+        const nextYear = data.month === 12 ? data.year + 1 : data.year;
+        riepRows.push(
+          [],
+          [
+            "Fornitori Imponibili",
+            data.supplierSummary.taxableTotal,
+            `% Usata: ${data.supplierSummary.appliedPercent}%`,
+            data.supplierSummary.appliedSupplierValue,
+            `Residuo per ${String(nextMonth).padStart(2, "0")}/${nextYear}`,
+            data.supplierSummary.residualForNextMonth,
+          ]
+        );
+      }
+
+      const wsRiep = XLSX.utils.aoa_to_sheet(riepRows);
+      XLSX.utils.book_append_sheet(wb, wsRiep, "Riep_Mese");
+
+      const ticketRows: Array<Array<string | number>> = [
+        [
+          "Number",
+          "Date",
+          "Table",
+          "Tipo",
+          "Qty",
+          "Description",
+          "Total",
+          "Before Vat",
+          "Vat 7%",
+          "Grand Total",
+        ],
+      ];
+      for (const tk of data.tickets) {
+        for (let i = 0; i < tk.lines.length; i++) {
+          const line = tk.lines[i];
+          ticketRows.push([
+            tk.number,
+            tk.date,
+            tk.table,
+            tk.isOnlinePayment ? tk.paymentNote || "Paid Online: Ksher" : "Cash",
+            line.qty,
+            line.description,
+            line.total,
+            i === 0 ? tk.beforeVat : "",
+            i === 0 ? tk.vat7 : "",
+            i === 0 ? tk.grandTotal : "",
+          ]);
+        }
+      }
+      const wsTickets = XLSX.utils.aoa_to_sheet(ticketRows);
+      XLSX.utils.book_append_sheet(wb, wsTickets, "Scontrini_Dettaglio");
+
+      const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+      res.statusCode = 200;
+      res.setHeader(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      );
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="Contabilita_${data.year}_${String(data.month).padStart(2, "0")}.xlsx"`
+      );
+      res.end(buf);
+      return true;
+    }
+
+    // 5. Drive Accounting (Village)
+    if (route === "drive-accounting") {
+      if (method === "GET") {
+        const year = url.searchParams.get("year") || "2026";
+        const month = String(url.searchParams.get("month") || "11").padStart(2, "0");
+        const action = url.searchParams.get("action") || "json";
+        const period = `${year}-${month}`;
+        const driveRoot = resolveDriveAccountingRoot();
+        const folderPath = path.join(driveRoot, period);
+
+        if (action === "list-csv") {
+          if (!fs.existsSync(folderPath)) {
+            sendJson(res, 200, { period, exists: false, csvFiles: [] });
+            return true;
+          }
+          const csvFiles = fs
+            .readdirSync(folderPath)
+            .filter((f) => f.toLowerCase().endsWith(".csv"));
+          sendJson(res, 200, { period, exists: true, csvFiles });
+          return true;
+        }
+
+        const filePath = path.join(folderPath, `accounting_${period}.json`);
+        if (!fs.existsSync(filePath)) {
+          sendJson(res, 404, {
+            error: `File non trovato su Google Drive per il periodo ${period} (${filePath}).`,
+          });
+          return true;
+        }
+
+        const raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+        const payments: OnlinePayment[] = [];
+
+        if (raw.ksher?.items && Array.isArray(raw.ksher.items)) {
+          raw.ksher.items.forEach((item: Record<string, unknown>, idx: number) => {
+            const gross = Number(item.grossPay) || 0;
+            if (gross > 0) {
+              payments.push({
+                id: `drive-ksher-${period}-${idx + 1}`,
+                date: dmyToIso(String(item.bankCreditDay || "")),
+                amount: gross,
+                description: String(item.customerDescription || "Ksher Payment"),
+                source: "Ksher",
+              });
+            }
+          });
+        }
+
+        if (raw.omise?.items && Array.isArray(raw.omise.items)) {
+          raw.omise.items.forEach((item: Record<string, unknown>, idx: number) => {
+            const gross = Number(item.gross) || 0;
+            const status = String(item.status || "successful");
+            if (gross > 0 && status === "successful") {
+              payments.push({
+                id: `drive-omise-${period}-${idx + 1}`,
+                date: dmyToIso(String(item.createdAt || "")),
+                amount: gross,
+                description: `${String(item.description || "Omise")} (${String(item.sourceType || "online")})`,
+                source: "Omise",
+              });
+            }
+          });
+        }
+
+        payments.sort((a, b) => a.date.localeCompare(b.date));
+        sendJson(res, 200, {
+          period,
+          generatedAt: raw.generatedAt || null,
+          reconciliationStatus: raw.ksher?.reconciliationStatus || "unknown",
+          ksherTotals: raw.ksher?.totals || null,
+          omiseTotals: raw.omise?.totals || null,
+          payments,
+        });
+        return true;
+      }
+
+      if (method === "POST") {
+        const body = await readJsonBody<{
+          action: "read-csv" | "open-folder";
+          year: number;
+          month: number;
+          fileName?: string;
+        }>(req);
+        const period = `${body.year}-${String(body.month).padStart(2, "0")}`;
+        const driveRoot = resolveDriveAccountingRoot();
+        const folderPath = path.join(driveRoot, period);
+
+        if (body.action === "open-folder") {
+          const target = fs.existsSync(folderPath) ? folderPath : driveRoot;
+          if (fs.existsSync(target)) {
+            execFile("explorer.exe", [target]);
+            sendJson(res, 200, { ok: true, opened: target });
+            return true;
+          }
+          sendJson(res, 404, { error: `Cartella non trovata: ${target}` });
+          return true;
+        }
+
+        if (body.action === "read-csv") {
+          const safeName = path.basename(body.fileName || "");
+          if (!safeName || !safeName.toLowerCase().endsWith(".csv")) {
+            sendJson(res, 400, { error: "Nome file CSV non valido." });
+            return true;
+          }
+          const csvPath = path.join(folderPath, safeName);
+          if (!fs.existsSync(csvPath)) {
+            sendJson(res, 404, { error: `CSV non trovato: ${safeName}` });
+            return true;
+          }
+          const text = fs.readFileSync(csvPath, "utf-8");
+          const payments = parseKsherCsvToPayments(text);
+          sendJson(res, 200, { ok: true, fileName: safeName, payments });
+          return true;
+        }
+
+        sendJson(res, 400, { error: "Azione non supportata." });
+        return true;
+      }
+    }
+
+    // 6. Drive Pizza
+    if (route === "drive-pizza") {
+      if (method === "GET") {
+        const year = url.searchParams.get("year") || String(new Date().getFullYear());
+        const month = String(url.searchParams.get("month") || new Date().getMonth() + 1).padStart(2, "0");
+        const action = url.searchParams.get("action") || "status";
+        const period = `${year}-${month}`;
+        const monthNum = Number.parseInt(month, 10);
+        const driveRoot = resolveDrivePizzaRoot();
+        const driveMounted = fs.existsSync(path.dirname(driveRoot));
+        const folderPath = path.join(driveRoot, period);
+
+        if (action === "last-ticket") {
+          const candidateDirs = [folderPath, path.join(folderPath, "Riepilogo")];
+          let maxNum = 0;
+          let sourceFile: string | null = null;
+
+          for (const dir of candidateDirs) {
+            if (!fs.existsSync(dir)) continue;
+
+            const jsonFiles = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".json"));
+            for (const f of jsonFiles) {
+              try {
+                const rawJson = fs.readFileSync(path.join(dir, f), "utf-8").replace(/^\uFEFF/, "");
+                const parsed = JSON.parse(rawJson);
+                const n = Number(parsed.lastTicketNumber || 0);
+                if (Number.isFinite(n) && n > maxNum) {
+                  maxNum = n;
+                  sourceFile = f;
+                }
+              } catch {
+                // Ignore malformed json
+              }
+            }
+
+            const xlsxFiles = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".xlsx"));
+            for (const f of xlsxFiles) {
+              try {
+                const wb = XLSX.readFile(path.join(dir, f));
+                const wsRiep = wb.Sheets["Riep.Mese"];
+                if (wsRiep) {
+                  const rangeCell = wsRiep["D2"]?.v;
+                  if (typeof rangeCell === "string" && rangeCell.includes("/")) {
+                    const matches = rangeCell.match(/\d+\/(\d+)/g) || [];
+                    for (const m of matches) {
+                      const n = Number.parseInt(m.split("/")[1] || "0", 10);
+                      if (n > maxNum) {
+                        maxNum = n;
+                        sourceFile = f;
+                      }
+                    }
+                  }
+                  const countCell = Number(wsRiep["C2"]?.v || 0);
+                  if (Number.isFinite(countCell) && countCell > maxNum) {
+                    maxNum = countCell;
+                    sourceFile = f;
+                  }
+                }
+                const wsTk = wb.Sheets["Tickets"];
+                if (wsTk) {
+                  const rows = XLSX.utils.sheet_to_json<(string | number)[]>(wsTk, { header: 1 });
+                  for (let i = 1; i < rows.length; i++) {
+                    const code = String(rows[i]?.[2] || "");
+                    const m = code.match(/^\d+\/(\d+)$/);
+                    if (m) {
+                      const n = Number.parseInt(m[1], 10);
+                      if (n > maxNum) {
+                        maxNum = n;
+                        sourceFile = f;
+                      }
+                    }
+                  }
+                }
+              } catch {
+                // Ignore malformed xlsx
+              }
+            }
+          }
+
+          if (maxNum > 0) {
+            sendJson(res, 200, {
+              period,
+              found: true,
+              sourceFile,
+              lastTicketCode: `${monthNum}/${maxNum}`,
+              nextTicketCode: `${monthNum}/${maxNum + 1}`,
+            });
+            return true;
+          }
+
+          sendJson(res, 200, {
+            period,
+            found: false,
+            sourceFile: null,
+            lastTicketCode: null,
+            nextTicketCode: `${monthNum}/1`,
+          });
+          return true;
+        }
+
+        const { exists, csvFiles, detected } = scanPizzaDriveFolder(folderPath);
+        const files = [
+          { key: "dati1", label: "Dati1-item.csv", found: detected.dati1 !== null, fileName: detected.dati1 },
+          { key: "dati2", label: "Dati2.csv", found: detected.dati2 !== null, fileName: detected.dati2 },
+          { key: "kpsr", label: "KPSR_Check.csv", found: detected.kpsr !== null, fileName: detected.kpsr },
+        ];
+        const allPresent = files.every((f) => f.found);
+
+        if (action === "status") {
+          sendJson(res, 200, { period, driveMounted, folderPath, exists, csvFiles, files, allPresent });
+          return true;
+        }
+
+        if (!exists) {
+          sendJson(res, 404, {
+            error: `Cartella non trovata su Google Drive per ${period} (${folderPath}).`,
+          });
+          return true;
+        }
+
+        const missing = files.filter((f) => !f.found).map((f) => f.label);
+        if (missing.length > 0) {
+          sendJson(res, 404, { error: `File mancanti in ${period}: ${missing.join(", ")}` });
+          return true;
+        }
+
+        sendJson(res, 200, {
+          period,
+          folderPath,
+          dati1Name: detected.dati1!,
+          dati2Name: detected.dati2!,
+          kpsrName: detected.kpsr!,
+          dati1Raw: fs.readFileSync(path.join(folderPath, detected.dati1!), "utf-8"),
+          dati2Raw: fs.readFileSync(path.join(folderPath, detected.dati2!), "utf-8"),
+          kpsrRaw: fs.readFileSync(path.join(folderPath, detected.kpsr!), "utf-8"),
+        });
+        return true;
+      }
+
+      if (method === "POST") {
+        const body = await readJsonBody<{ action: "open-folder"; year: number; month: number }>(req);
+        const period = `${body.year}-${String(body.month).padStart(2, "0")}`;
+        const driveRoot = resolveDrivePizzaRoot();
+        const folderPath = path.join(driveRoot, period);
+
+        if (body.action === "open-folder") {
+          if (!fs.existsSync(folderPath)) fs.mkdirSync(folderPath, { recursive: true });
+          execFile("explorer.exe", [folderPath]);
+          sendJson(res, 200, { ok: true, opened: folderPath });
+          return true;
+        }
+        sendJson(res, 400, { error: "Azione non supportata." });
+        return true;
+      }
+    }
+
+    // 7. Save Archive PDF/Excel to Google Drive
+    if (route === "save-archive") {
+      if (method === "POST") {
+        const body = await readJsonBody<{
+          app: "village" | "pizza";
+          period: string;
+          ticketsFileName?: string;
+          isMissingTickets?: boolean;
+          tickets: ArchiveTicketInput[];
+          summary?: ArchiveSummaryInput;
+          summaryExcelBase64?: string;
+        }>(req);
+
+        if (!body.app || !body.period || !Array.isArray(body.tickets)) {
+          sendJson(res, 400, { error: "Parametri mancanti per il salvataggio su Drive." });
+          return true;
+        }
+
+        const { driveMounted, periodFolder, ticketsDir, summaryDir } =
+          resolveArchivePeriodFolder(body.app, body.period);
+
+        if (!driveMounted) {
+          sendJson(res, 400, {
+            error:
+              "Google Drive per Desktop non è avviato o montato su questo PC (disco G:\\ non rilevato). Avvia Google Drive e riprova.",
+          });
+          return true;
+        }
+
+        const savedFiles: string[] = [];
+        const monthYearEn = formatEnglishMonthYear(body.period);
+        const appBaseName = getArchiveBaseName(body.app, body.period);
+        let updatedLastTicketCode: string | null = null;
+
+        if (body.tickets.length > 0) {
+          if (!fs.existsSync(ticketsDir)) fs.mkdirSync(ticketsDir, { recursive: true });
+          const safePdfName = path.basename(body.ticketsFileName || `${appBaseName}.pdf`);
+          let ticketsPdfPath = path.join(ticketsDir, safePdfName);
+          if (body.isMissingTickets && fs.existsSync(ticketsPdfPath)) {
+            const ext = path.extname(safePdfName);
+            const base = path.basename(safePdfName, ext);
+            let suffix = 2;
+            while (fs.existsSync(path.join(ticketsDir, `${base}_${suffix}${ext}`))) suffix++;
+            ticketsPdfPath = path.join(ticketsDir, `${base}_${suffix}${ext}`);
+          }
+          const ticketsHtml = buildTicketsA42x2Html(body.app, body.tickets);
+          await renderHtmlToPdfFile(ticketsHtml, ticketsPdfPath);
+          savedFiles.push(ticketsPdfPath);
+
+          let maxNum = 0;
+          let prefix = `${Number.parseInt(body.period.split("-")[1] || "1", 10)}/`;
+          for (const t of body.tickets) {
+            const m = String(t.number || "").match(/^(\d+\/)(\d+)$/);
+            if (m) {
+              const n = Number.parseInt(m[2], 10);
+              if (n > maxNum) {
+                maxNum = n;
+                prefix = m[1];
+              }
+            }
+          }
+          if (maxNum > 0) {
+            if (!fs.existsSync(summaryDir)) fs.mkdirSync(summaryDir, { recursive: true });
+            const lastJsonPath = path.join(summaryDir, `LastTicket_${monthYearEn}.json`);
+            let prevMax = 0;
+            if (fs.existsSync(lastJsonPath)) {
+              try {
+                const prev = JSON.parse(fs.readFileSync(lastJsonPath, "utf-8"));
+                prevMax = Number(prev.lastTicketNumber || 0);
+              } catch {
+                // ignore
+              }
+            }
+            const finalMax = Math.max(prevMax, maxNum);
+            updatedLastTicketCode = `${prefix}${finalMax}`;
+            fs.writeFileSync(
+              lastJsonPath,
+              JSON.stringify(
+                {
+                  app: body.app,
+                  period: body.period,
+                  lastTicketNumber: finalMax,
+                  lastTicketCode: updatedLastTicketCode,
+                  nextTicketCode: `${prefix}${finalMax + 1}`,
+                  updatedAt: new Date().toISOString(),
+                },
+                null,
+                2
+              ),
+              "utf-8"
+            );
+            savedFiles.push(lastJsonPath);
+          }
+        }
+
+        if (body.summary) {
+          if (!fs.existsSync(summaryDir)) fs.mkdirSync(summaryDir, { recursive: true });
+          const summaryPdfPath = path.join(summaryDir, `${appBaseName} - Summary.pdf`);
+          const summaryHtml = buildSummaryPdfHtml(body.summary);
+          await renderHtmlToPdfFile(summaryHtml, summaryPdfPath);
+          savedFiles.push(summaryPdfPath);
+
+          if (body.summaryExcelBase64) {
+            const summaryXlsxPath = path.join(summaryDir, `${appBaseName} - Summary.xlsx`);
+            fs.writeFileSync(summaryXlsxPath, Buffer.from(body.summaryExcelBase64, "base64"));
+            savedFiles.push(summaryXlsxPath);
+          }
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          periodFolder,
+          ticketsDir,
+          summaryDir,
+          savedFiles,
+          updatedLastTicketCode,
+        });
+        return true;
+      }
+
+      if (method === "PUT") {
+        const body = await readJsonBody<{ app: "village" | "pizza"; period: string }>(req);
+        const { driveMounted, periodFolder } = resolveArchivePeriodFolder(body.app, body.period);
+        if (!driveMounted) {
+          sendJson(res, 400, { error: "Google Drive non rilevato su questo PC." });
+          return true;
+        }
+        if (!fs.existsSync(periodFolder)) fs.mkdirSync(periodFolder, { recursive: true });
+        execFile("explorer.exe", [periodFolder]);
+        sendJson(res, 200, { ok: true, opened: periodFolder });
+        return true;
+      }
+    }
+
+    // 8. Monthly Accounting Pon
+    if (route === "pon-accounting") {
+      if (method === "GET") {
+        const { year, month } = parseYearMonth(
+          url.searchParams.get("year"),
+          url.searchParams.get("month")
+        );
+        const status = await scanPonMonthStatus(year, month);
+        sendJson(res, 200, status);
+        return true;
+      }
+
+      if (method === "POST") {
+        const contentType = req.headers["content-type"] || "";
+
+        if (contentType.includes("multipart/form-data")) {
+          const formData = await readFormData(req);
+          const file = formData.get("file");
+          const slot = String(formData.get("slot") || "") as PonUploadSlot;
+          const password = String(formData.get("password") || "7820");
+          const { year, month } = parseYearMonth(
+            formData.get("year") ? String(formData.get("year")) : null,
+            formData.get("month") ? String(formData.get("month")) : null
+          );
+
+          if (!(file instanceof File)) {
+            sendJson(res, 400, { error: "Nessun file ricevuto." });
+            return true;
+          }
+          if (!["fpp_bank", "fpv_bank", "ksher", "kpsr"].includes(slot)) {
+            sendJson(res, 400, { error: "Slot upload non valido." });
+            return true;
+          }
+
+          const arrayBuf = await file.arrayBuffer();
+          const result = await saveUploadedPonFile({
+            year,
+            month,
+            slot,
+            originalName: file.name,
+            buffer: Buffer.from(arrayBuf),
+            password,
+          });
+          const status = await scanPonMonthStatus(year, month);
+          sendJson(res, 200, {
+            ok: true,
+            fileName: result.fileName,
+            unlockedPdf: result.unlockedPdf,
+            status,
+          });
+          return true;
+        }
+
+        const body = await readJsonBody<{
+          action: "sync-tickets" | "unlock-kpsr" | "rename-existing" | "open-folder";
+          year?: number;
+          month?: number;
+          target?: "village" | "pizza" | "all";
+          fileName?: string;
+          password?: string;
+        }>(req);
+
+        const { year, month } = parseYearMonth(
+          body.year ? String(body.year) : null,
+          body.month ? String(body.month) : null
+        );
+
+        if (body.action === "sync-tickets") {
+          const syncResult = syncTicketsToPon({
+            year,
+            month,
+            target: body.target || "all",
+          });
+          const status = await scanPonMonthStatus(year, month);
+          sendJson(res, 200, { ok: true, syncResult, status });
+          return true;
+        }
+
+        if (body.action === "unlock-kpsr") {
+          const unlockResult = await unlockExistingKpsrInPon({
+            year,
+            month,
+            fileName: body.fileName,
+            password: body.password || "7820",
+          });
+          const status = await scanPonMonthStatus(year, month);
+          sendJson(res, 200, { ok: true, unlockResult, status });
+          return true;
+        }
+
+        if (body.action === "rename-existing") {
+          const renameResult = renameExistingPonFiles({ year, month });
+          const status = await scanPonMonthStatus(year, month);
+          sendJson(res, 200, { ok: true, renameResult, status });
+          return true;
+        }
+
+        if (body.action === "open-folder") {
+          const { ponRoot, ponPeriodFolder } = resolvePonPeriodFolder(year, month);
+          if (!fs.existsSync(ponPeriodFolder)) fs.mkdirSync(ponPeriodFolder, { recursive: true });
+          const target = fs.existsSync(ponPeriodFolder) ? ponPeriodFolder : ponRoot;
+          execFile("explorer.exe", [target]);
+          sendJson(res, 200, { ok: true, opened: target });
+          return true;
+        }
+
+        sendJson(res, 400, { error: "Azione non supportata." });
+        return true;
+      }
+    }
+
+    // 9. Accounting Pizza (Supabase + Google Sheet/Telegram Sync)
+    if (route === "accounting-pizza") {
+      if (method === "GET") {
+        const { year, month } = parseYearMonth(
+          url.searchParams.get("year"),
+          url.searchParams.get("month")
+        );
+        const balanceYearRaw = url.searchParams.get("balanceYear");
+        const balanceYear = balanceYearRaw ? Number.parseInt(balanceYearRaw, 10) : year;
+
+        const dishPeriod = url.searchParams.get("dishPeriod");
+        let dishYear: number | undefined;
+        let dishMonth: number | undefined;
+        if (dishPeriod && dishPeriod !== "all" && /^\d{4}-\d{2}$/.test(dishPeriod)) {
+          dishYear = Number.parseInt(dishPeriod.slice(0, 4), 10);
+          dishMonth = Number.parseInt(dishPeriod.slice(5, 7), 10);
+        }
+        const dishQuery = url.searchParams.get("dishQuery") || undefined;
+
+        if (isGoogleSheetSyncEnabled() && url.searchParams.get("skipSync") !== "1") {
+          await pullMonthFromSheet(year, month);
+        }
+
+        const payload = await buildAccountingPizzaPayload(
+          year,
+          month,
+          balanceYear,
+          dishYear,
+          dishMonth,
+          dishQuery
+        );
+        sendJson(res, 200, payload);
+        return true;
+      }
+
+      if (method === "POST") {
+        const contentType = req.headers["content-type"] || "";
+
+        if (contentType.includes("multipart/form-data")) {
+          const fd = await readFormData(req);
+          const action = String(fd.get("action") || "");
+          const { year, month } = parseYearMonth(
+            String(fd.get("year") || ""),
+            String(fd.get("month") || "")
+          );
+          const record = await getOrCreateMonthRecord(year, month);
+
+          if (action === "upload_costi_xlsx") {
+            const file = fd.get("file");
+            if (!(file instanceof File)) {
+              sendJson(res, 400, { error: "Nessun file Costi.xlsx caricato." });
+              return true;
+            }
+            const buf = Buffer.from(await file.arrayBuffer());
+            const parsed = parseCostsExcelBuffer(buf, year, month);
+            const preserved = record.costs.filter((c) => c.source !== "costi_xlsx");
+            record.costs = [...preserved, ...parsed.entries].sort((a, b) =>
+              a.date.localeCompare(b.date)
+            );
+            record.isSeededHistorical = false;
+            const saved = await saveMonthRecord(record);
+            if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+
+            const payload = await buildAccountingPizzaPayload(year, month);
+            sendJson(res, 200, {
+              ...payload,
+              importSummary: {
+                importedCount: parsed.entries.length,
+                totalRowsRead: parsed.totalRowsRead,
+                skippedOtherMonth: parsed.skippedOtherMonth,
+                skippedInvalid: parsed.skippedInvalid,
+                detectedPeriods: parsed.detectedPeriods,
+              },
+            });
+            return true;
+          }
+
+          if (action === "upload_loyverse") {
+            const itemsFile = fd.get("itemsFile");
+            const receiptsFile = fd.get("receiptsFile");
+
+            if (!(itemsFile instanceof File) && !(receiptsFile instanceof File)) {
+              sendJson(res, 400, { error: "Carica almeno uno dei due file CSV di Loyverse." });
+              return true;
+            }
+
+            let itemsResult;
+            let itemsName: string | undefined;
+            if (itemsFile instanceof File) {
+              const text = await itemsFile.text();
+              itemsResult = parseLoyverseItemsCsv(text, year, month);
+              itemsName = itemsFile.name;
+              record.dailyHotSpring = itemsResult.dailyHotSpring;
+            }
+
+            let paymentBreakdown;
+            let receiptsName: string | undefined;
+            if (receiptsFile instanceof File) {
+              const text = await receiptsFile.text();
+              paymentBreakdown = parseLoyverseReceiptsCsv(text, year, month);
+              receiptsName = receiptsFile.name;
+            }
+
+            record.loyverseImport = buildLoyverseImportSnapshot(
+              itemsResult,
+              paymentBreakdown,
+              record.loyverseImport,
+              itemsName,
+              receiptsName
+            );
+            record.isSeededHistorical = false;
+            const saved = await saveMonthRecord(record);
+            if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+
+            const payload = await buildAccountingPizzaPayload(year, month);
+            sendJson(res, 200, {
+              ...payload,
+              loyverseSummary: {
+                matchedRows: itemsResult?.matchedRows ?? 0,
+                skippedOtherMonth: itemsResult?.skippedOtherMonth ?? 0,
+                hotSpringTotal: record.loyverseImport.hotSpringTotal,
+                loyverseLinemanTotal: record.loyverseImport.loyverseLinemanTotal,
+                loyverseShopeeTotal: record.loyverseImport.loyverseShopeeTotal,
+                dishesCount: record.loyverseImport.dishes.length,
+              },
+            });
+            return true;
+          }
+
+          sendJson(res, 400, { error: `Azione multipart non supportata: ${action}` });
+          return true;
+        }
+
+        const body = await readJsonBody<{
+          action: string;
+          year?: number;
+          month?: number;
+          costs?: CostEntry[];
+          dailyHotSpring?: Record<string, number>;
+          lineman?: AgencyInvoice;
+          shopee?: AgencyInvoice;
+          salaries?: SalaryEntry[];
+          notes?: string;
+          staff?: StaffMember[];
+          syncActiveToMonth?: boolean;
+        }>(req);
+
+        const { year, month } = parseYearMonth(
+          body.year ? String(body.year) : null,
+          body.month ? String(body.month) : null
+        );
+
+        if (body.action === "sync_pull") {
+          if (!isGoogleSheetSyncEnabled()) {
+            sendJson(res, 400, {
+              error: "Google Sheet non configurato (GOOGLE_SHEET_SYNC_URL / SECRET).",
+            });
+            return true;
+          }
+          const pullRes = await pullMonthFromSheet(year, month);
+          if (!pullRes.ok) {
+            sendJson(res, 500, { error: pullRes.error || "Errore lettura Google Sheet." });
+            return true;
+          }
+          const payload = await buildAccountingPizzaPayload(year, month);
+          sendJson(res, 200, { ...payload, sheetSyncUpdated: pullRes.updated });
+          return true;
+        }
+
+        if (body.action === "sync_push_all") {
+          if (!isGoogleSheetSyncEnabled()) {
+            sendJson(res, 400, {
+              error: "Google Sheet non configurato (GOOGLE_SHEET_SYNC_URL / SECRET).",
+            });
+            return true;
+          }
+          const pushRes = await pushAllLocalToSheet();
+          if (!pushRes.ok) {
+            sendJson(res, 500, { error: pushRes.error || "Errore invio storico a Google Sheet." });
+            return true;
+          }
+          const payload = await buildAccountingPizzaPayload(year, month);
+          sendJson(res, 200, { ...payload, pushedMonthsCount: pushRes.count });
+          return true;
+        }
+
+        if (body.action === "save_staff" && Array.isArray(body.staff)) {
+          const savedRoster = await saveStaffRoster(body.staff);
+          if (isGoogleSheetSyncEnabled()) await pushStaffToSheet(savedRoster);
+          if (body.syncActiveToMonth) {
+            const record = await getOrCreateMonthRecord(year, month);
+            const existingMap = new Map(record.salaries.map((s) => [s.staffId, s]));
+            const nextSalaries: SalaryEntry[] = [];
+            for (const member of savedRoster) {
+              const prev = existingMap.get(member.id);
+              if (member.active) {
+                nextSalaries.push(
+                  prev
+                    ? { ...prev, staffName: member.name }
+                    : { staffId: member.id, staffName: member.name, amount: 0 }
+                );
+              } else if (prev && prev.amount > 0) {
+                nextSalaries.push({ ...prev, staffName: member.name });
+              }
+            }
+            record.salaries = nextSalaries;
+            const saved = await saveMonthRecord(record);
+            if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+          }
+          sendJson(res, 200, await buildAccountingPizzaPayload(year, month));
+          return true;
+        }
+
+        const record = await getOrCreateMonthRecord(year, month);
+
+        if (body.action === "save_costs" && Array.isArray(body.costs)) {
+          record.costs = body.costs
+            .map((c) => ({
+              ...c,
+              amount: round2(Number(c.amount) || 0),
+              description: String(c.description || "").trim(),
+            }))
+            .sort((a, b) => a.date.localeCompare(b.date));
+          record.isSeededHistorical = false;
+          const saved = await saveMonthRecord(record);
+          if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+          sendJson(res, 200, await buildAccountingPizzaPayload(year, month));
+          return true;
+        }
+
+        if (body.action === "save_incomes") {
+          if (body.dailyHotSpring) {
+            const cleaned: Record<string, number> = {};
+            for (let d = 1; d <= 31; d++) {
+              cleaned[String(d)] = round2(Number(body.dailyHotSpring[String(d)]) || 0);
+            }
+            record.dailyHotSpring = cleaned;
+          }
+          if (body.lineman) {
+            const gross = round2(Number(body.lineman.gross) || 0);
+            const commission = round2(Number(body.lineman.commission) || 0);
+            const net =
+              body.lineman.net !== undefined
+                ? round2(Number(body.lineman.net) || 0)
+                : round2(gross - commission);
+            record.lineman = { gross, commission, net };
+          }
+          if (body.shopee) {
+            const gross = round2(Number(body.shopee.gross) || 0);
+            const commission = round2(Number(body.shopee.commission) || 0);
+            const net =
+              body.shopee.net !== undefined
+                ? round2(Number(body.shopee.net) || 0)
+                : round2(gross - commission);
+            record.shopee = { gross, commission, net };
+          }
+          record.isSeededHistorical = false;
+          const saved = await saveMonthRecord(record);
+          if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+          sendJson(res, 200, await buildAccountingPizzaPayload(year, month));
+          return true;
+        }
+
+        if (body.action === "save_salaries" && Array.isArray(body.salaries)) {
+          record.salaries = body.salaries.map((s) => ({
+            ...s,
+            amount: round2(Number(s.amount) || 0),
+          }));
+          record.isSeededHistorical = false;
+          const saved = await saveMonthRecord(record);
+          if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+          sendJson(res, 200, await buildAccountingPizzaPayload(year, month));
+          return true;
+        }
+
+        if (body.action === "import_loyverse_from_drive") {
+          const found = findLoyverseCsvsInDrive(year, month);
+          if (!found.itemsPath && !found.receiptsPath) {
+            sendJson(res, 404, {
+              error: `Nessun CSV Loyverse trovato su Drive per ${year}-${String(month).padStart(2, "0")} (cercato in Tickets Flower Power Pizza/${year}-${String(month).padStart(2, "0")} e Accounting Flower Power Pizza).`,
+            });
+            return true;
+          }
+
+          let itemsResult;
+          let itemsName: string | undefined;
+          if (found.itemsPath) {
+            const text = fs.readFileSync(found.itemsPath, "utf8");
+            itemsResult = parseLoyverseItemsCsv(text, year, month);
+            itemsName = path.basename(found.itemsPath);
+            record.dailyHotSpring = itemsResult.dailyHotSpring;
+          }
+
+          let paymentBreakdown;
+          let receiptsName: string | undefined;
+          if (found.receiptsPath) {
+            const text = fs.readFileSync(found.receiptsPath, "utf8");
+            paymentBreakdown = parseLoyverseReceiptsCsv(text, year, month);
+            receiptsName = path.basename(found.receiptsPath);
+          }
+
+          record.loyverseImport = buildLoyverseImportSnapshot(
+            itemsResult,
+            paymentBreakdown,
+            record.loyverseImport,
+            itemsName,
+            receiptsName
+          );
+          record.isSeededHistorical = false;
+          const saved = await saveMonthRecord(record);
+          if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+
+          const payload = await buildAccountingPizzaPayload(year, month);
+          sendJson(res, 200, {
+            ...payload,
+            loyverseSummary: {
+              matchedRows: itemsResult?.matchedRows ?? 0,
+              skippedOtherMonth: itemsResult?.skippedOtherMonth ?? 0,
+              hotSpringTotal: record.loyverseImport.hotSpringTotal,
+              loyverseLinemanTotal: record.loyverseImport.loyverseLinemanTotal,
+              loyverseShopeeTotal: record.loyverseImport.loyverseShopeeTotal,
+              dishesCount: record.loyverseImport.dishes.length,
+              folderUsed: found.folderUsed,
+            },
+          });
+          return true;
+        }
+
+        if (body.action === "save_notes") {
+          record.notes = body.notes ?? "";
+          const saved = await saveMonthRecord(record);
+          if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+          sendJson(res, 200, await buildAccountingPizzaPayload(year, month));
+          return true;
+        }
+
+        sendJson(res, 400, { error: `Azione non riconosciuta: ${body.action}` });
+        return true;
+      }
+    }
+
+    sendJson(res, 404, { error: `Endpoint contabilità locale non trovato: /api/acc/${route}` });
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    sendJson(res, 500, { error: message, details: String(err) });
+    return true;
+  }
+}
+
+export function viteAccountingPlugin(): Plugin {
+  const middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (!req.url || !req.url.startsWith("/api/acc")) {
+      next();
+      return;
+    }
+    void handleAccountingRequest(req, res).catch((err) => {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: String(err) });
+      }
+    });
+  };
+
+  return {
+    name: "fp-local-accounting",
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}

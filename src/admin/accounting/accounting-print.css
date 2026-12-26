@@ -1,0 +1,59 @@
+/* ─── Accounting Compartment Isolated Surface & A4 2x2 Print Rules ─── */
+
+.accounting-surface {
+  color-scheme: light;
+  background-color: #f8fafc;
+  color: #0f172a;
+  border-radius: 1rem;
+  min-height: calc(100vh - 140px);
+}
+
+.accounting-surface input,
+.accounting-surface select,
+.accounting-surface textarea {
+  color: #0f172a;
+  background-color: #ffffff;
+}
+
+.accounting-surface .bg-slate-900,
+.accounting-surface .bg-slate-900\/90 {
+  background-color: #0f172a;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 6mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .accounting-surface {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-radius: 0 !important;
+    min-height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .page-break {
+    page-break-after: always;
+    break-after: page;
+  }
+}

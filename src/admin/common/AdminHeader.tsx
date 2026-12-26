@@ -1,10 +1,10 @@
-import { LogOut, ArrowLeftRight, Shield, Pizza, Hotel, FileText, CreditCard, Tablet, Video, Sun, Moon } from 'lucide-react';
+import { LogOut, ArrowLeftRight, Shield, Pizza, Hotel, FileText, CreditCard, Tablet, Video, Sun, Moon, Calculator } from 'lucide-react';
 import type { AdminTheme } from '../AdminMain';
 
 interface AdminHeaderProps {
   userEmail?: string;
-  activeDept: 'gateway' | 'pizza' | 'resort' | 'docs' | 'payments';
-  onSelectDept: (dept: 'gateway' | 'pizza' | 'resort' | 'docs' | 'payments') => void;
+  activeDept: 'gateway' | 'pizza' | 'resort' | 'docs' | 'payments' | 'accounting';
+  onSelectDept: (dept: 'gateway' | 'pizza' | 'resort' | 'docs' | 'payments' | 'accounting') => void;
   onLogout: () => void;
   theme: AdminTheme;
   onChangeTheme: (theme: AdminTheme) => void;
@@ -12,7 +12,7 @@ interface AdminHeaderProps {
 
 export function AdminHeader({ userEmail, activeDept, onSelectDept, onLogout, theme, onChangeTheme }: AdminHeaderProps) {
   return (
-    <header className="bg-stone-900/90 backdrop-blur-md border-b border-stone-800 static sm:sticky sm:top-0 z-40 px-3 sm:px-6 py-3 w-full">
+    <header className="print:hidden bg-stone-900/90 backdrop-blur-md border-b border-stone-800 static sm:sticky sm:top-0 z-40 px-3 sm:px-6 py-3 w-full">
       <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3">
         {/* Left Branding */}
         <div className="flex items-center gap-3">
@@ -111,6 +111,21 @@ export function AdminHeader({ userEmail, activeDept, onSelectDept, onLogout, the
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400 px-3 py-1 bg-amber-500/10 rounded-xl border border-amber-500/20">
                 <CreditCard className="w-3.5 h-3.5" /> Centro Pagamenti & Gateway
+              </span>
+              <button
+                onClick={() => onSelectDept('gateway')}
+                className="flex items-center gap-1.5 text-xs text-stone-400 hover:text-white bg-stone-900 hover:bg-stone-800 border border-stone-700 px-2.5 py-1 rounded-xl transition-all cursor-pointer"
+                title="Torna alla selezione reparto"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden md:inline font-semibold">Cambia Reparto</span>
+              </button>
+            </div>
+          )}
+          {activeDept === 'accounting' && (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-indigo-300 px-3 py-1 bg-indigo-500/10 rounded-xl border border-indigo-500/20">
+                <Calculator className="w-3.5 h-3.5" /> Contabilità & Fiscale (Locale)
               </span>
               <button
                 onClick={() => onSelectDept('gateway')}
