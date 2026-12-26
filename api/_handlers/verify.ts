@@ -468,7 +468,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
 
       // Rule 28: 100% English, BALANCE DUE first, ฿ after figure, flush left
       const notesLines = [
-        `=== FLOWER POWER VILLAGE — BOOKING SUMMARY ===`,
+        `FLOWER POWER VILLAGE — BOOKING SUMMARY`,
         `BALANCE DUE         : ${balanceDueAmt.toLocaleString("en")} ฿`,
         `Total Amount        : ${finalTotalAmt.toLocaleString("en")} ฿`,
         `Deposit Paid        : ${depositPaidAmt.toLocaleString("en")} ฿`,
@@ -482,7 +482,7 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
       }
       notesLines.push(
         `Gateway & Session   : ${gatewayNotesLabel} - ${sessionId}`,
-        `===============================================`
+        `-----------------------------------------------`
       );
 
       const privateNotes = notesLines.join("\n");
