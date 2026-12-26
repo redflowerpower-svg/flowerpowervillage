@@ -11,6 +11,7 @@ import {
   Lock,
   Pizza,
   RefreshCw,
+  Zap,
 } from "lucide-react";
 import "./accounting-print.css";
 import { AccountingHomeView } from "./views/AccountingHomeView";
@@ -34,6 +35,7 @@ interface LocalStatus {
   driveMounted?: boolean;
   sheetSyncEnabled?: boolean;
   supabaseConnected?: boolean;
+  loyverseConfigured?: boolean;
   message?: string;
 }
 
@@ -204,6 +206,12 @@ export function AccountingDashboard({
             <RefreshCw className="h-3 w-3" />
             {status.sheetSyncEnabled ? "Telegram/Sheet Sync" : "Sync Sheet off"}
           </span>
+          {status.loyverseConfigured && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-700/60 bg-emerald-950/60 px-2.5 py-0.5 text-emerald-300">
+              <Zap className="h-3 w-3" />
+              Loyverse API OK
+            </span>
+          )}
         </div>
       </div>
 

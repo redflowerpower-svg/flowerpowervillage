@@ -29,9 +29,16 @@ import {
   resolvePonPeriodFolder,
   saveUploadedPonFile,
   scanPonMonthStatus,
+  syncKsherToPon,
   syncTicketsToPon,
   unlockExistingKpsrInPon,
 } from "./pon/accountingPon";
+import { fetchLivePaymentsForMonth } from "./livePayments";
+import {
+  fetchLoyverseMonthData,
+  isLoyverseConfigured,
+  verifyLoyverseToken,
+} from "./loyverse/loyverseApi";
 import { parseCostsExcelBuffer } from "./accounting-pizza/parseCostsExcel";
 import {
   buildLoyverseImportSnapshot,
@@ -308,6 +315,7 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         driveMounted,
         sheetSyncEnabled: isGoogleSheetSyncEnabled(),
         supabaseConnected: isSupabaseConfigured(),
+        loyverseConfigured: isLoyverseConfigured(),
       });
       return true;
     }
@@ -597,6 +605,64 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         sendJson(res, 400, { error: "Azione non supportata." });
         return true;
       }
+    }
+
+    // 5b. Live Ksher + Omise Payments (read-only from FP Village)
+    if (route === "live-payments" && method === "GET") {
+      const { year, month } = parseYearMonth(
+        url.searchParams.get("year"),
+        url.searchParams.get("month")
+      );
+      const result = await fetchLivePaymentsForMonth(year, month);
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // 5c. Loyverse REST API v1.0 (live read-only POS receipts)
+    if (route === "loyverse" && method === "GET") {
+      if (!isLoyverseConfigured()) {
+        sendJson(res, 400, {
+          error: "LOYVERSE_API_TOKEN non configurato in .env.local.",
+        });
+        return true;
+      }
+
+      const action = url.searchParams.get("action") || "tickets";
+      if (action === "status") {
+        const info = await verifyLoyverseToken();
+        sendJson(res, 200, { configured: true, ...info });
+        return true;
+      }
+
+      const { year, month } = parseYearMonth(
+        url.searchParams.get("year"),
+        url.searchParams.get("month")
+      );
+      const data = await fetchLoyverseMonthData(year, month);
+
+      // Optional: attach KPSR_Check.csv from Drive folder for 1-click Step 1 completion
+      let kpsrName: string | null = null;
+      let kpsrRaw: string | null = null;
+      const folderPath = path.join(resolveDrivePizzaRoot(), data.period);
+      const scanned = scanPizzaDriveFolder(folderPath);
+      if (scanned.detected.kpsr) {
+        const kp = path.join(folderPath, scanned.detected.kpsr);
+        if (fs.existsSync(kp)) {
+          kpsrName = scanned.detected.kpsr;
+          kpsrRaw = fs.readFileSync(kp, "utf-8");
+        }
+      }
+
+      sendJson(res, 200, {
+        period: data.period,
+        receiptCount: data.receiptCount,
+        lineCount: data.lineCount,
+        dati1Items: data.dati1Items,
+        dati2Headers: data.dati2Headers,
+        kpsrName,
+        kpsrRaw,
+      });
+      return true;
     }
 
     // 6. Drive Pizza
@@ -943,7 +1009,7 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         }
 
         const body = await readJsonBody<{
-          action: "sync-tickets" | "unlock-kpsr" | "rename-existing" | "open-folder";
+          action: "sync-tickets" | "sync-ksher" | "unlock-kpsr" | "rename-existing" | "open-folder";
           year?: number;
           month?: number;
           target?: "village" | "pizza" | "all";
@@ -955,6 +1021,13 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
           body.year ? String(body.year) : null,
           body.month ? String(body.month) : null
         );
+
+        if (body.action === "sync-ksher") {
+          const syncResult = syncKsherToPon({ year, month });
+          const status = await scanPonMonthStatus(year, month);
+          sendJson(res, 200, { ok: true, syncResult, status });
+          return true;
+        }
 
         if (body.action === "sync-tickets") {
           const syncResult = syncTicketsToPon({
@@ -1272,6 +1345,43 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
           const saved = await saveMonthRecord(record);
           if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
           sendJson(res, 200, await buildAccountingPizzaPayload(year, month));
+          return true;
+        }
+
+        if (body.action === "import_loyverse_from_api") {
+          if (!isLoyverseConfigured()) {
+            sendJson(res, 400, {
+              error: "LOYVERSE_API_TOKEN non configurato in .env.local.",
+            });
+            return true;
+          }
+
+          const apiData = await fetchLoyverseMonthData(year, month);
+          record.dailyHotSpring = apiData.accountingItems.dailyHotSpring;
+          record.loyverseImport = buildLoyverseImportSnapshot(
+            apiData.accountingItems,
+            apiData.paymentBreakdown,
+            record.loyverseImport,
+            "Loyverse API (live)",
+            "Loyverse API (live)"
+          );
+          record.isSeededHistorical = false;
+          const saved = await saveMonthRecord(record);
+          if (isGoogleSheetSyncEnabled()) await pushMonthToSheet(saved);
+
+          const payload = await buildAccountingPizzaPayload(year, month);
+          sendJson(res, 200, {
+            ...payload,
+            loyverseSummary: {
+              matchedRows: apiData.accountingItems.matchedRows,
+              skippedOtherMonth: apiData.accountingItems.skippedOtherMonth,
+              hotSpringTotal: record.loyverseImport.hotSpringTotal,
+              loyverseLinemanTotal: record.loyverseImport.loyverseLinemanTotal,
+              loyverseShopeeTotal: record.loyverseImport.loyverseShopeeTotal,
+              dishesCount: record.loyverseImport.dishes.length,
+              source: "api",
+            },
+          });
           return true;
         }
 

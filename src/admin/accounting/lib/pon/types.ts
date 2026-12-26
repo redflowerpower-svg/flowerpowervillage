@@ -23,6 +23,8 @@ export interface PonSlotStatus {
   needsRename?: boolean;
   passwordProtected?: boolean;
   expectedPattern?: string;
+  sourceSyncFileName?: string;
+  sourceSyncExists?: boolean;
   ticketFiles?: PonTicketFileStatus[];
 }
 

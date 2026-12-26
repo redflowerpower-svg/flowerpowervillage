@@ -21,6 +21,7 @@ import {
   Trash2,
   BookOpen,
   ExternalLink,
+  Zap,
 } from "lucide-react";
 import {
   parseDati1ItemCsv,
@@ -38,8 +39,10 @@ import {
 import {
   KpsrCheckReport,
   Over22TicketIssue,
+  PizzaItemLine,
   PizzaMonthlySummary,
   PizzaReceipt,
+  PizzaReceiptHeader,
 } from "../lib/pizza/types";
 import { PizzaReceiptCard } from "../components/PizzaReceiptCard";
 import { PizzaSummaryPrint } from "../components/PizzaSummaryPrint";
@@ -128,6 +131,10 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
   const [kpsrName, setKpsrName] = useState<string>("");
   const [dati1Raw, setDati1Raw] = useState<string>("");
   const [dati2Raw, setDati2Raw] = useState<string>("");
+  const [apiDati1Items, setApiDati1Items] = useState<PizzaItemLine[] | null>(null);
+  const [apiDati2Headers, setApiDati2Headers] = useState<PizzaReceiptHeader[] | null>(null);
+  const [loyverseApiLoading, setLoyverseApiLoading] = useState<boolean>(false);
+  const [loyverseApiBanner, setLoyverseApiBanner] = useState<string>("");
   const [kpsrRaw, setKpsrRaw] = useState<string>("");
   const [parseError, setParseError] = useState<string>("");
 
@@ -173,6 +180,9 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
       setKpsrName(`Drive (${data.period}) / ${data.kpsrName}`);
       setDati1Raw(data.dati1Raw);
       setDati2Raw(data.dati2Raw);
+      setApiDati1Items(null);
+      setApiDati2Headers(null);
+      setLoyverseApiBanner("");
       setKpsrRaw(data.kpsrRaw);
     } catch (err) {
       setParseError(err instanceof Error ? err.message : "Errore connessione Google Drive.");
@@ -276,6 +286,46 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
     }
   };
 
+  const handleLoadFromLoyverseApi = async () => {
+    setParseError("");
+    setLoyverseApiBanner("");
+    setLoyverseApiLoading(true);
+    try {
+      const res = await fetch(
+        `/api/acc/loyverse?year=${driveYear}&month=${driveMonth}&action=tickets`,
+        { cache: "no-store" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setParseError(data.error || "Errore durante la lettura live da Loyverse API.");
+        return;
+      }
+      const items: PizzaItemLine[] = data.dati1Items || [];
+      const headers: PizzaReceiptHeader[] = data.dati2Headers || [];
+      setApiDati1Items(items);
+      setApiDati2Headers(headers);
+      setDati1Raw("");
+      setDati2Raw("");
+      setDati1Name(`Loyverse API (${data.period}) — ${data.lineCount} righe`);
+      setDati2Name(`Loyverse API (${data.period}) — ${data.receiptCount} scontrini`);
+      if (data.kpsrRaw && data.kpsrName) {
+        setKpsrName(`Drive (${data.period}) / ${data.kpsrName}`);
+        setKpsrRaw(data.kpsrRaw);
+        setLoyverseApiBanner(
+          `Scaricati live ${data.receiptCount} scontrini (${data.lineCount} righe) da Loyverse API + ${data.kpsrName} da Drive.`
+        );
+      } else {
+        setLoyverseApiBanner(
+          `Scaricati live ${data.receiptCount} scontrini (${data.lineCount} righe) da Loyverse API. Carica KPSR_Check.csv per avviare il controllo.`
+        );
+      }
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : "Errore connessione Loyverse API.");
+    } finally {
+      setLoyverseApiLoading(false);
+    }
+  };
+
   const handleFileUpload = async (
     file: File | undefined,
     kind: "dati1" | "dati2" | "kpsr"
@@ -286,9 +336,11 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
     if (kind === "dati1") {
       setDati1Name(file.name);
       setDati1Raw(text);
+      setApiDati1Items(null);
     } else if (kind === "dati2") {
       setDati2Name(file.name);
       setDati2Raw(text);
+      setApiDati2Headers(null);
     } else {
       setKpsrName(file.name);
       setKpsrRaw(text);
@@ -298,8 +350,8 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
   const handleRunKpsrCheck = () => {
     setParseError("");
     try {
-      const items = parseDati1ItemCsv(dati1Raw);
-      const headers = parseDati2Csv(dati2Raw);
+      const items = apiDati1Items ?? parseDati1ItemCsv(dati1Raw);
+      const headers = apiDati2Headers ?? parseDati2Csv(dati2Raw);
       const kpsr = parseKpsrCheckCsv(kpsrRaw);
 
       if (items.length === 0) {
@@ -1126,6 +1178,17 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
                     Apri / Crea Cartella
                   </button>
                   <button
+                    id="pizza-load-loyverse-api-btn"
+                    type="button"
+                    disabled={loyverseApiLoading || driveLoading}
+                    onClick={handleLoadFromLoyverseApi}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    title="Scarica in tempo reale scontrini e righe piatti direttamente da Loyverse API (senza esportare CSV)"
+                  >
+                    <Zap className="h-4 w-4" />
+                    {loyverseApiLoading ? "Lettura Loyverse..." : "Scarica Live da Loyverse API"}
+                  </button>
+                  <button
                     id="pizza-load-drive-btn"
                     type="button"
                     disabled={driveLoading || !driveStatus?.allPresent}
@@ -1137,6 +1200,13 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
                   </button>
                 </div>
               </div>
+
+              {loyverseApiBanner && (
+                <div className="mt-3 flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-900">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-indigo-600" />
+                  <span>{loyverseApiBanner}</span>
+                </div>
+              )}
 
               {driveStatus && !driveStatus.driveMounted && (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
@@ -1269,7 +1339,7 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
                 <button
                   id="pizza-start-kpsr-btn"
                   type="button"
-                  disabled={!dati1Raw || !dati2Raw || !kpsrRaw}
+                  disabled={(!dati1Raw && !apiDati1Items) || (!dati2Raw && !apiDati2Headers) || !kpsrRaw}
                   onClick={handleRunKpsrCheck}
                   className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >

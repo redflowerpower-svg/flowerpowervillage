@@ -4998,3 +4998,21 @@
 - **Verifica Parità Esatta al Baht (`scratch/verify-accounting-parity.mjs`)**: 8/8 test superati con scarto **`0.00 THB`** (Village `99` ticket `73,790.72 THB`, Pizza `2026-11` tagli `0%/0%` `171` ticket `107,792.00 THB` e `35%/50%` `128` ticket `79,306.00 THB`, Ticket Mancanti `Ice 50 THB/kg` `5/5` al centesimo, Accounting Pizza `24/24` mesi `2025-01..2026-12`, Pon `2026-11` `6/6`, sblocco `mupdf` `7820` e guardia Vercel). `npm run api:check` superato (`0` errori, zero leak `mupdf`).
 - **In attesa azione utente**: Eseguire `supabase/migrations/20261226000000_create_accounting_tables.sql` nel SQL Editor di Supabase (CLI Supabase non collegata su questo PC) e poi lanciare `node scripts/migrate-accounting-to-supabase.mjs`.
 - **Migrazione & Parità Supabase Completate (26/12/2026)**: Popolate le 4 tabelle `acc_*` tramite `node scripts/migrate-accounting-to-supabase.mjs` (`91` piatti `15,750 THB`, residuo `2026-11` `21,810 THB`, `25` dipendenti di cui `7` attivi, `24` mesi `2025-01..2026-12` con `831` righe costi). Suite `scratch/verify-supabase-parity.mjs`: **5/5 superati con scarto `0.00 THB`**, `dailyBreakdown` `2026-12` (`14` giorni) identico e Sync Google Sheet / Telegram attivo (`true`).
+
+### 🟩 [26/12/2026 - ORE 22:53] · CONTABILITÀ FASE 1 AUTOMAZIONE: AUTO-SYNC KSHER PON & CARICA LIVE PAGAMENTI FP
+- **Auto-Sync Slot 3 Ksher in Monthly Accounting Pon (`accountingPon.ts`, `viteAccountingPlugin.ts`, `PonAccountingView.tsx`)**:
+  - Aggiunto rilevamento automatico di `Ksher_Statement_<YYYY-MM>_ONLY_PON.pdf` dentro la cartella Village Drive, nuova azione `sync-ksher` (inclusa anche nel sync globale `target: "all"`) e pulsante 1-clic **"Sincronizza da Pagamenti FP"** nello Slot 3.
+- **Caricamento Live Ksher + Omise in Tickets Village (`server/accounting/livePayments.ts`, `envLoader.ts`, `KsherCsvUploader.tsx`)**:
+  - Aggiunto endpoint `GET /api/acc/live-payments?year=YYYY&month=MM` (100% isolato dentro `server/accounting/`, zero import da `api/_helpers/`) che legge in tempo reale Ksher (mesi riconciliati o Supabase `payment_transactions` + `telegram_config` `pending_booking_%`) + Omise API (usando chiave in memoria da `.env.local` senza mai stamparla).
+  - Aggiunto pulsante **"Carica Live (Pagamenti FP)"** in `KsherCsvUploader.tsx` mantenendo intatti *"Carica da Drive"*, *"Apri Cartella"* e *"Carica CSV"*.
+- **Verifica**: `Pon Slot 3` rilevato correttamente su `2026-11`; parità esatta **`0.00 THB`** su `2026-11` (`Ksher 13,618.00 THB` + `Omise 720.00 THB`, `0` warning); su `2026-12` letti live `7` Ksher + `5` Omise in tempo reale.
+
+### 🟩 [26/12/2026 - ORE 23:06] · CONTABILITÀ FASE 2 AUTOMAZIONE: LOYVERSE REST API v1.0 (ZERO EXPORT CSV)
+- **Connettore Live Loyverse (`server/accounting/loyverse/loyverseApi.ts`, `.agents/docs_loyverse_api.md`)**:
+  - Autenticazione Bearer tramite `LOYVERSE_API_TOKEN` in `.env.local` (aggiunto anche a `server/accounting/envLoader.ts` e protetto in `scratch/vault-sync.mjs` con fallback di preservazione automatica per non perderlo mai durante `MARKDOWN-PROJECT`).
+  - Paginazione automatica cursor-based (`limit=250`), retry backoff `429`, mappatura `pos_devices`, `categories`, `items`, `payment_types`, esclusione ricevute annullate e filiale chiusa `"walking street"`, timezone esatta `Asia/Bangkok` (`+07:00`).
+- **Parità Esatta al Centesimo su Novembre 2026 (`API` vs CSV Reali Drive)**:
+  - **Accounting Pizza**: `709/709` righe, `HotSpring 100,822.00 THB`, `Line Man 11,295.50 THB`, `Shopee 2,735.00 THB`, `Refund 5,025.00 THB` (`29` righe), `166/166` piatti, tutti e 5 i metodi di pagamento identici (`Cash 56,017`, `Check 35,505`, `Line Man 11,295.5`, `Card 9,300`, `Shopee Food 2,735`).
+  - **Tickets Pizza**: `11/11` contatori KPSR identici, `171/171` ticket, `107,792.00 THB`, `reconciliationDiff = 0.00 THB`.
+- **UI & Rotte (`viteAccountingPlugin.ts`, `AccountingDashboard.tsx`, `PizzaTicketsView.tsx`, `AccountingPizzaView.tsx`)**:
+  - Aggiunto badge `Loyverse API OK`, rotta `GET /api/acc/loyverse?action=status|tickets` (con auto-attach di `KPSR_Check.csv` da Drive se presente), azione `import_loyverse_from_api` su `/api/acc/accounting-pizza` e pulsanti 1-clic **"Scarica Live da Loyverse API"** / **"Importa Live da Loyverse API"**.

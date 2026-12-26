@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FileSpreadsheet,
   Plus,
@@ -8,6 +8,7 @@ import {
   HardDriveDownload,
   Loader2,
   FolderOpen,
+  Zap,
 } from "lucide-react";
 import { OnlinePayment } from "../lib/accounting/types";
 import { parseKsherCsvToPayments } from "../lib/accounting/csvParser";
@@ -29,6 +30,7 @@ export function KsherCsvUploader({
   const [reconciliationBadge, setReconciliationBadge] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [loadingDrive, setLoadingDrive] = useState(false);
+  const [loadingLive, setLoadingLive] = useState(false);
   const [driveCsvFiles, setDriveCsvFiles] = useState<string[]>([]);
 
   const periodLabel = `${year}-${String(month).padStart(2, "0")}`;
@@ -42,6 +44,42 @@ export function KsherCsvUploader({
       })
       .catch(() => setDriveCsvFiles([]));
   }, [year, month]);
+
+  async function handleLoadLivePayments() {
+    setLoadingLive(true);
+    setError("");
+    setStatus("");
+    setReconciliationBadge("");
+
+    try {
+      const res = await fetch(`/api/acc/live-payments?year=${year}&month=${month}`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || `Errore caricamento pagamenti live per ${periodLabel}.`);
+        return;
+      }
+
+      const loaded: OnlinePayment[] = data.payments || [];
+      onChange(loaded);
+      setReconciliationBadge(data.reconciliationStatus || "");
+      const kCount = data.counts?.ksher ?? 0;
+      const oCount = data.counts?.omise ?? 0;
+      const warnSuffix =
+        Array.isArray(data.warnings) && data.warnings.length > 0
+          ? ` (Nota: ${data.warnings.join(" · ")})`
+          : "";
+      setStatus(
+        `Caricati live ${loaded.length} pagamenti da Pagamenti FP (${periodLabel}): ${kCount} Ksher + ${oCount} Omise.${warnSuffix}`
+      );
+    } catch (err) {
+      setError(`Errore caricamento live: ${String(err)}`);
+    } finally {
+      setLoadingLive(false);
+    }
+  }
 
   async function handleLoadFromDrive() {
     setLoadingDrive(true);
@@ -176,9 +214,25 @@ export function KsherCsvUploader({
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            id="village-load-live-payments-btn"
+            type="button"
+            onClick={handleLoadLivePayments}
+            disabled={loadingLive || loadingDrive}
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition"
+            title="Legge in tempo reale Ksher (Supabase / riconciliati) + Omise senza aspettare il cron mensile"
+          >
+            {loadingLive ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Zap className="h-4 w-4" />
+            )}
+            <span>Carica Live (Pagamenti FP)</span>
+          </button>
+
+          <button
             type="button"
             onClick={handleLoadFromDrive}
-            disabled={loadingDrive}
+            disabled={loadingDrive || loadingLive}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition"
           >
             {loadingDrive ? (
