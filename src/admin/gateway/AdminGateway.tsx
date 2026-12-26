@@ -1,8 +1,8 @@
-import { Pizza, Hotel, MapPin, ArrowRight, ShieldCheck, Activity, BellRing, CalendarCheck, FileText, Sparkles, CreditCard, Video, ExternalLink } from 'lucide-react';
+import { Pizza, Hotel, MapPin, ArrowRight, ShieldCheck, Activity, BellRing, CalendarCheck, FileText, Sparkles, CreditCard, Video, ExternalLink, Calculator, HardDrive, FolderCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 interface AdminGatewayProps {
-  onSelectDepartment: (dept: 'pizza' | 'resort' | 'docs' | 'payments') => void;
+  onSelectDepartment: (dept: 'pizza' | 'resort' | 'docs' | 'payments' | 'accounting') => void;
 }
 
 export function AdminGateway({ onSelectDepartment }: AdminGatewayProps) {
@@ -246,16 +246,61 @@ export function AdminGateway({ onSelectDepartment }: AdminGatewayProps) {
 
         </div>
 
-        {/* Secondary Section: Support Tools & Archive (Web Reader Documenti) */}
+        {/* Secondary Section: Support Tools & Archive (Contabilità & Web Reader Documenti) */}
         <div className="pt-6 border-t border-stone-850/80 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-black uppercase tracking-wider text-stone-400 flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-stone-600"></span>
-              Moduli Secondari & Strumenti di Supporto
+              Contabilità Locale &amp; Strumenti di Supporto
             </span>
             <span className="text-[11px] text-stone-400">
-              Modulo documentale opzionale
+              Moduli stagni indipendenti
             </span>
+          </div>
+
+          {/* Accounting Compartment Card */}
+          <div
+            id="gateway-card-accounting"
+            onClick={() => onSelectDepartment('accounting')}
+            className="group relative bg-stone-900/70 hover:bg-stone-900 border border-stone-800 hover:border-indigo-500/60 rounded-2xl p-4 sm:p-5 transition-all duration-300 shadow-lg cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden"
+          >
+            <div className="flex items-center gap-4">
+              <div className="w-11 h-11 rounded-xl bg-indigo-950/60 border border-indigo-700/60 flex items-center justify-center text-indigo-300 flex-shrink-0 group-hover:scale-105 transition-transform">
+                <Calculator className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm sm:text-base font-extrabold text-white group-hover:text-indigo-300 transition-colors">
+                    🧾 Contabilità &amp; Fiscale
+                  </h4>
+                  <span className="inline-flex items-center gap-1 bg-indigo-950/80 border border-indigo-700/60 text-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                    <HardDrive className="w-3 h-3" />
+                    Solo PC Locale · Drive &amp; Pon
+                  </span>
+                </div>
+                <p className="text-stone-400 text-xs leading-relaxed max-w-3xl">
+                  Tickets Village &amp; Pizza (stampa A4 2×2, Ice 50 ฿/kg, VAT 7%), Accounting Pizza (sync Telegram/Google Sheet) e Monthly Accounting Pon (sblocco KPSR 7820).
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-stone-300">
+                  <span className="inline-flex items-center gap-1">
+                    <Calculator className="w-3 h-3 text-emerald-400" />
+                    Tickets Village &amp; Pizza (A4 2×2)
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <FolderCheck className="w-3 h-3 text-indigo-400" />
+                    Accounting Pizza + Monthly Pon
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="py-2 px-4 bg-stone-800 group-hover:bg-indigo-600 text-stone-200 group-hover:text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all flex-shrink-0 cursor-pointer self-end sm:self-auto"
+            >
+              <span>Apri Contabilità</span>
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+            </button>
           </div>
 
           <div
