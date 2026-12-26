@@ -712,7 +712,24 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                     ratePlan: preResolvedTargetBooking.ratePlan !== undefined && preResolvedTargetBooking.ratePlan !== null ? Number(preResolvedTargetBooking.ratePlan) : undefined
                   });
                   earlyMirrorHandled = true;
-                  if (earlyMirrorRes.targetReservationId) {
+                  if (earlyMirrorRes.action !== 'cancelled' && String(earlyMirrorRes.reason || '').includes('Mirror cancellation failed')) {
+                    console.error(`[OCTORATE WEBHOOK 24/7] ❌ Fallita cancellazione specchio per #${preIdStr}:`, earlyMirrorRes);
+                    if (supabaseAdmin) {
+                      await supabaseAdmin
+                        .from('octorate_cache_store')
+                        .delete()
+                        .eq('key', `wh_dedup_cancelled_${preIdStr}`)
+                        .catch(() => {});
+                    }
+                    await sendDepartmentTelegramMessage(
+                      'village',
+                      `🚨 <b>[ERRORE CANCELLAZIONE SPECCHIO OCTORATE]</b>\n` +
+                      `L'originale <code>${preStructId}/#${preIdStr}</code> è stata cancellata, ma lo specchio <code>${earlyMirrorRes.targetStructureId || '?'}/#${earlyMirrorRes.targetReservationId || '?'}</code> NON si è chiuso su Octorate.\n` +
+                      `📋 <b>Motivo:</b> <code>${String(earlyMirrorRes.reason || '').slice(0, 260)}</code>\n` +
+                      `🔓 Il blocco dedup 24h è stato rimosso per consentire retry automatici. Verificare manualmente lo specchio se l'errore persiste.`,
+                      { topic: 'ALERTS_OVERBOOKING', isCritical: true }
+                    ).catch(() => {});
+                  } else if (earlyMirrorRes.targetReservationId) {
                     const mIdStr = String(earlyMirrorRes.targetReservationId);
                     for (const b of bookingsData) {
                       if (String(b?.id || '') === mIdStr) {

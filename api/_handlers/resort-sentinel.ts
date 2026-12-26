@@ -1,6 +1,7 @@
 import { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
+import { findOrphanActiveMirrors } from "../_helpers/overbooking-detector.js";
 import { calculateServerDynamicMinStay } from "../_helpers/octorate-minstay.js";
 import {
   AGODA_BUNGALOW_AC_IDS,
@@ -1019,6 +1020,54 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
   try {
     // Riusa direttamente `bookingsData` e `liveCalendarItems` già scaricati dal Single-Pass sopra (0 chiamate extra!)
     const nonMirrorBookings = bookingsData.filter(b => !isMirrorReservation(b));
+
+    // 🛡️ AUDIT ZERO-COST SPECCHI [MIRROR_SYNC] ORFANI (su bookingsData già caricato)
+    if (bookingsData.length > 0 && supabaseAdmin) {
+      try {
+        const allowMissingOrphans = usedCachedBookings || bookingsData.length >= 10;
+        const rawOrphans = findOrphanActiveMirrors(bookingsData).filter(
+          o => o.reason === 'orig_cancelled' || allowMissingOrphans
+        );
+        let orphanAlertsSent = 0;
+        for (const orphan of rawOrphans) {
+          if (orphanAlertsSent >= 5) break;
+          const dedupKey = `orphan_mirror_${orphan.mirrorId}`;
+          const { data: existingAlert } = await supabaseAdmin
+            .from('telegram_config')
+            .select('id')
+            .eq('id', dedupKey)
+            .maybeSingle();
+          if (existingAlert?.id) continue;
+
+          const reasonLabel = orphan.reason === 'orig_cancelled'
+            ? 'Originale CANCELLED su Octorate'
+            : 'Originale assente dalla lista prenotazioni attive';
+          const tgRes = await sendDepartmentTelegramMessage(
+            'village',
+            `⚠️ <b>[SPECCHIO MIRROR ORFANO RILEVATO]</b>\n` +
+            `• <b>Specchio:</b> <code>${orphan.mirrorStructureId || '?'}/#${orphan.mirrorId}</code> (<code>${orphan.mirrorRefer}</code>)\n` +
+            `• <b>Originale attesa:</b> <code>${orphan.origStructureId || '?'}/#${orphan.origId}</code>\n` +
+            `• <b>Motivo:</b> ${reasonLabel}\n` +
+            `• <b>Ospite:</b> ${orphan.guestName}\n` +
+            `• <b>Camera / Date:</b> ${orphan.roomName || 'N/A'} (${orphan.checkin || '?'} ➔ ${orphan.checkout || '?'})\n` +
+            `👉 Verificare lo specchio su Octorate per evitare blocchi camera fantasma.`,
+            { topic: 'ALERTS_OVERBOOKING', isCritical: true }
+          ).catch(() => ({ success: false }));
+
+          if (tgRes?.success) {
+            orphanAlertsSent++;
+            await supabaseAdmin.from('telegram_config').upsert({
+              id: dedupKey,
+              bot_token: orphan.reason,
+              chat_id: `${orphan.origStructureId}:${orphan.origId}`,
+              updated_at: new Date().toISOString()
+            });
+          }
+        }
+      } catch (orphanErr) {
+        console.warn('[Resort Sentinel] Warning audit specchi orfani:', orphanErr);
+      }
+    }
 
     const calItemById = new Map<number, any>();
     const calDayMapById = new Map<number, Map<string, any>>();
