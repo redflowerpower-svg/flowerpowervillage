@@ -33,6 +33,8 @@ export interface PonSlotStatus {
   needsRename?: boolean;
   passwordProtected?: boolean;
   expectedPattern?: string;
+  sourceSyncFileName?: string;
+  sourceSyncExists?: boolean;
   ticketFiles?: PonTicketFileStatus[];
 }
 
@@ -206,6 +208,33 @@ function matchUploadSlotFiles(
   };
 }
 
+function findKsherSourcePdfInVillageDrive(period: string): { fileName: string; fullPath: string } | null {
+  const sourceInfo = resolveArchivePeriodFolder("village", period);
+  if (!fs.existsSync(sourceInfo.periodFolder)) return null;
+
+  const entries = fs
+    .readdirSync(sourceInfo.periodFolder, { withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".pdf"))
+    .map((d) => d.name);
+
+  const exactName = `Ksher_Statement_${period}_ONLY_PON.pdf`;
+  const exact = entries.find((f) => f.toLowerCase() === exactName.toLowerCase());
+  if (exact) {
+    return { fileName: exact, fullPath: path.join(sourceInfo.periodFolder, exact) };
+  }
+
+  const fallback = entries.find(
+    (f) =>
+      /^Ksher.*ONLY_PON.*\.pdf$/i.test(f) ||
+      /^Ksher\s+Payment\s+Gateway\s+Reconciliation.*\.pdf$/i.test(f)
+  );
+  if (fallback) {
+    return { fileName: fallback, fullPath: path.join(sourceInfo.periodFolder, fallback) };
+  }
+
+  return null;
+}
+
 export async function scanPonMonthStatus(year: number, month: number): Promise<PonMonthStatus> {
   const { period, ponFolderName, ponPeriodFolder, driveMounted } = resolvePonPeriodFolder(
     year,
@@ -233,6 +262,7 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
     ksherTarget,
     /^Ksher\s+Payment\s+Gateway\s+Reconciliation.*\.pdf$/i
   );
+  const ksherSource = findKsherSourcePdfInVillageDrive(period);
   const kpsrScan = matchUploadSlotFiles(pdfFiles, kpsrTarget, /^KPSR_.*\.pdf$/i);
 
   let kpsrPasswordProtected = false;
@@ -327,13 +357,15 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
     {
       id: "ksher",
       label: "3. Ksher Payment Gateway Reconciliation",
-      description: `File PDF riconciliazione ONLY PON (${monthEn}).`,
+      description: `File PDF riconciliazione ONLY PON (${monthEn}). Sincronizzabile in 1 clic da Pagamenti FP (cron del 1° del mese).`,
       kind: "upload",
       ready: ksherScan.matched.length > 0,
       filesInPon: ksherScan.matched,
       targetFileName: ksherTarget,
       needsRename: ksherScan.needsRename,
       expectedPattern: ksherTarget,
+      sourceSyncFileName: ksherSource?.fileName,
+      sourceSyncExists: Boolean(ksherSource),
     },
     {
       id: "kpsr",
@@ -456,6 +488,30 @@ export async function unlockExistingKpsrInPon(params: {
   return { unlockedFiles };
 }
 
+export function syncKsherToPon(params: {
+  year: number;
+  month: number;
+}): { copied: string[]; missingInSource: string[]; ponPeriodFolder: string } {
+  const { period, ponPeriodFolder } = resolvePonPeriodFolder(params.year, params.month);
+  if (!fs.existsSync(ponPeriodFolder)) {
+    fs.mkdirSync(ponPeriodFolder, { recursive: true });
+  }
+
+  const copied: string[] = [];
+  const missingInSource: string[] = [];
+  const src = findKsherSourcePdfInVillageDrive(period);
+  const targetName = getPonTargetFileName("ksher", params.year, params.month);
+
+  if (src && fs.existsSync(src.fullPath)) {
+    fs.copyFileSync(src.fullPath, path.join(ponPeriodFolder, targetName));
+    copied.push(targetName);
+  } else {
+    missingInSource.push(`Ksher_Statement_${period}_ONLY_PON.pdf`);
+  }
+
+  return { copied, missingInSource, ponPeriodFolder };
+}
+
 export function syncTicketsToPon(params: {
   year: number;
   month: number;
@@ -485,6 +541,15 @@ export function syncTicketsToPon(params: {
       } else {
         missingInSource.push(sourceFileName);
       }
+    }
+  }
+
+  if (params.target === "all") {
+    const ksherSrc = findKsherSourcePdfInVillageDrive(period);
+    const ksherTarget = getPonTargetFileName("ksher", params.year, params.month);
+    if (ksherSrc && fs.existsSync(ksherSrc.fullPath)) {
+      fs.copyFileSync(ksherSrc.fullPath, path.join(ponPeriodFolder, ksherTarget));
+      copied.push(ksherTarget);
     }
   }
 

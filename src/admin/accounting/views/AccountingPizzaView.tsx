@@ -21,6 +21,7 @@ import {
   Users,
   UtensilsCrossed,
   Wallet,
+  Zap,
 } from "lucide-react";
 import {
   AccountingMonthRecord,
@@ -929,6 +930,22 @@ export function AccountingPizzaView({ onNavigate }: { onNavigate: (sub: Accounti
                       >
                         <Upload className="h-4 w-4" />
                         Elabora &amp; Archivia Loyverse
+                      </button>
+                      <button
+                        id="accounting-pizza-loyverse-api-btn"
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void postJson(
+                            { action: "import_loyverse_from_api" },
+                            "Dati Loyverse importati in tempo reale via API (HotSpring + pagamenti + piatti)."
+                          )
+                        }
+                        className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                        title="Legge in tempo reale da Loyverse API senza esportare CSV"
+                      >
+                        <Zap className="h-4 w-4" />
+                        Importa Live da Loyverse API
                       </button>
                       <button
                         id="btn-import-loyverse-drive"

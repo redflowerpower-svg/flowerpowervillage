@@ -146,6 +146,47 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
     }
   }
 
+  async function handleSyncKsher() {
+    setBusyAction("sync-ksher");
+    setMessage(null);
+    try {
+      const res = await fetch("/api/acc/pon-accounting", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sync-ksher",
+          year,
+          month,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Errore sincronizzazione PDF Ksher.");
+      }
+      setStatus(data.status as PonMonthStatus);
+      const copied = data.syncResult?.copied || [];
+      const missing = data.syncResult?.missingInSource || [];
+      if (copied.length > 0) {
+        setMessage({
+          type: "ok",
+          text: `PDF Ksher sincronizzato automaticamente da Pagamenti FP: ${copied.join(", ")}`,
+        });
+      } else {
+        setMessage({
+          type: "err",
+          text: `PDF Ksher non trovato nella cartella Village Drive (${missing.join(", ")}).`,
+        });
+      }
+    } catch (err) {
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Errore sincronizzazione Ksher.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleSyncTickets(target: "village" | "pizza" | "all") {
     setBusyAction(`sync-${target}`);
     setMessage(null);
@@ -451,7 +492,22 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
 
                     {/* File trovati nella cartella Pon */}
                     {!isSync && (
-                      <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-3">
+                      <div className="mt-4 space-y-2 rounded-xl border border-slate-100 bg-slate-50 p-3">
+                        {slot.id === "ksher" && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-bold ${
+                                slot.sourceSyncExists
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {slot.sourceSyncExists
+                                ? `Origine Pagamenti FP OK: ${slot.sourceSyncFileName}`
+                                : "PDF cron non ancora presente in Village Drive"}
+                            </span>
+                          </div>
+                        )}
                         {slot.filesInPon.length > 0 ? (
                           <ul className="space-y-1.5 text-xs">
                             {slot.filesInPon.map((fname) => (
@@ -539,6 +595,21 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
                               className="w-20 rounded-md border border-slate-300 px-2 py-1 text-xs font-mono font-bold text-slate-800"
                             />
                           </div>
+                        )}
+
+                        {slot.id === "ksher" && slot.sourceSyncExists && (
+                          <button
+                            id="pon-sync-ksher-btn"
+                            type="button"
+                            onClick={handleSyncKsher}
+                            disabled={busyAction !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            <FolderSync className="h-3.5 w-3.5" />
+                            {busyAction === "sync-ksher"
+                              ? "Sincronizzazione..."
+                              : "Sincronizza da Pagamenti FP"}
+                          </button>
                         )}
 
                         <label

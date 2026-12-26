@@ -257,6 +257,19 @@ function syncEnvFromReport(reportText) {
   const tiktokClientSecret = extract(/\*\*TikTok Client Secret:\*\*\s*([^]+)/);
   const tiktokRedirectUri = extract(/\*\*TikTok Redirect URI:\*\*\s*([^]+)/) || 'https://flowerpowerpizza.com/api/social-callback';
 
+  // Loyverse POS API (preserve existing .env.local value if not yet added to Vault markdown)
+  let existingLoyverseToken = '';
+  if (fs.existsSync(ENV_LOCAL_PATH)) {
+    const existingLocal = fs.readFileSync(ENV_LOCAL_PATH, 'utf8');
+    const lvMatch = existingLocal.match(/^LOYVERSE_API_TOKEN=(.*)$/m);
+    if (lvMatch) existingLoyverseToken = lvMatch[1].trim().replace(/^["']|["']$/g, '');
+  }
+  const loyverseApiToken =
+    extract(/\*\*LOYVERSE_API_TOKEN:\*\*\s*`([^`]+)`/) ||
+    extract(/LOYVERSE_API_TOKEN:\s*([^\s\n\r]+)/) ||
+    existingLoyverseToken ||
+    '';
+
   const masterVaultKey = getMasterKey();
 
   const envLines = [
@@ -342,7 +355,10 @@ function syncEnvFromReport(reportText) {
     `TIKTOK_CLIENT_KEY=${extract(/\*\*TikTok Client Key:\*\*\s*`([^`]+)`/) || ''}`,
     `TIKTOK_CLIENT_SECRET=${extract(/\*\*TikTok Client Secret:\*\*\s*`([^`]+)`/) || ''}`,
     `TIKTOK_REDIRECT_URI=${extract(/\*\*TikTok Redirect URI:\*\*\s*`([^`]+)`/) || 'https://flowerpowerpizza.com/api/social-callback'}`,
-    `VITE_TIKTOK_CLIENT_KEY=${extract(/\*\*TikTok Client Key:\*\*\s*`([^`]+)`/) || ''}`
+    `VITE_TIKTOK_CLIENT_KEY=${extract(/\*\*TikTok Client Key:\*\*\s*`([^`]+)`/) || ''}`,
+    ``,
+    `# Loyverse POS API (Local Accounting)`,
+    `LOYVERSE_API_TOKEN=${loyverseApiToken}`
   ].join('\n');
 
   fs.writeFileSync(ENV_PATH, envLines, 'utf8');
