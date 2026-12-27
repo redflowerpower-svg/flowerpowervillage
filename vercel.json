@@ -115,6 +115,10 @@
       "destination": "/api/:path*"
     },
     {
+      "source": "/api/acc/:path*",
+      "destination": "/api/acc?route=acc/:path*"
+    },
+    {
       "source": "/api/resort/:path*",
       "destination": "/api/:path*"
     },
