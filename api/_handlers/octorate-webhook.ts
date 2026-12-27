@@ -827,6 +827,31 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
               if (beId && OFFICIAL_BE_RATE_IDS_ARRAY.includes(beId)) addTargetId(beId);
             }
 
+            // Include anche le ville Jungle fisicamente collegate (JV <-> JVL/JVR) nella stessa query mirata (0 chiamate extra)
+            const affectedTwinPair = getJungleTwinPairByRateId(affectedMotherId);
+            if (affectedTwinPair && (affectedTwinPair.key === 'jv' || affectedTwinPair.key === 'jvl' || affectedTwinPair.key === 'jvr')) {
+              const linkedKeys =
+                affectedTwinPair.key === 'jv'
+                  ? ['jvl', 'jvr']
+                  : affectedTwinPair.key === 'jvl'
+                    ? ['jv', 'jvr']
+                    : ['jv', 'jvl'];
+              const affectedStructId = getOctorateStructureByRoomId(affectedMotherId).id;
+              for (const lk of linkedKeys) {
+                for (const p of JUNGLE_RATE_PAIRS) {
+                  if (p.key === lk && (p.isMother || p.isBe)) {
+                    const idForAffectedStruct = affectedStructId === '366879' ? p.fpvId : p.jungleId;
+                    addTargetId(idForAffectedStruct);
+                    if (companionId) {
+                      const companionStructId = getOctorateStructureByRoomId(companionId).id;
+                      const idForCompanionStruct = companionStructId === '366879' ? p.fpvId : p.jungleId;
+                      addTargetId(idForCompanionStruct);
+                    }
+                  }
+                }
+              }
+            }
+
             // Finestra compatta attorno alle date prenotate (+/- 10 giorni per Gap-Fill MinStay & Anti-Reopen)
             const rawTargetIn = toThailandDateStr(preResolvedTargetBooking?.checkin || preResolvedTargetBooking?.checkIn || preResolvedTargetBooking?.startDate);
             const rawTargetOut = toThailandDateStr(preResolvedTargetBooking?.checkout || preResolvedTargetBooking?.checkOut || preResolvedTargetBooking?.endDate);
@@ -913,25 +938,30 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
             }
 
             if (freshlyFetchedItems.length > 0) {
-              // Aggiorna la cache Supabase in tempo reale (così sito pubblico, LM1 e admin vedono subito il cambiamento a €0,00!)
-              await patchGridMasterCacheItems(supabaseAdmin, freshlyFetchedItems, `webhook:${eventType}`);
+              // Aggiorna la cache Supabase in tempo reale con sostituzione pulita del giorno (rimuove vecchi flag stopSells/closed/bookable)
+              await patchGridMasterCacheItems(supabaseAdmin, freshlyFetchedItems, `webhook:${eventType}`, { replaceDay: true });
               clearOctorateGridCache();
 
-              // Sovrascrivi gli item freschi dentro calendarItems in memoria
+              // Sovrascrivi gli item freschi dentro calendarItems in memoria (sostituzione pulita del giorno)
               const freshById = new Map<number, any>();
               for (const fi of freshlyFetchedItems) freshById.set(Number(fi.id), fi);
               for (let i = 0; i < calendarItems.length; i++) {
                 const fItem = freshById.get(Number(calendarItems[i]?.id));
                 if (fItem) {
-                  // Merge giorni freschi sui giorni esistenti
                   const existingDays = Array.isArray(calendarItems[i].days) ? [...calendarItems[i].days] : [];
                   const dayIdx = new Map<string, number>();
                   existingDays.forEach((d: any, idx: number) => dayIdx.set(String(d?.date || '').slice(0, 10), idx));
                   for (const fd of (Array.isArray(fItem.days) ? fItem.days : [])) {
                     const ds = String(fd?.date || '').slice(0, 10);
                     const idx = dayIdx.get(ds);
-                    if (idx !== undefined) existingDays[idx] = { ...existingDays[idx], ...fd };
-                    else existingDays.push(fd);
+                    if (idx !== undefined) {
+                      existingDays[idx] = {
+                        ...(existingDays[idx]?.price && !fd?.price ? { price: existingDays[idx].price } : {}),
+                        ...fd
+                      };
+                    } else {
+                      existingDays.push(fd);
+                    }
                   }
                   calendarItems[i] = { ...calendarItems[i], days: existingDays };
                   freshById.delete(Number(calendarItems[i].id));

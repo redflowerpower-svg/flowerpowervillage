@@ -1399,19 +1399,39 @@ export function patchCalendarItemsForFreedTwinDates(params: {
 
   const entries: DailyBulkEntry[] = [];
   const jvlMotherPair = JUNGLE_RATE_PAIRS.find(p => p.key === 'jvl' && p.isMother);
+  const jvlBePair = JUNGLE_RATE_PAIRS.find(p => p.key === 'jvl' && p.isBe);
   const jvrMotherPair = JUNGLE_RATE_PAIRS.find(p => p.key === 'jvr' && p.isMother);
+  const jvrBePair = JUNGLE_RATE_PAIRS.find(p => p.key === 'jvr' && p.isBe);
   const jvlMotherRateId = jvlMotherPair
     ? (activeJungleSource === '366879' ? jvlMotherPair.fpvId : jvlMotherPair.jungleId)
+    : 0;
+  const jvlBeRateId = jvlBePair
+    ? (activeJungleSource === '366879' ? jvlBePair.fpvId : jvlBePair.jungleId)
     : 0;
   const jvrMotherRateId = jvrMotherPair
     ? (activeJungleSource === '366879' ? jvrMotherPair.fpvId : jvrMotherPair.jungleId)
     : 0;
-  const isSiblingMotherUnavailableOnCalendar = (rateId: number, dateStr: string): boolean => {
+  const jvrBeRateId = jvrBePair
+    ? (activeJungleSource === '366879' ? jvrBePair.fpvId : jvrBePair.jungleId)
+    : 0;
+  const isRateUnavailableOnCalendar = (rateId: number, dateStr: string): boolean => {
     if (!rateId) return false;
     const dObj = dayByRateDate.get(`${rateId}_${dateStr}`);
     if (!dObj) return false;
-    return Number(dObj.availability ?? 0) <= 0 || dObj.stopSells === true || dObj.closed === true;
+    return (
+      Number(dObj.availability ?? 0) <= 0 ||
+      dObj.stopSells === true ||
+      dObj.closed === true ||
+      dObj.bookable === false
+    );
   };
+  const isSiblingMotherUnavailableOnCalendar = (
+    motherRateId: number,
+    beRateId: number,
+    dateStr: string
+  ): boolean =>
+    isRateUnavailableOnCalendar(motherRateId, dateStr) ||
+    isRateUnavailableOnCalendar(beRateId, dateStr);
 
   for (const key of affectedKeys) {
     const pairs = JUNGLE_RATE_PAIRS.filter(p => p.key === key);
@@ -1423,9 +1443,9 @@ export function patchCalendarItemsForFreedTwinDates(params: {
       const siblingUnavailableForSuite =
         key === 'jv' &&
         (twinKey === 'jvl'
-          ? isSiblingMotherUnavailableOnCalendar(jvrMotherRateId, cur)
+          ? isSiblingMotherUnavailableOnCalendar(jvrMotherRateId, jvrBeRateId, cur)
           : twinKey === 'jvr'
-            ? isSiblingMotherUnavailableOnCalendar(jvlMotherRateId, cur)
+            ? isSiblingMotherUnavailableOnCalendar(jvlMotherRateId, jvlBeRateId, cur)
             : false);
 
       const isBlockedOrOccupied =
@@ -1564,7 +1584,7 @@ export async function reopenFreedTwinDatesOnActiveStructure(params: {
     chunks.push(blocks.slice(i, i + chunkSize));
   }
 
-  await postOctorateCalendarBulkWithRetry(
+  const postRes = await postOctorateCalendarBulkWithRetry(
     {
       Authorization: `Bearer ${params.accessToken}`,
       ...(params.clientId ? { 'Octorate-Api-Key': params.clientId } : {}),
@@ -1575,7 +1595,13 @@ export async function reopenFreedTwinDatesOnActiveStructure(params: {
     { logPrefix: '[JUNGLE REOPEN]', supabaseAdmin: params.supabaseAdmin }
   );
 
-  return { blocksSent: blocks.length, blocks };
+  const succeeded = postRes.succeededItems > 0 && postRes.lastStatus >= 200 && postRes.lastStatus < 300;
+  if (!succeeded) {
+    console.warn(`[JUNGLE REOPEN] ❌ Bulk Octorate non confermato (status=${postRes.lastStatus}, ok=${postRes.succeededItems}) -> nessuna patch cache.`);
+    return { blocksSent: 0, blocks: [] };
+  }
+
+  return { blocksSent: postRes.succeededItems, blocks };
 }
 
 const sleepMs = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
