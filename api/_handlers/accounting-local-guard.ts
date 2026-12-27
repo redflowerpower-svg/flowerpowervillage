@@ -1,5 +1,9 @@
 import { VercelRequest, VercelResponse } from "@vercel/node";
 import { getSupabaseClient, sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
+import {
+  handleAccountingSlipWebhook,
+  handleAccountingSlipWebhookSetup,
+} from "./accounting-slip-webhook.js";
 
 const MONTHS_IT = [
   "Gennaio",
@@ -59,6 +63,14 @@ export async function handleAccountingLocalGuard(req: VercelRequest, res: Vercel
       supabaseConnected: false,
       message: "Il modulo Contabilità è disponibile solo in modalità locale sul PC (localhost).",
     });
+  }
+
+  if (cleanPath === "acc/slip-webhook") {
+    return handleAccountingSlipWebhook(req, res);
+  }
+
+  if (cleanPath === "acc/slip-webhook-setup") {
+    return handleAccountingSlipWebhookSetup(req, res);
   }
 
   if (cleanPath === "acc/monthly-reminder-cron") {
