@@ -10,13 +10,13 @@
   "theme_color": "#f59e0b",
   "icons": [
     {
-      "src": "/FP_04_-_LOGO_OFFICIAL_HD.png",
-      "sizes": "192x192",
+      "src": "/flower-power-pizza-logo-256.png",
+      "sizes": "256x256",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/flower-power-village-logo-512.png",
+      "src": "/flower-power-pizza-logo-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
