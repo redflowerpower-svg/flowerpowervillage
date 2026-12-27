@@ -2092,7 +2092,11 @@ async function buildVillageAccountingPayload(
                 shopee?: number;
                 note?: string;
               };
-              salaries?: Array<{ staffId: string; staffName: string; amount: number; note?: string }>;
+              salaries?: Array<{ staffId: string; staffName: string; amount: number; note?: string; payments?: Array<{ id: string; date: string; amount: number; note?: string }> }>;
+              payment?: { staffId?: string; staffName?: string; date?: string; amount?: number; note?: string };
+              staffId?: string;
+              paymentId?: string;
+              staffMember?: { name?: string; role?: string; joinedDate?: string };
             }>(req)
           : {};
 
@@ -2240,6 +2244,79 @@ async function buildVillageAccountingPayload(
           const saved = await saveMonthRecord(record);
           const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
           sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+        if (body.action === "add-salary-payment" && body.payment) {
+          const p = body.payment;
+          const sid = String(p.staffId || "").trim();
+          const sname = String(p.staffName || "").trim();
+          const date = String(p.date || "").slice(0, 10) || `${period}-01`;
+          const amount = round2(Number(p.amount) || 0);
+          const note = String(p.note || "").trim();
+          const payId = `sp-${Date.now().toString(36)}`;
+          const list = [...(record.salaries || [])] as Array<SalaryEntry & { payments?: Array<{ id: string; date: string; amount: number; note?: string }> }>;
+          const idx = list.findIndex((x) => x.staffId === sid);
+          if (idx >= 0) {
+            const prev = Array.isArray(list[idx].payments) ? [...list[idx].payments!] : [];
+            const nextPay = [...prev, { id: payId, date, amount, note }];
+            list[idx] = {
+              ...list[idx],
+              amount: prev.length > 0 ? round2(nextPay.reduce((s, x) => s + (Number(x.amount) || 0), 0)) : round2((Number(list[idx].amount) || 0) + amount),
+              payments: nextPay,
+            };
+          } else {
+            list.push({ staffId: sid, staffName: sname, amount, note: "", payments: [{ id: payId, date, amount, note }] });
+          }
+          record.salaries = list;
+          const saved = await saveMonthRecord(record);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
+          sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+        if (body.action === "delete-salary-payment" && body.staffId && body.paymentId) {
+          const list = [...(record.salaries || [])] as Array<SalaryEntry & { payments?: Array<{ id: string; date: string; amount: number; note?: string }> }>;
+          const idx = list.findIndex((x) => x.staffId === body.staffId);
+          if (idx >= 0) {
+            const nextPay = (list[idx].payments || []).filter((x) => x.id !== body.paymentId);
+            list[idx] = {
+              ...list[idx],
+              amount: round2(nextPay.reduce((s, x) => s + (Number(x.amount) || 0), 0)),
+              payments: nextPay,
+            };
+          }
+          record.salaries = list;
+          const saved = await saveMonthRecord(record);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
+          sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+        if (body.action === "add-staff" && body.staffMember) {
+          const st = body.staffMember;
+          const name = String(st.name || "").trim().toUpperCase();
+          const role = String(st.role || "").trim();
+          const joinedDate = String(st.joinedDate || "").slice(0, 10) || `${period}-01`;
+          if (!name) {
+            sendJson(res, 400, { ok: false, error: "Staff name is required." });
+            return true;
+          }
+          const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+          const nextStaff: StaffMember[] = [
+            ...staff,
+            {
+              id: `stf-${slug || "member"}-${Date.now().toString(36)}`,
+              name,
+              role,
+              active: true,
+              joinedDate,
+              joinedPeriod: joinedDate.slice(0, 7),
+              exitedDate: "",
+              exitedPeriod: "",
+            },
+          ];
+          await saveStaffRoster(nextStaff);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushStaffToSheet(nextStaff)).ok : false;
+          const resp = buildResp(record, pushed);
+          sendJson(res, 200, { ...resp, staff: nextStaff });
           return true;
         }
       }

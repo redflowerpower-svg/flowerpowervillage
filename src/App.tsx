@@ -17,6 +17,7 @@ const DiningTabletSite = lazy(() => import('./pizza/pages/DiningTabletSite'));
 const SocialStudioPage = lazy(() => import('./social/pages/SocialStudioPage'));
 const AutoCutStudioPage = lazy(() => import('./social/pages/AutoCutStudioPage'));
 const FpAccountingMobilePage = lazy(() => import('./pages/FpAccountingMobilePage'));
+const FpPizzaAccountingPage = lazy(() => import('./pages/FpPizzaAccountingPage'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
 
 const RouteLoadingFallback = () => (
@@ -94,7 +95,9 @@ function DynamicHeadManager() {
       const themeColor = document.querySelector<HTMLMetaElement>("meta[name='theme-color']");
       const isLegal = pathname.startsWith('/terms') || pathname.startsWith('/privacy') || pathname.startsWith('/legal') || pathname.startsWith('/policy');
       const isAdmin = pathname.startsWith('/admin');
-      const isFpAccounting = pathname.startsWith('/fp-accounting');
+      const isFpPizzaAccounting = pathname.startsWith('/fp-pizza-accounting');
+      const isFpVillageAccounting =
+        pathname.startsWith('/fp-village-accounting') || pathname.startsWith('/fp-accounting');
       const isSocial = pathname.startsWith('/social') || pathname.startsWith('/autocut') || pathname.startsWith('/social-studio');
 
       // 🌐 Dynamic Canonical Tag & OpenGraph URL Management
@@ -151,10 +154,15 @@ function DynamicHeadManager() {
           metaDesc.content = 'Verifica la disponibilità delle camere in tempo reale a Flower Power Village (Koh Phayam, Thailandia). Prenota direttamente con il miglior prezzo garantito e risparmia il 10%.';
         }
         if (ogImage) ogImage.content = '/FP_04_-_LOGO_OFFICIAL_HD.png';
-      } else if (isFpAccounting) {
-        document.title = 'Flower Power Accounting — Mobile App';
-        if (manifestLink) manifestLink.href = '/manifest-accounting.json';
-        if (appleTitle) appleTitle.content = 'FP Accounting';
+      } else if (isFpPizzaAccounting) {
+        document.title = 'Flower Power Pizza — Accounting';
+        if (manifestLink) manifestLink.href = '/manifest-pizza-accounting.json';
+        if (appleTitle) appleTitle.content = 'FP Pizza';
+        if (themeColor) themeColor.content = '#f59e0b';
+      } else if (isFpVillageAccounting) {
+        document.title = 'Flower Power Village — Accounting';
+        if (manifestLink) manifestLink.href = '/manifest-village-accounting.json';
+        if (appleTitle) appleTitle.content = 'FP Village';
         if (themeColor) themeColor.content = '#10b981';
       } else if (isAdmin) {
         document.title = 'Admin FP — Flower Power Staff Portal';
@@ -271,8 +279,12 @@ function App() {
           <Route path="/about" element={<PizzaSite />} />
           <Route path="/contact" element={<PizzaSite />} />
           <Route path="/admin" element={<AdminMain />} />
+          <Route path="/fp-village-accounting" element={<FpAccountingMobilePage />} />
+          <Route path="/fp-village-accounting/*" element={<FpAccountingMobilePage />} />
           <Route path="/fp-accounting" element={<FpAccountingMobilePage />} />
           <Route path="/fp-accounting/*" element={<FpAccountingMobilePage />} />
+          <Route path="/fp-pizza-accounting" element={<FpPizzaAccountingPage />} />
+          <Route path="/fp-pizza-accounting/*" element={<FpPizzaAccountingPage />} />
           <Route path="/dining" element={<DiningTabletSite />} />
           <Route path="/dining-tablet" element={<DiningTabletSite />} />
           <Route path="/tavoli" element={<DiningTabletSite />} />

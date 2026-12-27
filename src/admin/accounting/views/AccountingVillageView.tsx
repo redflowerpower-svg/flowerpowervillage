@@ -281,7 +281,7 @@ export function AccountingVillageView({
 
           <a
             id="village-open-mobile-app-btn"
-            href="/fp-accounting"
+            href="/fp-village-accounting"
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 transition"

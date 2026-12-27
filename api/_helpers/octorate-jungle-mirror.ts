@@ -1398,6 +1398,20 @@ export function patchCalendarItemsForFreedTwinDates(params: {
   }
 
   const entries: DailyBulkEntry[] = [];
+  const jvlMotherPair = JUNGLE_RATE_PAIRS.find(p => p.key === 'jvl' && p.isMother);
+  const jvrMotherPair = JUNGLE_RATE_PAIRS.find(p => p.key === 'jvr' && p.isMother);
+  const jvlMotherRateId = jvlMotherPair
+    ? (activeJungleSource === '366879' ? jvlMotherPair.fpvId : jvlMotherPair.jungleId)
+    : 0;
+  const jvrMotherRateId = jvrMotherPair
+    ? (activeJungleSource === '366879' ? jvrMotherPair.fpvId : jvrMotherPair.jungleId)
+    : 0;
+  const isSiblingMotherUnavailableOnCalendar = (rateId: number, dateStr: string): boolean => {
+    if (!rateId) return false;
+    const dObj = dayByRateDate.get(`${rateId}_${dateStr}`);
+    if (!dObj) return false;
+    return Number(dObj.availability ?? 0) <= 0 || dObj.stopSells === true || dObj.closed === true;
+  };
 
   for (const key of affectedKeys) {
     const pairs = JUNGLE_RATE_PAIRS.filter(p => p.key === key);
@@ -1406,7 +1420,20 @@ export function patchCalendarItemsForFreedTwinDates(params: {
     let guard = 0;
 
     while (cur < checkOutDate && guard++ < 800) {
-      if (!isTwinKeyOccupiedOnDate(occupied, key, cur) && !isTwinKeyLockedOnDate(closedLocks, key, cur)) {
+      const siblingUnavailableForSuite =
+        key === 'jv' &&
+        (twinKey === 'jvl'
+          ? isSiblingMotherUnavailableOnCalendar(jvrMotherRateId, cur)
+          : twinKey === 'jvr'
+            ? isSiblingMotherUnavailableOnCalendar(jvlMotherRateId, cur)
+            : false);
+
+      const isBlockedOrOccupied =
+        isTwinKeyOccupiedOnDate(occupied, key, cur) ||
+        isTwinKeyLockedOnDate(closedLocks, key, cur) ||
+        siblingUnavailableForSuite;
+
+      if (!isBlockedOrOccupied) {
         const motherRateId = motherPair
           ? (activeJungleSource === '366879' ? motherPair.fpvId : motherPair.jungleId)
           : 0;
@@ -1471,6 +1498,30 @@ export function patchCalendarItemsForFreedTwinDates(params: {
                 }
               });
             }
+          }
+        }
+      } else if (key === 'jv') {
+        // 🛡️ Guardia Suite JV: se una metà (JVL o JVR) è occupata, bloccata o chiusa a calendario,
+        // chiudi eventuali tariffe JV rimaste aperte SOLO con stopSells/closed (MAI availability=0, altrimenti Octorate azzera la metà libera).
+        for (const pair of pairs) {
+          if (pair.isClosedAc) continue;
+          const rateId = activeJungleSource === '366879' ? pair.fpvId : pair.jungleId;
+          const dayObj = dayByRateDate.get(`${rateId}_${cur}`);
+          if (dayObj && dayObj.stopSells !== true && dayObj.closed !== true) {
+            dayObj.stopSells = true;
+            dayObj.closed = true;
+            dayObj.closedArrival = true;
+            dayObj.closedDeparture = true;
+            entries.push({
+              room: rateId,
+              date: cur,
+              values: {
+                stopSells: true,
+                closed: true,
+                closedArrival: true,
+                closedDeparture: true
+              }
+            });
           }
         }
       }

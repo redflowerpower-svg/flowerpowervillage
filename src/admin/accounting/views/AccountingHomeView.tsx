@@ -379,14 +379,14 @@ export function AccountingHomeView({
             </span>
             <a
               id="acc-home-open-mobile-pwa"
-              href="/fp-accounting"
+              href="/fp-village-accounting"
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
               className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition"
             >
               <Smartphone className="h-3 w-3" />
-              <span>App Mobile (/fp-accounting)</span>
+              <span>App Mobile (/fp-village-accounting)</span>
               <ExternalLink className="h-2.5 w-2.5" />
             </a>
           </div>
@@ -411,8 +411,22 @@ export function AccountingHomeView({
           <p className="mt-1 text-sm text-slate-600">
             Costi multi-metodo, incassi HotSpring live da Loyverse API, agenzie reali da Gmail (LINE MAN &amp; ShopeeFood), staff &amp; stipendi e sync Telegram.
           </p>
-          <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
-            Sync bidirezionale Telegram &amp; Google Sheet attivo
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
+              Sync bidirezionale Telegram &amp; Google Sheet attivo
+            </span>
+            <a
+              id="acc-home-open-pizza-mobile-pwa"
+              href="/fp-pizza-accounting"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100 transition"
+            >
+              <Smartphone className="h-3 w-3" />
+              <span>App Mobile (/fp-pizza-accounting)</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </a>
           </div>
         </button>
 

@@ -66,3 +66,4 @@ scratch/audit_report_bookings.md
 
 
 *.traineddata
+.env*

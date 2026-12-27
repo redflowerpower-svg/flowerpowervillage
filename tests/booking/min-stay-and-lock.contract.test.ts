@@ -307,3 +307,53 @@ describe("Closed-Room Hard Lock", () => {
     assert.equal(getActiveLocksForRoom(sampleLocks, "r2").length, 0);
   });
 });
+
+describe("Guardia Suite Jungle Villa (JVL cancellata con JVR non libera)", () => {
+  it("non riapre JV Suite e la chiude con stopSells (senza availability=0) quando JVL è cancellata ma JVR è chiusa a calendario", () => {
+    const dates = ["2026-12-30", "2026-12-31", "2027-01-01"];
+    const calendarItems = [
+      {
+        id: 960385, // JVL Mother (FPV active)
+        days: dates.map((date) => ({ date, availability: 0, stopSells: true, closed: true })),
+      },
+      {
+        id: 960387, // JVR Mother (FPV active) — chiusa a calendario anche senza prenotazione in cache
+        days: dates.map((date) => ({ date, availability: 0, stopSells: true, closed: true })),
+      },
+      {
+        id: 960389, // JV Suite Mother (FPV active) — rimasta erroneamente aperta
+        days: dates.map((date) => ({ date, availability: 1, stopSells: false, closed: false })),
+      },
+      {
+        id: 960403, // JV BE (FPV active) — rimasta erroneamente aperta
+        days: dates.map((date) => ({ date, availability: 1, stopSells: false, closed: false })),
+      },
+    ];
+
+    const blocks = patchCalendarItemsForFreedTwinDates({
+      activeJungleSource: "366879",
+      twinKey: "jvl",
+      checkInDate: "2026-12-30",
+      checkOutDate: "2027-01-02",
+      nonMirrorBookings: [],
+      calendarItems,
+      closedLocks: [],
+    });
+
+    // JVL riaperta normalmente su 2026-12-30..2027-01-01
+    const jvlOpen = blocks.find((b) => b.room === 960385);
+    assert.equal(jvlOpen?.values.stopSells, false);
+    assert.equal(jvlOpen?.values.availability, 1);
+
+    // JV Suite Mother e BE devono essere CHIUSE con stopSells:true, closed:true e SENZA availability:0
+    for (const jvId of [960389, 960403]) {
+      const jvClose = blocks.find((b) => b.room === jvId);
+      assert.ok(jvClose, `JV rate ${jvId} deve essere richiusa`);
+      assert.equal(jvClose?.dateFrom, "2026-12-30");
+      assert.equal(jvClose?.dateTo, "2027-01-01");
+      assert.equal(jvClose?.values.stopSells, true);
+      assert.equal(jvClose?.values.closed, true);
+      assert.equal(jvClose?.values.availability, undefined);
+    }
+  });
+});
