@@ -1456,9 +1456,13 @@ export function patchCalendarItemsForFreedTwinDates(params: {
             getStandard7dDateMode(cur, standardOtaContext!.todayStr, standardOtaContext!.config) === 'only_checkout';
 
           if (pair.isMother) {
-            const needsAvail = dayObj ? curAvail <= 0 : false;
+            // 🛡️ Suite derivata JV: MAI inviare availability=1 direttamente su JV (Octorate lo propaga anche sulla metà occupata!).
+            // Quando JVL e JVR sono entrambe libere, Octorate ricalcola automaticamente avail=1 sulla Suite; qui gestiamo solo stopSells/closed.
+            const needsAvail = pair.key === 'jv' ? false : (dayObj ? curAvail <= 0 : false);
             if (dayObj) {
-              dayObj.availability = Math.max(1, curAvail);
+              if (pair.key !== 'jv') {
+                dayObj.availability = Math.max(1, curAvail);
+              }
               dayObj.stopSells = false;
               dayObj.closed = false;
             }
