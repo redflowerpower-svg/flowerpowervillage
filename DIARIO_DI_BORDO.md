@@ -3,6 +3,21 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🛠️ [27/12/2026 - ORE 14:27] · FIX CONFERMA PRENOTAZIONE DIRETTA (CASO TOBIAS MIKUS `#131148136` — `JVR BE` / `RESORT ROOM`, SMTP & CACHE SITO)
+- **Diagnosi:** la prenotazione diretta Ksher `FPBK19323642` di **Tobias Mikus** (`mikus.tobias@web.de`, **1–5 Febbraio 2027**, **Jungle Villa Right**, 2 ospiti, 8.964 THB / acconto 2.797 THB / saldo 6.275 THB) era **reale e `CONFIRMED` su Octorate (`#131148136`, struttura `366879`, `product: 960427` `"JVR BE"`)**, con tutte le 13 tariffe live già chiuse (`availability: 0`). Tre difetti reali individuati: (1) il PDF mostrava `"Resort Room"` perché la mappa non riconosceva gli ID FPV/sigle come `960427`/`"JVR BE"`, (2) gli errori SMTP venivano silenziati segnando comunque `emailSent: true`, (3) la cache Supabase `grid_master_v1` del sito era rimasta disallineata (`availability: 1` per 01–04/02/2027).
+- **Cosa abbiamo corretto:**
+  1. 🏷️ **Risoluzione ufficiale alloggi e PDF ([booking-confirmation.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/booking-confirmation.ts))**: `resolveAccommodationInfo` ora interroga `getCanonicalAccommodation` (con match esatto prioritario prima del prefisso, evitando collisioni tra `Jungle Villa` e `Jungle Villa Left`), coprendo tutti gli ID `366879`/`807324`/`619403` e le sigle (`JVR BE`, `JV BE`, `JVL BE`, `P&L BE`, ecc.), e localizza la tipologia (`Villa`, `Glamping-Zelt` / `Glamping Tent`).
+  2. 📧 **Zero errori SMTP silenziosi ([booking-confirmation.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/booking-confirmation.ts))**: `sendConfirmationEmail` rilancia ora l'errore se SMTP fallisce, impedendo a `verify.ts` di segnare `emailSent: true` falsamente.
+  3. 📄 **Download istantaneo coerente ([download.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/download.ts))**: unisce i metadati salvati in `pending_booking_*` (nome ufficiale alloggio, lingua, extra, promo) ai dati Octorate quando genera il PDF immediato.
+  4. 🔄 **Chiusura istantanea cache del sito ([octorate-cache.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-cache.ts), [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts))**: `applyBulkPatchToGridCache` aggiorna anche `bookable: false` quando `availability: 0`, e `verify.ts` chiude immediatamente in cache le notti prenotate (escluso il check-out, includendo gli ID gemelli) subito dopo la conferma su Octorate (anche per gli split-stay) a zero chiamate API Octorate extra.
+- **Azioni live completate:**
+  - Aggiornata immediatamente la cache Supabase `grid_master_v1` per `#131148136` (`960387`, `960427`, `495796`, `495980`, notti `2027-02-01`..`2027-02-04` → `availability: 0, bookable: false`; `2027-02-05` invariata).
+  - Rigenerato il PDF corretto in lingua `DE` (`1.349.369 byte`, verificato `Jungle Villa Right` presente e `Resort Room` assente) e inviata la nuova email di conferma a `mikus.tobias@web.de` (BCC `flowerpowerphayam@gmail.com`) — SMTP `messageId: <febb76a8-cb94-bd29-9b8b-3269b543e85f@gmail.com>`.
+- **Verifica:** `npx tsc --noEmit` (0 errori), test unitario risoluzione 7/7 alloggi + verifica testo PDF DE/EN (100% PASS), pulizia file temporanei in `scratch/`.
+- **Stato:** ✅ **CACHE SITO E EMAIL TOBI RISOLTI LIVE** | 🟡 **Fix codice pronti su `staging` (LOCALE)** — Da pubblicare con `MARKDOWN-WEBSITE` quando vuoi.
+
+---
+
 ### 📱 [27/12/2026 - ORE 01:05] · ACCOUNTING FLOWER POWER VILLAGE — FASE 2 COMPLETATA (APP UNICA MOBILE PWA `/fp-accounting`)
 - **Zero-Touch verificato:** nessuna modifica a Contabilità Pizzeria (`acc_pizza_*`, Bot Telegram del manager), Booking pubblico, Cucina, Social o Tickets Village.
 - **Cosa abbiamo costruito:**

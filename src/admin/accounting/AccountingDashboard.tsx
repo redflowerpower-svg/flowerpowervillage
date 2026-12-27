@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   BarChart3,
+  Building2,
   Database,
   FolderCheck,
   HardDrive,
@@ -19,6 +20,7 @@ import { VillageTicketsView } from "./views/VillageTicketsView";
 import { VillageListinoView } from "./views/VillageListinoView";
 import { PizzaTicketsView } from "./views/PizzaTicketsView";
 import { AccountingPizzaView } from "./views/AccountingPizzaView";
+import { AccountingVillageView } from "./views/AccountingVillageView";
 import { PonAccountingView } from "./views/PonAccountingView";
 
 export type AccountingSubView =
@@ -26,6 +28,7 @@ export type AccountingSubView =
   | "village"
   | "listino"
   | "pizza"
+  | "accounting-village"
   | "accounting-pizza"
   | "pon";
 
@@ -45,6 +48,7 @@ const VALID_SUBS = new Set<AccountingSubView>([
   "village",
   "listino",
   "pizza",
+  "accounting-village",
   "accounting-pizza",
   "pon",
 ]);
@@ -145,6 +149,7 @@ export function AccountingDashboard({
     { id: "home", label: "Panoramica", icon: <Home className="h-3.5 w-3.5" /> },
     { id: "village", label: "Tickets Village", icon: <Hotel className="h-3.5 w-3.5" /> },
     { id: "pizza", label: "Tickets Pizza", icon: <Pizza className="h-3.5 w-3.5" /> },
+    { id: "accounting-village", label: "Accounting Village", icon: <Building2 className="h-3.5 w-3.5" /> },
     { id: "accounting-pizza", label: "Accounting Pizza", icon: <BarChart3 className="h-3.5 w-3.5" /> },
     { id: "pon", label: "Monthly Pon", icon: <FolderCheck className="h-3.5 w-3.5" /> },
   ];
@@ -237,6 +242,7 @@ export function AccountingDashboard({
         {activeSub === "village" && <VillageTicketsView onNavigate={handleNavigate} />}
         {activeSub === "listino" && <VillageListinoView onNavigate={handleNavigate} />}
         {activeSub === "pizza" && <PizzaTicketsView onNavigate={handleNavigate} />}
+        {activeSub === "accounting-village" && <AccountingVillageView onNavigate={handleNavigate} />}
         {activeSub === "accounting-pizza" && <AccountingPizzaView onNavigate={handleNavigate} />}
         {activeSub === "pon" && <PonAccountingView onNavigate={handleNavigate} />}
       </div>

@@ -528,6 +528,13 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
             </div>
 
             <div className="flex items-center gap-1.5">
+              <a
+                id="fp-acc-open-desktop-link"
+                href="/admin?dept=accounting&sub=accounting-village"
+                className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900/70 transition"
+              >
+                Console Desktop
+              </a>
               <input
                 id="fp-acc-period-picker"
                 type="month"

@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import nodemailer from "nodemailer";
 import PDFDocument from "pdfkit";
+import { getCanonicalAccommodation } from "./octorate-catalog.js";
 
 // Accommodation data map matching Octorate product IDs
 export const ACCOMMODATION_DETAILS: Record<number, {
@@ -382,21 +383,49 @@ function formatGuestsText(
   return c > 0 ? `${a} ${adultWord} + ${c} ${childWord}` : `${a} ${adultWord}`;
 }
 
-function resolveAccommodationInfo(accId?: number | string, rawRoomName?: string) {
+function localizeCategory(category: string | undefined, lang: string): string {
+  if (!category) return "Resort Room";
+  const upper = lang.toUpperCase();
+  if (upper === "IT") return category;
+  if (category === "Ville") return "Villa";
+  if (category === "Tende Glamping") return upper === "DE" ? "Glamping-Zelt" : "Glamping Tent";
+  return category;
+}
+
+export function resolveAccommodationInfo(accId?: number | string, rawRoomName?: string) {
   const numId = Number(accId);
   const nameStr = String(rawRoomName || "").trim();
-  const info =
-    (!Number.isNaN(numId) && numId > 0 ? ACCOMMODATION_DETAILS[numId] : undefined) ||
-    (nameStr
-      ? Object.values(ACCOMMODATION_DETAILS).find(
-          (r) =>
-            r.name.toLowerCase() === nameStr.toLowerCase() ||
-            nameStr.toLowerCase().includes(r.name.toLowerCase())
-        )
-      : undefined);
+  const detailValues = Object.values(ACCOMMODATION_DETAILS);
+
+  let info =
+    !Number.isNaN(numId) && numId > 0 ? ACCOMMODATION_DETAILS[numId] : undefined;
+
+  const canon = !info
+    ? getCanonicalAccommodation({ product: accId, roomName: nameStr })
+    : null;
+
+  if (!info && canon) {
+    const canonName = canon.name.toLowerCase();
+    info =
+      detailValues.find((r) => r.name.toLowerCase() === canonName) ||
+      detailValues.find((r) => {
+        const rn = r.name.toLowerCase();
+        return rn.startsWith(canonName) || canonName.startsWith(rn);
+      });
+  }
+
+  if (!info && nameStr) {
+    const lowerName = nameStr.toLowerCase();
+    info = detailValues.find(
+      (r) =>
+        r.name.toLowerCase() === lowerName ||
+        lowerName.includes(r.name.toLowerCase())
+    );
+  }
+
   return {
     info,
-    name: info?.name || nameStr || (numId ? `Room #${numId}` : "Accommodation"),
+    name: info?.name || canon?.name || nameStr || (numId ? `Room #${numId}` : "Accommodation"),
   };
 }
 
@@ -637,7 +666,7 @@ export async function generateConfirmationPDF(
         });
         currentY += 4;
       } else {
-        doc.font("Helvetica-Bold").fontSize(9).text(`${t.type}: `, 40, currentY, { continued: true }).font("Helvetica").text(roomInfo?.category || "Resort Room");
+        doc.font("Helvetica-Bold").fontSize(9).text(`${t.type}: `, 40, currentY, { continued: true }).font("Helvetica").text(localizeCategory(roomInfo?.category, pdfLang));
         if (roomInfo?.beds) {
           doc.font("Helvetica-Bold").fontSize(9).text(`  |  ${t.beds}: `, 180, currentY, { continued: true }).font("Helvetica").text(roomInfo.beds);
         }
@@ -1228,5 +1257,6 @@ export async function sendConfirmationEmail(
     console.log(`[BookingConfirm] Email sent successfully: ${info.messageId}`);
   } catch (error) {
     console.error(`[BookingConfirm] Failed to send email via SMTP to ${metadata.guestEmail}:`, error);
+    throw error;
   }
 }

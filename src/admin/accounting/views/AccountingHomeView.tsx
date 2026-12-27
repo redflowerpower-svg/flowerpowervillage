@@ -4,14 +4,17 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
+  Building2,
   CheckCircle2,
   Clock,
   CreditCard,
+  ExternalLink,
   FileSpreadsheet,
   Hotel,
   Loader2,
   Pizza,
   Send,
+  Smartphone,
   Zap,
 } from "lucide-react";
 import { PonReminderCard } from "../components/PonReminderCard";
@@ -350,12 +353,51 @@ export function AccountingHomeView({
           </div>
         </button>
 
-        {/* Card 3: Accounting Pizza */}
+        {/* Card 3: Accounting Village */}
+        <button
+          type="button"
+          id="acc-card-accounting-village"
+          onClick={() => onNavigate("accounting-village")}
+          className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition hover:border-teal-400 hover:shadow-md cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-100 text-teal-700">
+              <Building2 className="h-6 w-6" />
+            </div>
+            <ArrowRight className="h-5 w-5 text-slate-400 transition group-hover:translate-x-1 group-hover:text-teal-600" />
+          </div>
+          <h3 className="mt-4 text-lg font-bold text-slate-900">
+            Accounting — Flower Power Village (Koh Phayam)
+          </h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Bilancio stagionale (ex File 02), prenotazioni FP/GH/JV (ex File 01), costi, energia 17 contatori, staff e fatture partner PON/WEE/SPA.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700">
+              <Building2 className="h-3.5 w-3.5" />
+              Supabase acc_village_* &amp; Storico 2016–2026
+            </span>
+            <a
+              id="acc-home-open-mobile-pwa"
+              href="/fp-accounting"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition"
+            >
+              <Smartphone className="h-3 w-3" />
+              <span>App Mobile (/fp-accounting)</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          </div>
+        </button>
+
+        {/* Card 4: Accounting Pizza */}
         <button
           type="button"
           id="acc-card-accounting-pizza"
           onClick={() => onNavigate("accounting-pizza")}
-          className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition hover:border-amber-400 hover:shadow-md md:col-span-2 cursor-pointer"
+          className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition hover:border-amber-400 hover:shadow-md cursor-pointer"
         >
           <div className="flex items-center justify-between">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100 text-amber-700">

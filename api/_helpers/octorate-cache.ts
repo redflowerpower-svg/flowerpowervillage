@@ -745,7 +745,12 @@ export async function applyBulkPatchToGridCache(
       }
       if (b.values.stopSells !== undefined) patch.stopSells = Boolean(b.values.stopSells);
       if (b.values.closed !== undefined) patch.closed = Boolean(b.values.closed);
-      if (b.values.availability !== undefined) patch.availability = Number(b.values.availability);
+      if (b.values.availability !== undefined) {
+        const availNum = Number(b.values.availability);
+        patch.availability = availNum;
+        if (availNum === 0) patch.bookable = false;
+      }
+      if (b.values.bookable !== undefined) patch.bookable = Boolean(b.values.bookable);
       dMap.set(ds, { ...(dMap.get(ds) || {}), ...patch });
       start.setUTCDate(start.getUTCDate() + 1);
     }
