@@ -18,7 +18,26 @@ type SlipBranch = "village" | "pizza";
 
 const DEFAULT_SUPERGROUP_CHAT_ID = "-1005704695279";
 const DEFAULT_VILLAGE_THREAD_ID = "2";
+const DEFAULT_PIZZA_THREAD_ID = "4";
 const DEFAULT_WEBHOOK_URL = "https://flowerpowervillage.com/api/acc-slip-webhook";
+
+const PIZZA_QUICK_ITEMS = [
+  "Market",
+  "Gasoline",
+  "Makro",
+  "Makro Invoice",
+  "Public Water",
+  "Egg",
+  "Gas",
+  "Ice",
+  "Zaino",
+  "PEA Electricity",
+  "River House",
+  "7-Eleven",
+  "Jum Jim",
+  "Accounting",
+  "THAI ORGA",
+] as const;
 
 const VILLAGE_CODES = [
   "ORDINARY",
@@ -240,7 +259,13 @@ export function classifyPizzaSlip(
   else if (captionUpper.includes("BANK BSS") || senderUpper.includes("BSS")) method = "BANK BSS";
   else if (captionUpper.includes("SIMO") || senderUpper.includes("SIMO")) method = "SIMO";
   else if (captionUpper.includes("CASH")) method = "CASH";
-  else if (captionUpper.includes("PON") || senderUpper.includes("7820") || senderUpper.includes("782-0") || senderUpper.includes("ONLY PON")) {
+  else if (
+    captionUpper.includes("PON") ||
+    senderUpper.includes("7820") ||
+    senderUpper.includes("782-0") ||
+    senderUpper.includes("3782") ||
+    senderUpper.includes("ONLY PON")
+  ) {
     method = "PON";
   }
 
@@ -250,9 +275,12 @@ export function classifyPizzaSlip(
   if (/\b(MAKRO|MACRO|MARKRO)\s+INVOICE\b/i.test(combinedUpper)) {
     description = "Makro Invoice";
     matchedRule = "Preset: Makro Invoice";
-  } else if (/\b(MAKRO|MACRO|MARKRO)\b/i.test(combinedUpper) || combinedUpper.includes("แม็คโคร")) {
+  } else if (
+    /\b(MAKRO|MACRO|MARKRO|CP\s*AXTRA)\b/i.test(combinedUpper) ||
+    combinedUpper.includes("แม็คโคร")
+  ) {
     description = "Makro";
-    matchedRule = "Preset: Makro";
+    matchedRule = "Preset: Makro (CP AXTRA)";
   } else if (/\bZAINO\b/i.test(combinedUpper)) {
     description = "Zaino";
     matchedRule = "Preset: Zaino";
@@ -274,7 +302,7 @@ function getConfig() {
     webhookSecret: (process.env.ACCOUNTING_TG_WEBHOOK_SECRET || "").trim(),
     chatId: (process.env.ACCOUNTING_TG_CHAT_ID || DEFAULT_SUPERGROUP_CHAT_ID).trim(),
     villageThreadId: (process.env.ACCOUNTING_TG_VILLAGE_THREAD_ID || DEFAULT_VILLAGE_THREAD_ID).trim(),
-    pizzaThreadId: (process.env.ACCOUNTING_TG_PIZZA_THREAD_ID || "").trim(),
+    pizzaThreadId: (process.env.ACCOUNTING_TG_PIZZA_THREAD_ID || DEFAULT_PIZZA_THREAD_ID).trim(),
     allowedUsers: (process.env.ACCOUNTING_TG_ALLOWED_USERS || "")
       .split(",")
       .map((s) => s.trim())
@@ -351,8 +379,8 @@ async function parseSlipWithGemini(
     "- suggestedDescription should be short and clear (recipient or memo).",
   ].join("\n");
 
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
-  let lastErr = "Gemini non ha restituito risposta.";
+  const models = ["gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash", "gemini-1.5-flash"];
+  const errors: string[] = [];
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
@@ -376,14 +404,17 @@ async function parseSlipWithGemini(
     });
 
     if (!res.ok) {
-      lastErr = `Gemini ${model} HTTP ${res.status}`;
+      errors.push(`${model}:HTTP${res.status}`);
       continue;
     }
 
     const json = (await res.json()) as any;
     const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const cleaned = String(text).replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
-    if (!cleaned) continue;
+    if (!cleaned) {
+      errors.push(`${model}:empty`);
+      continue;
+    }
 
     const raw = JSON.parse(cleaned) as Partial<ParsedSlip>;
     return {
@@ -400,7 +431,7 @@ async function parseSlipWithGemini(
     };
   }
 
-  throw new Error(lastErr);
+  throw new Error(`Gemini OCR fallito (${errors.join(", ")})`);
 }
 
 async function checkDuplicate(
@@ -477,20 +508,11 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
     lines.push("");
     lines.push(escHtml(draft.duplicateWarning));
   }
+  lines.push("");
+  lines.push("👇 <b>Scegli la descrizione rapida qui sotto</b> (poi premi Conferma e Salva):");
 
   const id = draft.id;
-  const rows: Array<Array<{ text: string; callback_data: string }>> = [
-    [
-      { text: "✅ Conferma e Salva", callback_data: `sl:ok:${id}` },
-      { text: "❌ Annulla", callback_data: `sl:no:${id}` },
-    ],
-    [
-      {
-        text: isVillage ? "🔀 Sposta su 🍕 Pizza" : "🔀 Sposta su 🏝️ Village",
-        callback_data: `sl:br:${id}`,
-      },
-    ],
-  ];
+  const rows: Array<Array<{ text: string; callback_data: string }>> = [];
 
   if (isVillage) {
     rows.push([
@@ -506,19 +528,36 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
       { text: draft.villageCode === "TRSFR-OUT-SPA" ? "• SPA OUT" : "SPA OUT", callback_data: `sl:vc:${id}:TRSFR-OUT-SPA` },
     ]);
   } else {
-    rows.push([
-      { text: draft.pizzaDescription === "Makro Invoice" ? "• 🧾 Makro Inv" : "🧾 Makro Inv", callback_data: `sl:pp:${id}:MI` },
-      { text: draft.pizzaDescription === "Makro" ? "• 📦 Makro" : "📦 Makro", callback_data: `sl:pp:${id}:MK` },
-      { text: draft.pizzaDescription === "Zaino" ? "• 🇮🇹 Zaino" : "🇮🇹 Zaino", callback_data: `sl:pp:${id}:ZN` },
-    ]);
+    // Show ALL 15 real quick descriptions from Accounting Pizza Mini App (3 per row)
+    for (let i = 0; i < PIZZA_QUICK_ITEMS.length; i += 3) {
+      const slice = PIZZA_QUICK_ITEMS.slice(i, i + 3);
+      rows.push(
+        slice.map((item, offset) => ({
+          text: draft.pizzaDescription === item ? `• ${item}` : item,
+          callback_data: `sl:pq:${id}:${i + offset}`,
+        }))
+      );
+    }
     rows.push([
       { text: draft.pizzaMethod === "RED" ? "• RED" : "RED", callback_data: `sl:pm:${id}:RED` },
       { text: draft.pizzaMethod === "BANK KIT" ? "• KIT" : "KIT", callback_data: `sl:pm:${id}:BANK KIT` },
       { text: draft.pizzaMethod === "BANK BSS" ? "• BSS" : "BSS", callback_data: `sl:pm:${id}:BANK BSS` },
       { text: draft.pizzaMethod === "SIMO" ? "• SIMO" : "SIMO", callback_data: `sl:pm:${id}:SIMO` },
       { text: draft.pizzaMethod === "PON" ? "• PON" : "PON", callback_data: `sl:pm:${id}:PON` },
+      { text: draft.pizzaMethod === "CASH" ? "• CASH" : "CASH", callback_data: `sl:pm:${id}:CASH` },
     ]);
   }
+
+  rows.push([
+    { text: "✅ Conferma e Salva", callback_data: `sl:ok:${id}` },
+    { text: "❌ Annulla", callback_data: `sl:no:${id}` },
+  ]);
+  rows.push([
+    {
+      text: isVillage ? "🔀 Sposta su 🍕 Pizza" : "🔀 Sposta su 🏝️ Village",
+      callback_data: `sl:br:${id}`,
+    },
+  ]);
 
   return {
     text: lines.join("\n"),
@@ -807,6 +846,28 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         return res.status(200).json({ ok: true });
       }
 
+      if (action === "pq") {
+        const idx = Number.parseInt(value, 10);
+        if (Number.isFinite(idx) && idx >= 0 && idx < PIZZA_QUICK_ITEMS.length) {
+          draft.pizzaDescription = PIZZA_QUICK_ITEMS[idx];
+          draft.matchedRule = `Descrizione scelta: ${draft.pizzaDescription}`;
+          await saveDraft(sb, draft);
+          const card = renderDraftCard(draft);
+          await tgCall(cfg.botToken, "answerCallbackQuery", {
+            callback_query_id: cbId,
+            text: `Descrizione: ${draft.pizzaDescription}`,
+          });
+          await tgCall(cfg.botToken, "editMessageText", {
+            chat_id: draft.chatId,
+            message_id: draft.messageId,
+            text: card.text,
+            parse_mode: "HTML",
+            reply_markup: card.reply_markup,
+          });
+        }
+        return res.status(200).json({ ok: true });
+      }
+
       if (action === "pp") {
         draft.pizzaDescription =
           value === "MI" ? "Makro Invoice" : value === "MK" ? "Makro" : value === "ZN" ? "Zaino" : draft.pizzaDescription;
@@ -1050,8 +1111,23 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
     return res.status(200).json({ ok: true, draftId });
   } catch (err) {
-    console.error("[accounting-slip-webhook]", err instanceof Error ? err.message : String(err));
-    return res.status(200).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error("[accounting-slip-webhook]", errMsg);
+    try {
+      const msgObj = update?.message;
+      if (msgObj?.chat?.id && cfg.botToken) {
+        await tgCall(cfg.botToken, "sendMessage", {
+          chat_id: String(msgObj.chat.id),
+          ...(msgObj.message_thread_id ? { message_thread_id: msgObj.message_thread_id } : {}),
+          reply_to_message_id: msgObj.message_id,
+          parse_mode: "HTML",
+          text: `⚠️ <b>Errore lettura ricevuta:</b> ${escHtml(errMsg.slice(0, 220))}`,
+        });
+      }
+    } catch {
+      // Ignore secondary Telegram failure
+    }
+    return res.status(200).json({ ok: false, error: errMsg });
   }
 }
 
