@@ -70,12 +70,12 @@ const OPERATIONAL_COST_CODES = VILLAGE_COST_CODES.filter(
 );
 
 const ENERGY_GROUP_LABELS: Record<string, string> = {
-  solar: "☀️ Solare & Inverter",
-  public: "🔌 Corrente Pubblica",
+  solar: "☀️ Solar & Inverter",
+  public: "🔌 Public Grid",
   gh: "🏠 GuestHouse (Hubitat)",
   jv: "🌴 Jungle Villas & Pool",
   spa: "🧊 SPA, Ice & Shop",
-  other: "⚙️ Generatore & Extra",
+  other: "⚙️ Generator & Extra",
 };
 
 function todayIso(): string {
@@ -93,7 +93,7 @@ function shiftIsoDay(iso: string, delta: number): string {
 }
 
 function fmtBaht(n: number): string {
-  return `${round2(n).toLocaleString("it-IT", { maximumFractionDigits: 2 })} ฿`;
+  return `${round2(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ฿`;
 }
 
 function numOrUndef(raw: string): number | undefined {
@@ -213,7 +213,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       setEnergyList(energyRows);
       setSalaries(salRows);
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Errore caricamento dati Supabase.");
+      showToast(false, err instanceof Error ? err.message : "Failed loading Supabase data.");
     } finally {
       setLoading(false);
     }
@@ -313,10 +313,10 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     setConfig(nextConfig);
     try {
       await saveSeasonConfig(nextConfig);
-      showToast(true, `Modulo aggiornato per stagione ${season}.`);
+      showToast(true, `Module updated for season ${season}.`);
     } catch (err) {
       setConfig(config);
-      showToast(false, err instanceof Error ? err.message : "Errore salvataggio modulo.");
+      showToast(false, err instanceof Error ? err.message : "Error saving module.");
     }
   };
 
@@ -387,11 +387,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     e.preventDefault();
     const amountNum = Number(costAmount.replace(",", "."));
     if (!Number.isFinite(amountNum) || amountNum === 0) {
-      showToast(false, "Inserisci un importo valido.");
+      showToast(false, "Enter a valid amount.");
       return;
     }
     if (!costDate) {
-      showToast(false, "Seleziona una data.");
+      showToast(false, "Select a date.");
       return;
     }
     setSaving(true);
@@ -464,9 +464,9 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       setCosts((prev) => prev.filter((c) => c.id !== id));
       setConfirmDeleteId(null);
       if (editingCostId === id) resetCostForm();
-      showToast(true, "Spesa eliminata.");
+      showToast(true, "Expense deleted.");
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Errore eliminazione spesa.");
+      showToast(false, err instanceof Error ? err.message : "Error deleting expense.");
     } finally {
       setSaving(false);
     }
@@ -490,9 +490,9 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         const next = exists ? prev.map((e) => (e.period === saved.period ? saved : e)) : [...prev, saved];
         return next.sort((a, b) => a.period.localeCompare(b.period));
       });
-      showToast(true, `Letture contatori ${period} salvate.`);
+      showToast(true, `Meter readings ${period} saved.`);
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Errore salvataggio contatori.");
+      showToast(false, err instanceof Error ? err.message : "Error saving meter readings.");
     } finally {
       setSaving(false);
     }
@@ -525,75 +525,72 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     { id: "daily", label: "Daily", icon: <Calendar className="h-5 w-5" /> },
     { id: "costs", label: "Expenses", icon: <Receipt className="h-5 w-5" /> },
     { id: "energy", label: "Energy", icon: <Zap className="h-5 w-5" /> },
-    { id: "summary", label: "Month", icon: <BarChart3 className="h-5 w-5" /> },
+    { id: "summary", label: "Summary", icon: <BarChart3 className="h-5 w-5" /> },
   ];
 
   const moduleToggles: Array<{ key: keyof VillageEnabledModules; label: string; desc: string }> = [
-    { key: "market", label: "Market", desc: "Sezione negozio giornaliero" },
-    { key: "ganja", label: "Ganja", desc: "Entrate/uscite extra Ganja" },
-    { key: "tukTuk", label: "Tuk Tuk", desc: "Servizio trasporto Tuk Tuk" },
-    { key: "diesel", label: "Diesel", desc: "Quantità taniche generatore" },
-    { key: "activitiesExtras", label: "Extra X1–X3", desc: "Voci attività personalizzabili" },
+    { key: "market", label: "Market", desc: "Daily shop section" },
+    { key: "ganja", label: "Ganja", desc: "Ganja income & expenses" },
+    { key: "tukTuk", label: "Tuk Tuk", desc: "Tuk Tuk transport service" },
+    { key: "diesel", label: "Diesel", desc: "Generator jerrycans count" },
+    { key: "activitiesExtras", label: "Extra X1–X3", desc: "Custom activity items" },
   ];
 
   return (
     <div className="min-h-screen bg-[#0f172a] text-slate-100 pb-24">
-      {/* Fixed Header */}
+      {/* Fixed Header (identical structure to FP Pizza Accounting) */}
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0f172a]/95 backdrop-blur-md px-3 py-2.5">
-        <div className="mx-auto max-w-lg space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <img
-                src="/FP_04_-_LOGO_OFFICIAL_HD.png"
-                alt="Flower Power"
-                className="h-8 w-8 rounded-full border border-emerald-500/40 object-cover shrink-0"
-              />
-              <div className="min-w-0">
-                <h1 className="text-sm font-black tracking-tight text-white truncate">
-                  FP Village Accounting
-                </h1>
-                <p className="text-[10px] font-semibold text-emerald-400">
-                  Season {season} · Koh Phayam
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <a
-                id="fp-acc-open-desktop-link"
-                href="/admin?dept=accounting&sub=accounting-village"
-                className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900/70 transition"
-              >
-                Desktop Console
-              </a>
-              <input
-                id="fp-acc-period-picker"
-                type="month"
-                aria-label="Mese di riferimento"
-                value={period}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val) {
-                    setPeriod(val);
-                    if (!selectedDate.startsWith(val)) {
-                      setSelectedDate(`${val}-01`);
-                    }
-                  }
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
-              />
-              <button
-                id="fp-acc-logout-btn"
-                type="button"
-                onClick={() => void onLogout()}
-                aria-label="Esci"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
+        <div className="mx-auto max-w-lg flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src="/flower-power-village-logo-512.png"
+              alt="Flower Power Village"
+              className="h-8 w-8 rounded-full border border-emerald-500/50 object-cover shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="text-sm font-black tracking-tight text-white truncate">
+                FP Village Accounting
+              </h1>
+              <p className="text-[10px] font-semibold text-emerald-400">
+                Koh Phayam · Season {season}
+              </p>
             </div>
           </div>
 
+          <div className="flex items-center gap-1.5">
+            <a
+              id="fp-acc-open-desktop-link"
+              href="/admin?dept=accounting&sub=accounting-village"
+              className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900/70 transition"
+            >
+              Desktop Console
+            </a>
+            <input
+              id="fp-acc-period-picker"
+              type="month"
+              aria-label="Accounting month"
+              value={period}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val) {
+                  setPeriod(val);
+                  if (!selectedDate.startsWith(val)) {
+                    setSelectedDate(`${val}-01`);
+                  }
+                }
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
+            />
+            <button
+              id="fp-acc-logout-btn"
+              type="button"
+              onClick={() => void onLogout()}
+              aria-label="Log out"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -601,7 +598,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       {toast && (
         <div
           role="status"
-          className={`fixed top-24 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-2xl max-w-[92vw] ${
+          className={`fixed top-16 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-2xl max-w-[92vw] ${
             toast.ok
               ? "border-emerald-500/50 bg-emerald-950/95 text-emerald-200"
               : "border-rose-500/50 bg-rose-950/95 text-rose-200"
@@ -627,11 +624,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
             {/* ================= TAB: HOME ================= */}
             {tab === "home" && (
               <div className="space-y-3">
-                {/* Quick Monthly KPI Card */}
+                {/* Quick Monthly KPI Card (cloned from Pizza Overview) */}
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Riepilogo rapido ({period})
+                      Overview ({period})
                     </h2>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -640,19 +637,20 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                           : "bg-amber-500/20 text-amber-300"
                       }`}
                     >
-                      {currEnergyReading ? "⚡ Contatori OK" : "⚡ Da leggere"}
+                      {currEnergyReading ? "Meters OK" : "Meters Pending"}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
                       <p className="text-[10px] font-semibold text-slate-400">Restaurant FP</p>
-                      <p className="mt-0.5 text-base font-black text-emerald-400">
+                      <p className="mt-0.5 text-base font-black text-emerald-400 tabular-nums">
                         {fmtBaht(sectionTotals.restaurant.incomeFp)}
                       </p>
+                      <p className="text-[10px] text-slate-500">{dailyList.length} days</p>
                     </div>
                     <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
                       <p className="text-[10px] font-semibold text-slate-400">Extra + Activities</p>
-                      <p className="mt-0.5 text-base font-black text-sky-400">
+                      <p className="mt-0.5 text-base font-black text-amber-300 tabular-nums">
                         {fmtBaht(
                           sectionTotals.extra.acGross +
                             sectionTotals.extra.laundry +
@@ -663,74 +661,103 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                             sectionTotals.activities.total
                         )}
                       </p>
+                      <p className="text-[10px] text-slate-500">Services &amp; Extras</p>
                     </div>
                     <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Totale Spese</p>
-                      <p className="mt-0.5 text-base font-black text-amber-400">
+                      <p className="text-[10px] font-semibold text-slate-400">Expenses</p>
+                      <p className="mt-0.5 text-base font-black text-rose-400 tabular-nums">
                         {fmtBaht(totalCostsMonth)}
                       </p>
+                      <p className="text-[10px] text-slate-500">{costs.length} entries</p>
                     </div>
                     <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Giorni salvati</p>
-                      <p className="mt-0.5 text-base font-black text-white">
+                      <p className="text-[10px] font-semibold text-slate-400">Saved Days</p>
+                      <p className="mt-0.5 text-base font-black text-white tabular-nums">
                         {dailyList.length}
                       </p>
+                      <p className="text-[10px] text-slate-500">Season {season}</p>
                     </div>
                   </div>
                 </section>
 
-                {/* 2x2 Big Navigation Tiles */}
+                {/* 2x2 Big Navigation Tiles (cloned from Pizza styling) */}
                 <section className="grid grid-cols-2 gap-2.5">
                   <button
                     id="fp-acc-tile-daily"
                     type="button"
                     onClick={() => setTab("daily")}
-                    className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 text-left hover:border-emerald-500/60 active:scale-[0.98] transition cursor-pointer"
+                    className="rounded-2xl border border-emerald-500/30 bg-emerald-950/40 p-4 text-left hover:bg-emerald-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <div className="text-2xl mb-1.5">📅</div>
-                    <div className="text-sm font-black text-white">Chiusura Giorno</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Restaurant, Extra & Attività</div>
+                    <Calendar className="h-5 w-5 text-emerald-400" />
+                    <div className="mt-2 text-sm font-black text-white">+ Daily Closing</div>
+                    <div className="text-[10px] text-emerald-300/80">Restaurant, Extra &amp; Activities</div>
                   </button>
                   <button
                     id="fp-acc-tile-costs"
                     type="button"
                     onClick={() => setTab("costs")}
-                    className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 text-left hover:border-amber-500/60 active:scale-[0.98] transition cursor-pointer"
+                    className="rounded-2xl border border-amber-500/30 bg-amber-950/40 p-4 text-left hover:bg-amber-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <div className="text-2xl mb-1.5">💸</div>
-                    <div className="text-sm font-black text-white">Spese & Transfer</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">18 codici, SHORTS & KBank</div>
+                    <Receipt className="h-5 w-5 text-amber-400" />
+                    <div className="mt-2 text-sm font-black text-white">+ New Expense</div>
+                    <div className="text-[10px] text-amber-300/80">18 codes, SHORTS &amp; KBank</div>
                   </button>
                   <button
                     id="fp-acc-tile-energy"
                     type="button"
                     onClick={() => setTab("energy")}
-                    className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 text-left hover:border-sky-500/60 active:scale-[0.98] transition cursor-pointer"
+                    className="rounded-2xl border border-sky-500/30 bg-sky-950/40 p-4 text-left hover:bg-sky-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <div className="text-2xl mb-1.5">⚡</div>
-                    <div className="text-sm font-black text-white">17 Contatori</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Letture luce & controllo delta</div>
+                    <Zap className="h-5 w-5 text-sky-400" />
+                    <div className="mt-2 text-sm font-black text-white">Energy Meters</div>
+                    <div className="text-[10px] text-sky-300/80">17 meters &amp; delta check</div>
                   </button>
                   <button
                     id="fp-acc-tile-summary"
                     type="button"
                     onClick={() => setTab("summary")}
-                    className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 text-left hover:border-emerald-500/60 active:scale-[0.98] transition cursor-pointer"
+                    className="rounded-2xl border border-indigo-500/30 bg-indigo-950/40 p-4 text-left hover:bg-indigo-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <div className="text-2xl mb-1.5">📊</div>
-                    <div className="text-sm font-black text-white">Riepilogo Mese</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">Totali live per sezione</div>
+                    <BarChart3 className="h-5 w-5 text-indigo-400" />
+                    <div className="mt-2 text-sm font-black text-white">Summary</div>
+                    <div className="text-[10px] text-indigo-300/80">Live totals by section</div>
                   </button>
+                </section>
+
+                {/* Latest 5 Expenses (cloned from Pizza Home) */}
+                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Latest Expenses
+                  </h3>
+                  {costs.length === 0 ? (
+                    <p className="text-xs text-slate-500">No expenses recorded yet.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-800">
+                      {costs.slice(0, 5).map((c) => (
+                        <div key={c.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{c.description}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {c.entryDate} · {c.code}
+                            </div>
+                          </div>
+                          <span className="font-black text-amber-300 tabular-nums shrink-0">
+                            {fmtBaht(c.amount)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
 
                 {/* Optional Modules Toggles */}
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2.5">
                   <div>
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Moduli Opzionali ({season})
+                      Optional Modules ({season})
                     </h2>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Attiva o metti in pausa le voci secondarie senza perdere alcun dato.
+                      Enable or pause secondary sections without losing any data.
                     </p>
                   </div>
                   <div className="divide-y divide-slate-800">
@@ -752,7 +779,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                                 : "bg-slate-800 text-slate-400 border border-slate-700"
                             }`}
                           >
-                            {active ? "Attivo" : "In pausa"}
+                            {active ? "Active" : "Paused"}
                           </button>
                         </div>
                       );
@@ -770,7 +797,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <button
                     id="fp-acc-day-prev"
                     type="button"
-                    aria-label="Giorno precedente"
+                    aria-label="Previous day"
                     onClick={() => handleChangeSelectedDate(shiftIsoDay(selectedDate, -1))}
                     className="h-10 w-10 rounded-xl border border-slate-700 bg-slate-900 flex items-center justify-center text-slate-200 cursor-pointer"
                   >
@@ -779,7 +806,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <input
                     id="fp-acc-date-picker"
                     type="date"
-                    aria-label="Data chiusura"
+                    aria-label="Closing date"
                     value={selectedDate}
                     onChange={(e) => {
                       if (e.target.value) handleChangeSelectedDate(e.target.value);
@@ -789,7 +816,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <button
                     id="fp-acc-day-next"
                     type="button"
-                    aria-label="Giorno successivo"
+                    aria-label="Next day"
                     onClick={() => handleChangeSelectedDate(shiftIsoDay(selectedDate, 1))}
                     className="h-10 w-10 rounded-xl border border-slate-700 bg-slate-900 flex items-center justify-center text-slate-200 cursor-pointer"
                   >
@@ -801,7 +828,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     onClick={() => handleChangeSelectedDate(todayIso())}
                     className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2.5 text-[11px] font-extrabold text-emerald-300 cursor-pointer"
                   >
-                    Oggi
+                    Today
                   </button>
                 </section>
 
@@ -906,12 +933,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                 {/* Notes */}
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
                   <label htmlFor="d-notes" className="text-xs font-bold text-slate-300">
-                    Note del giorno
+                    Note (optional)
                   </label>
                   <textarea
                     id="d-notes"
                     rows={2}
-                    placeholder="Eventuali note..."
+                    placeholder="Optional note"
                     value={dailyDraft.notes || ""}
                     onChange={(e) => setDailyDraft((d) => ({ ...d, notes: e.target.value }))}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
@@ -927,7 +954,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  <span>{saving ? "Salvataggio..." : `Salva Giorno (${selectedDate})`}</span>
+                  <span>{saving ? "Saving..." : `Save Daily Closing (${selectedDate})`}</span>
                 </button>
               </div>
             )}
@@ -939,7 +966,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                 {config.costShortcuts.length > 0 && (
                   <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-3.5 space-y-2">
                     <h2 className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                      ⚡ Scorciatoie rapide (SHORTS)
+                      Quick Items (SHORTS)
                     </h2>
                     <div className="flex flex-wrap gap-1.5">
                       {config.costShortcuts.map((sc, idx) => (
@@ -966,7 +993,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       onClick={() => setShowKbank((s) => !s)}
                       className="w-full flex items-center justify-between text-xs font-bold text-slate-300 cursor-pointer"
                     >
-                      <span>🏦 Rubrica Fornitori KBank ({config.kbankSuppliers.length})</span>
+                      <span>🏦 KBank Suppliers ({config.kbankSuppliers.length})</span>
                       {showKbank ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </button>
                     {showKbank && (
@@ -992,16 +1019,17 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-black uppercase tracking-wider text-white">
-                      {editingCostId ? "✏️ Modifica Spesa" : "➕ Nuova Spesa / Transfer"}
+                    <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                      <Receipt className="h-4 w-4 text-amber-400" />
+                      {editingCostId ? "Edit Expense" : "New Expense"}
                     </h2>
                     {editingCostId && (
                       <button
                         type="button"
                         onClick={resetCostForm}
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300 cursor-pointer"
                       >
-                        <X className="h-3 w-3" /> Annulla
+                        <X className="h-3 w-3" /> Cancel
                       </button>
                     )}
                   </div>
@@ -1009,7 +1037,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label htmlFor="c-date" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Data
+                        Date
                       </label>
                       <input
                         id="c-date"
@@ -1021,7 +1049,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     </div>
                     <div>
                       <label htmlFor="c-code" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Codice
+                        Code
                       </label>
                       <select
                         id="c-code"
@@ -1040,12 +1068,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                   <div>
                     <label htmlFor="c-desc" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                      Descrizione
+                      Description
                     </label>
                     <input
                       id="c-desc"
                       type="text"
-                      placeholder="Es. Parcels, PJ Power, Materials..."
+                      placeholder="e.g. Parcels, PJ Power, Materials..."
                       value={costDesc}
                       onChange={(e) => setCostDesc(e.target.value)}
                       className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
@@ -1055,14 +1083,14 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label htmlFor="c-amount" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Importo (฿)
+                        Amount (฿)
                       </label>
                       <input
                         id="c-amount"
                         type="number"
                         inputMode="decimal"
                         step="any"
-                        placeholder="0"
+                        placeholder="0.00"
                         value={costAmount}
                         onChange={(e) => setCostAmount(e.target.value)}
                         className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm font-black text-amber-300 placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
@@ -1071,7 +1099,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     {(costCode === "DIESEL" || costCode === "WATER") && (
                       <div>
                         <label htmlFor="c-qty" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                          {costCode === "DIESEL" ? "Quantità (taniche)" : "Unità acqua"}
+                          {costCode === "DIESEL" ? "Quantity (cans)" : "Water units"}
                         </label>
                         <input
                           id="c-qty"
@@ -1100,7 +1128,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     ) : (
                       <Plus className="h-4 w-4" />
                     )}
-                    <span>{editingCostId ? "Aggiorna Spesa" : "Salva Spesa"}</span>
+                    <span>{editingCostId ? "Update Expense" : "Save Expense"}</span>
                   </button>
                 </form>
 
@@ -1108,21 +1136,21 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <h2 className="text-xs font-black uppercase tracking-wider text-slate-300">
-                        Spese ({filteredCosts.length})
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Recent Expenses ({filteredCosts.length})
                       </h2>
-                      <p className="text-xs font-extrabold text-amber-400">
-                        Totale: {fmtBaht(filteredCostsTotal)}
+                      <p className="text-xs font-black text-amber-300 tabular-nums">
+                        {fmtBaht(filteredCostsTotal)}
                       </p>
                     </div>
                     <select
                       id="fp-acc-cost-filter"
-                      aria-label="Filtra spese per codice"
+                      aria-label="Filter expenses by code"
                       value={costFilter}
                       onChange={(e) => setCostFilter(e.target.value)}
                       className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
                     >
-                      <option value="ALL">Tutti i codici</option>
+                      <option value="ALL">All Codes</option>
                       {VILLAGE_COST_CODES.map((c) => (
                         <option key={c.code} value={c.code}>
                           {c.code}
@@ -1133,7 +1161,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                   {filteredCosts.length === 0 ? (
                     <p className="py-6 text-center text-xs text-slate-500">
-                      Nessuna spesa registrata per {period}.
+                      No expenses yet for {period}.
                     </p>
                   ) : (
                     <div className="divide-y divide-slate-800">
@@ -1151,7 +1179,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                             </p>
                           </div>
                           <div className="flex flex-col items-end gap-1 shrink-0">
-                            <span className="text-xs font-black text-amber-300">
+                            <span className="text-xs font-black text-amber-300 tabular-nums">
                               {fmtBaht(c.amount)}
                             </span>
                             {confirmDeleteId === c.id ? (
@@ -1161,21 +1189,21 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                                   onClick={() => void handleDeleteCost(c.id)}
                                   className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
                                 >
-                                  Conferma
+                                  Confirm
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
                                   className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200 cursor-pointer"
                                 >
-                                  No
+                                  Cancel
                                 </button>
                               </div>
                             ) : (
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
-                                  aria-label="Modifica spesa"
+                                  aria-label="Edit expense"
                                   onClick={() => handleEditCost(c)}
                                   className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white cursor-pointer"
                                 >
@@ -1183,7 +1211,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                                 </button>
                                 <button
                                   type="button"
-                                  aria-label="Elimina spesa"
+                                  aria-label="Delete expense"
                                   onClick={() => setConfirmDeleteId(c.id)}
                                   className="rounded-lg bg-rose-950/70 p-1.5 text-rose-400 hover:text-rose-200 cursor-pointer"
                                 >
@@ -1207,17 +1235,18 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <h2 className="text-xs font-black uppercase tracking-wider text-sky-400">
-                        ⚡ Letture Contatori ({period})
+                      <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                        <Zap className="h-4 w-4 text-sky-400" />
+                        Energy Meters ({period})
                       </h2>
                       <p className="text-[11px] text-slate-400">
-                        Confronto con: <strong>{prevEnergyReading ? prevEnergyReading.period : "nessuno"}</strong> ({config.energyCostPerKwh} ฿/kWh)
+                        Compared with: <strong>{prevEnergyReading ? prevEnergyReading.period : "none"}</strong> ({config.energyCostPerKwh} ฿/kWh)
                       </p>
                     </div>
                     <input
                       id="fp-acc-energy-date"
                       type="date"
-                      aria-label="Data lettura contatori"
+                      aria-label="Meter reading date"
                       value={energyDate}
                       onChange={(e) => setEnergyDate(e.target.value)}
                       className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] font-bold text-white"
@@ -1226,12 +1255,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                   <div className="grid grid-cols-2 gap-2">
                     <div className="rounded-xl bg-slate-900/80 p-2.5 border border-slate-800">
-                      <p className="text-[10px] text-slate-400">Solare Reale</p>
+                      <p className="text-[10px] text-slate-400">Real Solar</p>
                       <p className="text-sm font-black text-emerald-400">
                         {energyComputed.realSolarUnits} kWh
                       </p>
                       <p className="text-[10px] text-emerald-300/80">
-                        Risparmio {fmtBaht(energyComputed.solarSavedBaht)}
+                        Saved {fmtBaht(energyComputed.solarSavedBaht)}
                       </p>
                     </div>
                     <div className="rounded-xl bg-slate-900/80 p-2.5 border border-slate-800">
@@ -1245,7 +1274,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     </div>
                     <div className="col-span-2 rounded-xl bg-slate-900/80 p-2.5 border border-slate-800 flex items-center justify-between">
                       <span className="text-[11px] font-semibold text-slate-300">
-                        Totale Unità PON (Gen + Solare + Pub1 + JV)
+                        Total PON Units (Gen + Solar + Pub1 + JV)
                       </span>
                       <span className="text-sm font-black text-amber-300">
                         {energyComputed.totalUnitsForPon} kWh
@@ -1296,7 +1325,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                                   hasDrop ? "text-rose-400" : "text-slate-400"
                                 }`}
                               >
-                                {hasDrop ? "⚠️ < prec." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
+                                {hasDrop ? "⚠️ < prev." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
@@ -1330,12 +1359,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
                   <label htmlFor="e-notes" className="text-xs font-bold text-slate-300">
-                    Note letture
+                    Note (optional)
                   </label>
                   <textarea
                     id="e-notes"
                     rows={2}
-                    placeholder="Eventuali note contatori..."
+                    placeholder="Optional note"
                     value={energyNotes}
                     onChange={(e) => setEnergyNotes(e.target.value)}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
@@ -1350,7 +1379,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  <span>{saving ? "Salvataggio..." : `Salva Letture Contatori (${period})`}</span>
+                  <span>{saving ? "Saving..." : `Save Meter Readings (${period})`}</span>
                 </button>
               </div>
             )}
@@ -1359,33 +1388,29 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
             {tab === "summary" && (
               <div className="space-y-3">
                 {/* Restaurant Summary */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-amber-400">
-                    🍽️ Restaurant ({period})
-                  </h2>
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex justify-between"><span className="text-slate-400">Income FP ({sectionTotals.restaurant.workedDays} gg)</span><span className="font-bold text-white">{fmtBaht(sectionTotals.restaurant.incomeFp)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">BnB FP ({sectionTotals.restaurant.nBnbFp} × {config.restaurantBnbRate})</span><span className="font-bold text-emerald-300">{fmtBaht(sectionTotals.restaurant.bnbFpBaht)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Costs + Out Costs + Help</span><span className="font-bold text-rose-300">-{fmtBaht(sectionTotals.restaurant.costs + sectionTotals.restaurant.outCosts + sectionTotals.restaurant.help)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Food Staff ({sectionTotals.restaurant.nFoodStaff} × {config.foodStaffRate})</span><span className="font-bold text-rose-300">-{fmtBaht(sectionTotals.restaurant.foodStaffBaht)}</span></div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Net Gain Restaurant</span><span className="font-black text-emerald-400">{fmtBaht(sectionTotals.restaurant.netGain)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Food Shop (Valerio)</span><span className="font-bold text-sky-300">{fmtBaht(sectionTotals.restaurant.foodShop)}</span></div>
+                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
+                  <h2 className="font-black text-white">🍽️ Restaurant ({period})</h2>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between"><span className="text-slate-400">Income FP ({sectionTotals.restaurant.workedDays} days)</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.restaurant.incomeFp)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">BnB FP ({sectionTotals.restaurant.nBnbFp} × {config.restaurantBnbRate})</span><span className="font-bold text-emerald-300 tabular-nums">{fmtBaht(sectionTotals.restaurant.bnbFpBaht)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Costs + Out Costs + Help</span><span className="font-bold text-rose-300 tabular-nums">-{fmtBaht(sectionTotals.restaurant.costs + sectionTotals.restaurant.outCosts + sectionTotals.restaurant.help)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Food Staff ({sectionTotals.restaurant.nFoodStaff} × {config.foodStaffRate})</span><span className="font-bold text-rose-300 tabular-nums">-{fmtBaht(sectionTotals.restaurant.foodStaffBaht)}</span></div>
+                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Net Gain Restaurant</span><span className="font-black text-emerald-400 tabular-nums">{fmtBaht(sectionTotals.restaurant.netGain)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Food Shop (Valerio)</span><span className="font-bold text-sky-300 tabular-nums">{fmtBaht(sectionTotals.restaurant.foodShop)}</span></div>
                   </div>
                 </section>
 
                 {/* Extra & Activities Summary */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-sky-400">
-                    ✨ Extra & Activities
-                  </h2>
-                  <div className="space-y-1.5 text-xs">
+                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
+                  <h2 className="font-black text-white">✨ Extra &amp; Activities</h2>
+                  <div className="space-y-1.5">
                     {[
-                      ["A/C (lordo)", sectionTotals.extra.acGross],
-                      ["A/C (netto stimato)", sectionTotals.extra.acNetGain],
+                      ["A/C (gross)", sectionTotals.extra.acGross],
+                      ["A/C (estimated net)", sectionTotals.extra.acNetGain],
                       ["Laundry", sectionTotals.extra.laundry],
                       ["Motorbike", sectionTotals.extra.motorbike],
                       ["Tickets", sectionTotals.extra.tickets],
-                      ["Ganja (netto)", sectionTotals.extra.ganjaGain],
+                      ["Ganja (net)", sectionTotals.extra.ganjaGain],
                       ["Tuk Tuk", sectionTotals.extra.tukTuk],
                       ["Massage", sectionTotals.activities.massage],
                       ["Sauna", sectionTotals.activities.sauna],
@@ -1400,52 +1425,48 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       .map(([label, val]) => (
                         <div key={String(label)} className="flex justify-between">
                           <span className="text-slate-400">{label}</span>
-                          <span className="font-bold text-white">{fmtBaht(Number(val))}</span>
+                          <span className="font-bold text-white tabular-nums">{fmtBaht(Number(val))}</span>
                         </div>
                       ))}
                     <div className="flex justify-between border-t border-slate-800 pt-1.5">
-                      <span className="font-bold text-slate-200">Totale Activities</span>
-                      <span className="font-black text-purple-300">{fmtBaht(sectionTotals.activities.total)}</span>
+                      <span className="font-bold text-slate-200">Total Activities</span>
+                      <span className="font-black text-purple-300 tabular-nums">{fmtBaht(sectionTotals.activities.total)}</span>
                     </div>
                   </div>
                 </section>
 
                 {/* Costs Breakdown by Code */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-amber-300">
-                    💸 Spese per Codice
-                  </h2>
-                  <div className="space-y-1.5 text-xs">
+                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
+                  <h2 className="font-black text-white">🧾 Expenses by Code</h2>
+                  <div className="space-y-1.5">
                     {VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).length === 0 ? (
-                      <p className="text-slate-500">Nessuna spesa nel mese.</p>
+                      <p className="text-slate-500">No expenses yet for {period}.</p>
                     ) : (
                       VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).map((c) => (
                         <div key={c.code} className="flex justify-between">
                           <span className="text-slate-400">{c.code}</span>
-                          <span className="font-bold text-amber-300">{fmtBaht(sectionTotals.costsByCode[c.code])}</span>
+                          <span className="font-bold text-amber-300 tabular-nums">{fmtBaht(sectionTotals.costsByCode[c.code])}</span>
                         </div>
                       ))
                     )}
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5">
-                      <span className="font-bold text-slate-200">Totale Spese</span>
-                      <span className="font-black text-amber-400">{fmtBaht(totalCostsMonth)}</span>
+                    <div className="flex justify-between border-t border-slate-800 pt-1.5 font-black text-rose-400">
+                      <span>Total Expenses</span>
+                      <span className="tabular-nums">{fmtBaht(totalCostsMonth)}</span>
                     </div>
                   </div>
                 </section>
 
                 {/* Salaries & Energy */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-emerald-400">
-                    👥 Stipendi & ⚡ Energia
-                  </h2>
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex justify-between"><span className="text-slate-400">Stipendi FP</span><span className="font-bold text-white">{fmtBaht(sectionTotals.salaryByDept.FP)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Stipendi JV (Wee)</span><span className="font-bold text-white">{fmtBaht(sectionTotals.salaryByDept.JV)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Stipendi SPA</span><span className="font-bold text-white">{fmtBaht(sectionTotals.salaryByDept.SPA)}</span></div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Totale Stipendi</span><span className="font-black text-white">{fmtBaht(sectionTotals.salaryTotal)}</span></div>
-                    <div className="flex justify-between pt-2"><span className="text-slate-400">Energia JV (kWh / ฿)</span><span className="font-bold text-sky-300">{energyComputed.jvTotalUnits} kWh · {fmtBaht(energyComputed.jvTotalCost)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Solare Reale (kWh)</span><span className="font-bold text-emerald-300">{energyComputed.realSolarUnits} kWh</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Unità totali PON</span><span className="font-bold text-amber-300">{energyComputed.totalUnitsForPon} kWh</span></div>
+                <section className="rounded-2xl border border-emerald-500/30 bg-[#1e293b] p-4 space-y-2 text-xs">
+                  <h2 className="font-black text-white">📊 Salaries &amp; Energy ({period})</h2>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between"><span className="text-slate-400">Salaries FP</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.FP)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Salaries JV (Wee)</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.JV)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Salaries SPA</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.SPA)}</span></div>
+                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Total Salaries</span><span className="font-black text-white tabular-nums">{fmtBaht(sectionTotals.salaryTotal)}</span></div>
+                    <div className="flex justify-between pt-2"><span className="text-slate-400">JV Energy (kWh / ฿)</span><span className="font-bold text-sky-300 tabular-nums">{energyComputed.jvTotalUnits} kWh · {fmtBaht(energyComputed.jvTotalCost)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Real Solar (kWh)</span><span className="font-bold text-emerald-300 tabular-nums">{energyComputed.realSolarUnits} kWh</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Total PON Units</span><span className="font-bold text-amber-300 tabular-nums">{energyComputed.totalUnitsForPon} kWh</span></div>
                   </div>
                 </section>
               </div>
