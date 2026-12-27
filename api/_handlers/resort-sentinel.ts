@@ -1206,7 +1206,14 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
     const jvlMotherBe = resolveActiveMotherAndBe('jungle villa left', ALL_ACCOMMODATIONS_MAP['jungle villa left']);
     const jvrMotherBe = resolveActiveMotherAndBe('jungle villa right', ALL_ACCOMMODATIONS_MAP['jungle villa right']);
     const jvlMotherDays = calDayMapById.get(jvlMotherBe.motherId);
+    const jvlBeDays = calDayMapById.get(jvlMotherBe.beId);
     const jvrMotherDays = calDayMapById.get(jvrMotherBe.motherId);
+    const jvrBeDays = calDayMapById.get(jvrMotherBe.beId);
+    const isDayOpenForHeal = (d: any): boolean =>
+      Number(d?.availability ?? 0) > 0 &&
+      d?.bookable !== false &&
+      d?.stopSells !== true &&
+      d?.closed !== true;
 
     const occupiedByTwinKey = collectOccupiedDatesByTwinKey(nonMirrorBookings);
 
@@ -1229,12 +1236,22 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
             continue;
           }
           const avail = Number(mDay?.availability ?? 0);
-          if (avail <= 0) continue;
+          if (!mDay || avail <= 0 || mDay.bookable === false) continue;
+          const beDay = beDaysMap.get(dStr);
+          if (beDay && (Number(beDay.availability ?? 0) <= 0 || beDay.bookable === false)) continue;
           if (isTwinKeyOccupiedOnDate(occupiedByTwinKey, twinKey, dStr)) continue;
           if (twinKey === 'jv') {
-            const jvlAvail = Number(jvlMotherDays?.get(dStr)?.availability ?? 0);
-            const jvrAvail = Number(jvrMotherDays?.get(dStr)?.availability ?? 0);
-            if (!(jvlAvail > 0 && jvrAvail > 0)) continue;
+            const jvlMotherDay = jvlMotherDays?.get(dStr);
+            const jvlBeDay = jvlBeDays?.get(dStr);
+            const jvrMotherDay = jvrMotherDays?.get(dStr);
+            const jvrBeDay = jvrBeDays?.get(dStr);
+            const jvlOk =
+              (!jvlMotherDays || isDayOpenForHeal(jvlMotherDay)) &&
+              (!jvlBeDays || isDayOpenForHeal(jvlBeDay));
+            const jvrOk =
+              (!jvrMotherDays || isDayOpenForHeal(jvrMotherDay)) &&
+              (!jvrBeDays || isDayOpenForHeal(jvrBeDay));
+            if (!(jvlOk && jvrOk)) continue;
           }
 
           let anyRateOrphanClosed = false;
@@ -1294,7 +1311,13 @@ export async function runResortSentinelAudit(options?: { sendTelegram?: boolean;
         if (!(avail > 0 && isMotherLocked)) continue;
 
         const beDay = beDaysMap.get(dStr);
-        const isBeOpen = Boolean(beDay && beDay.stopSells === false && beDay.closed !== true);
+        const isBeOpen = Boolean(
+          beDay &&
+          Number(beDay.availability ?? 0) > 0 &&
+          beDay.bookable !== false &&
+          beDay.stopSells === false &&
+          beDay.closed !== true
+        );
         if (!isBeOpen) continue;
 
         mDay.stopSells = false;

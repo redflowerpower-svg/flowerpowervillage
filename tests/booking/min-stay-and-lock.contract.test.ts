@@ -19,6 +19,7 @@ import {
   getHubitatCompanionRateId,
   MOTHER_ACCOMMODATION_IDS,
 } from "../../api/_helpers/octorate-catalog.js";
+import { evaluateCalendarAvailabilityPure } from "../../api/_helpers/octorate-availability-guard.js";
 
 describe("Notti Minime Dinamiche & Gap-Fill", () => {
   it("risolve gli alloggi canonici per Product ID e per keyword nome", () => {
@@ -356,5 +357,151 @@ describe("Guardia Suite Jungle Villa (JVL cancellata con JVR non libera)", () =>
       assert.equal(jvClose?.values.closed, true);
       assert.equal(jvClose?.values.availability, undefined);
     }
+  });
+
+  it("non riapre JV Suite se JVR BE è chiusa (av=0) o Madre ha bookable:false anche con Madre av=1", () => {
+    const dates = ["2027-01-14", "2027-01-15"];
+    const calendarItems = [
+      {
+        id: 960385, // JVL Mother (FPV active)
+        days: dates.map((date) => ({ date, availability: 0, stopSells: true, closed: true })),
+      },
+      {
+        id: 960387, // JVR Mother con av=1 ma bookable:false
+        days: dates.map((date) => ({ date, availability: 1, stopSells: false, bookable: false })),
+      },
+      {
+        id: 960427, // JVR BE chiusa (av=0, bookable:false)
+        days: dates.map((date) => ({ date, availability: 0, bookable: false })),
+      },
+      {
+        id: 960389, // JV Suite Mother rimasta aperta
+        days: dates.map((date) => ({ date, availability: 1, stopSells: false, closed: false })),
+      },
+      {
+        id: 960403, // JV BE rimasta aperta
+        days: dates.map((date) => ({ date, availability: 1, stopSells: false, closed: false })),
+      },
+    ];
+
+    const blocks = patchCalendarItemsForFreedTwinDates({
+      activeJungleSource: "366879",
+      twinKey: "jvl",
+      checkInDate: "2027-01-14",
+      checkOutDate: "2027-01-16",
+      nonMirrorBookings: [],
+      calendarItems,
+      closedLocks: [],
+    });
+
+    for (const jvId of [960389, 960403]) {
+      const jvClose = blocks.find((b) => b.room === jvId);
+      assert.ok(jvClose, `JV rate ${jvId} deve essere richiusa se JVR BE è chiusa`);
+      assert.equal(jvClose?.values.stopSells, true);
+      assert.equal(jvClose?.values.closed, true);
+    }
+  });
+});
+
+describe("Frontend Octorate Grid — bookable=false e priorità BE", () => {
+  it("contratto sorgente: octorate.ts rispetta bookable=false e non lascia che Madre aperta mascheri BE chiusa", () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), "src/booking/lib/octorate.ts"),
+      "utf8"
+    );
+    assert.ok(
+      src.includes("day.bookable === false"),
+      "octorate.ts deve trattare bookable === false come non disponibile"
+    );
+    assert.ok(
+      !src.includes("if (existing && isPrimaryBEItem(item) && existing.stopSell === false && isStopSell)"),
+      "octorate.ts non deve impedire a Primary BE chiusa di sovrascrivere una Madre aperta"
+    );
+  });
+});
+
+describe("Blindatura radice anti-overbooking (7 falle backend/cache/sentinel/checkout)", () => {
+  it("evaluateCalendarAvailabilityPure blocca un giorno con availability=1 ma bookable:false", () => {
+    const res = evaluateCalendarAvailabilityPure({
+      nights: ["2027-01-14", "2027-01-15"],
+      motherItem: {
+        id: 960387,
+        days: [
+          { date: "2027-01-14", availability: 1, price: 2690, bookable: false },
+          { date: "2027-01-15", availability: 1, price: 2690 },
+        ],
+      },
+      beItem: {
+        id: 960427,
+        days: [
+          { date: "2027-01-14", availability: 1, price: 2690 },
+          { date: "2027-01-15", availability: 1, price: 2690 },
+        ],
+      },
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.errorCode, "DATES_UNAVAILABLE");
+    assert.deepEqual(res.unavailableDates, ["2027-01-14"]);
+  });
+
+  it("contratto sorgente: live-checker, jungle-mirror, cache, webhook, verify e sentinel sono blindati", () => {
+    const liveCheckerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_helpers/octorate-live-checker.ts"),
+      "utf8"
+    );
+    assert.ok(
+      liveCheckerSrc.includes("day.bookable !== false") && liveCheckerSrc.includes("candidateMaps"),
+      "octorate-live-checker.ts deve verificare bookable !== false e incrociare tutti i rate plan Madre+BE"
+    );
+
+    const mirrorSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_helpers/octorate-jungle-mirror.ts"),
+      "utf8"
+    );
+    assert.ok(
+      mirrorSrc.includes("const succeeded = postRes.succeededItems > 0 && postRes.lastStatus >= 200 && postRes.lastStatus < 300;"),
+      "reopenFreedTwinDatesOnActiveStructure deve verificare postRes.succeededItems > 0 e HTTP 2xx prima di patchare la cache"
+    );
+
+    const cacheSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_helpers/octorate-cache.ts"),
+      "utf8"
+    );
+    assert.ok(
+      cacheSrc.includes("options?: { replaceDay?: boolean }") &&
+        cacheSrc.includes("resolveMotherRateIdForBe") &&
+        cacheSrc.includes("resolveJungleSuitePeerIdsSameStructure"),
+      "octorate-cache.ts deve supportare replaceDay e propagare disponibilità/chiusure Madre<->BE e JVL/JVR<->JV"
+    );
+
+    const webhookSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_handlers/octorate-webhook.ts"),
+      "utf8"
+    );
+    assert.ok(
+      webhookSrc.includes("const affectedTwinPair = getJungleTwinPairByRateId(affectedMotherId);") &&
+        webhookSrc.includes("{ replaceDay: true }"),
+      "octorate-webhook.ts deve rinfrescare le Jungle collegate in targeted-cal e usare replaceDay: true"
+    );
+
+    const verifySrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_handlers/verify.ts"),
+      "utf8"
+    );
+    assert.ok(
+      verifySrc.includes("getJungleTwinPairByRateId") && verifySrc.includes("JUNGLE_RATE_PAIRS"),
+      "verify.ts deve espandere patchBookedRoomsInGridCache a Madre+BE e Suite JV/JVL/JVR"
+    );
+
+    const sentinelSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "api/_handlers/resort-sentinel.ts"),
+      "utf8"
+    );
+    assert.ok(
+      sentinelSrc.includes("isDayOpenForHeal") &&
+        sentinelSrc.includes("jvlBeDays") &&
+        sentinelSrc.includes("beDay.bookable !== false"),
+      "resort-sentinel.ts deve verificare bookable !== false e beDay prima di ogni auto-heal"
+    );
   });
 });

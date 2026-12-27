@@ -725,6 +725,21 @@ export async function checkAvailability(
   return getMockAvailability(checkIn, checkOut, guests);
 }
 
+/**
+ * Restituisce true se un giorno Octorate è chiuso, esaurito o non prenotabile.
+ */
+export function isOctorateDayUnavailable(day: any): boolean {
+  if (!day) return true;
+  const dayPrice = Number(day.price ?? day.value ?? day.amount ?? 0);
+  return (
+    Boolean(day.stopSells || day.stopSell || day.closed) ||
+    day.bookable === false ||
+    (day.availability !== undefined && Number(day.availability) <= 0) ||
+    (day.available !== undefined && Number(day.available) <= 0) ||
+    dayPrice >= 10000
+  );
+}
+
 function mapCalendarDataToAvailability(
   calendarResponse: any,
   checkIn: string,
@@ -758,14 +773,8 @@ function mapCalendarDataToAvailability(
         activeDaysCount++;
         totalPrice += day.price || 0;
         
-        // Accurately check availability from Octorate day indicators (inclusa regola chiusura >= 10.000 THB)
-        if (day.availability !== undefined && day.availability <= 0) {
-          isPhysicallyAvailable = false;
-        }
-        if (day.stopSells === true || day.stopSell === true || day.closed === true) {
-          isPhysicallyAvailable = false;
-        }
-        if (Number(day.price || 0) >= 10000) {
+        // Accurately check availability from Octorate day indicators (inclusa regola bookable=false e >= 10.000 THB)
+        if (isOctorateDayUnavailable(day)) {
           isPhysicallyAvailable = false;
         }
         
@@ -924,12 +933,8 @@ export async function fetchOctorateMonthlyGrid(
           const dateStr = String(day.date).substring(0, 10);
           const dayPrice = Number(day.price || day.value || day.amount || 0);
 
-          // REGOLE STOP SELL & CHIUSURA (INCLUSA LA REGOLA DEI 10.000 ฿):
-          const isStopSell = 
-            Boolean(day.stopSells || day.stopSell) || 
-            (day.availability !== undefined && day.availability <= 0) ||
-            (day.available !== undefined && day.available <= 0) ||
-            dayPrice >= 10000;
+          // REGOLE STOP SELL & CHIUSURA (INCLUSA bookable=false E LA REGOLA DEI 10.000 ฿):
+          const isStopSell = isOctorateDayUnavailable(day);
 
           const minStayVal = Number(
             day.minStay ?? day.minstay ?? day.minNights ?? day.min_stay ?? day.minimumStay ??
@@ -937,10 +942,6 @@ export async function fetchOctorateMonthlyGrid(
           );
 
           const existing = result[key][dateStr];
-          // Se la Madre era aperta, un listino BE derivato non può sovrascriverla con stopSell: true
-          if (existing && isPrimaryBEItem(item) && existing.stopSell === false && isStopSell) {
-            return;
-          }
 
           result[key][dateStr] = {
             octorateId: Number(item.id),

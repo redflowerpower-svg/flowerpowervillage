@@ -3,6 +3,13 @@ import { ACCOMMODATIONS, ACCOMMODATION_IDENTITIES } from "../../src/booking/reso
 import { ALL_OCTORATE_STRUCTURE_IDS } from "./octorate-structures.js";
 import { getActiveJungleSource, getCompanionRateId } from "./octorate-jungle-mirror.js";
 import {
+  ALL_ACCOMMODATIONS_MAP,
+  getJungleTwinPairByRateId,
+  JUNGLE_RATE_PAIRS,
+  getHubitatTwinPairByRateId,
+  HUBITAT_RATE_PAIRS
+} from "./octorate-catalog.js";
+import {
   CACHE_KEY_GRID_MASTER,
   doesSnapshotCoverRange,
   MasterGridCachePayload,
@@ -139,6 +146,7 @@ export async function checkOctorateLiveAvailability(params: {
             (day.availability === undefined || Number(day.availability) > 0) &&
             day.available !== false &&
             day.available !== 0 &&
+            day.bookable !== false &&
             !day.stopSell &&
             !day.stopSells &&
             !day.closed &&
@@ -167,19 +175,64 @@ export async function checkOctorateLiveAvailability(params: {
       const unavailableDates: string[] = [];
       let minPrice = roomConf ? roomConf.pricePerNight : 1800;
 
-      const dMap =
-        (octorateId && ratePlanDayMap.get(octorateId)) ||
-        (companionId && ratePlanDayMap.get(companionId)) ||
-        null;
+      // Controlla TUTTI i rate plan presenti in griglia per questo alloggio (sia Madre che BE):
+      // una notte è libera SOLO se nessun rate plan attivo (Madre/BE) la segnala chiusa/occupata.
+      const candidateMaps: Array<Map<string, { available: boolean; stopSell: boolean; price: number }>> = [];
+      const seenRpIds = new Set<number>();
+      const pushRpId = (rid: number | null | undefined) => {
+        const n = Number(rid || 0);
+        if (!n || seenRpIds.has(n)) return;
+        seenRpIds.add(n);
+        const m = ratePlanDayMap.get(n);
+        if (m) candidateMaps.push(m);
+      };
+      pushRpId(octorateId);
+      pushRpId(companionId);
+      const jPair = getJungleTwinPairByRateId(octorateId);
+      if (jPair) {
+        for (const p of JUNGLE_RATE_PAIRS) {
+          if (p.key === jPair.key && (p.isMother || p.isBe)) {
+            pushRpId(p.fpvId);
+            pushRpId(p.jungleId);
+          }
+        }
+      }
+      const hPair = getHubitatTwinPairByRateId(octorateId);
+      if (hPair) {
+        for (const p of HUBITAT_RATE_PAIRS) {
+          if (p.key === hPair.key && (p.isMother || p.isBe)) {
+            pushRpId(p.fpvId);
+            pushRpId(p.hubitatId);
+          }
+        }
+      }
+      const mapEntry = Object.values(ALL_ACCOMMODATIONS_MAP).find(
+        (a) => a.motherId === octorateId || a.ids.includes(String(octorateId))
+      );
+      if (mapEntry) {
+        pushRpId(mapEntry.motherId);
+        if (mapEntry.ids[1]) pushRpId(Number(mapEntry.ids[1]));
+      }
 
-      if (dMap) {
+      if (candidateMaps.length > 0) {
         for (const night of nights) {
-          const dInfo = dMap.get(night);
-          if (!dInfo || !dInfo.available) {
+          let nightFree = true;
+          let nightPrice = 0;
+          for (const dMap of candidateMaps) {
+            const dInfo = dMap.get(night);
+            if (!dInfo || !dInfo.available) {
+              nightFree = false;
+              break;
+            }
+            if (dInfo.price > 0 && dInfo.price < 10000) {
+              nightPrice = dInfo.price;
+            }
+          }
+          if (!nightFree) {
             isFullyFree = false;
             unavailableDates.push(night);
-          } else if (dInfo.price > 0 && dInfo.price < 10000) {
-            minPrice = dInfo.price;
+          } else if (nightPrice > 0) {
+            minPrice = nightPrice;
           }
         }
       } else {

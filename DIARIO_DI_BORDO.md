@@ -3,6 +3,30 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔒 [27/12/2026 - ORE 20:10] · BLINDATURA DEFINITIVA ALLA RADICE (7 FALLE RESIDUE CHIUSE)
+- **Audit completo end-to-end** dopo il fix frontend su `octorate.ts`: individuate e chiuse **7 falle residue** nel backend, cache, webhook, checkout e Sentinel:
+  1. [octorate-availability-guard.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-availability-guard.ts): `evaluateCalendarAvailabilityPure` ora blocca anche `bookable === false`.
+  2. [octorate-live-checker.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-live-checker.ts): controlla `day.bookable !== false` e incrocia tutti i rate plan Madre + BE in `candidateMaps` (fail-closed se uno solo è chiuso).
+  3. [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts): `reopenFreedTwinDatesOnActiveStructure` restituisce `{ blocksSent: 0, blocks: [] }` se Octorate non conferma `succeededItems > 0` e HTTP 2xx (zero avvelenamento cache).
+  4. [octorate-cache.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-cache.ts): `patchGridMasterCacheItems` supporta `{ replaceDay: true }` (ripulisce flag obsoleti `stopSells`/`closed`/`bookable`) e rimuove `bookable: true` per mantenere formato compatto; `applyBulkPatchToGridCache` propaga disponibilità/chiusure Madre→BE, chiusure BE→Madre e chiusure Suite `JVL/JVR ↔ JV` sulla stessa struttura senza sovrascrivere campi espliciti.
+  5. [octorate-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/octorate-webhook.ts): `targeted-cal` include anche le ville Jungle collegate (`JV ↔ JVL/JVR`) e aggiorna cache e memoria con sostituzione pulita del giorno (`{ replaceDay: true }`).
+  6. [verify.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/verify.ts): `patchBookedRoomsInGridCache` espande l'aggiornamento immediato a Madre + BE e alle unità collegate `JV/JVL/JVR`.
+  7. [resort-sentinel.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/resort-sentinel.ts): auto-heal 07:45 TH verifica `bookable !== false` e `beDay` (`isDayOpenForHeal` su `jvl/jvr` Madre + BE e camere non-twin).
+- **Test aggiunti:** [min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts) (nuova suite con test unitario `evaluateCalendarAvailabilityPure` + contratti sorgente per tutti e 6 gli altri file).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Verifica finale `npm run verify:all` in corso. Sul live restano da allineare `JVR Mother (960387)` sul **14–18 gen 2027** e `JV Suite (960389/960403)` sul **14–15 gen 2027**, poi deploy con `MARKDOWN-WEBSITE`.
+
+---
+
+### 🛡️ [27/12/2026 - ORE 20:04] · FIX DEFINITIVO `bookable=false` & PRIORITÀ BE SU CALENDARIO PUBBLICO + GUARDIA `JV`
+- **Causa radice risolta:**
+  1. In [octorate.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/booking/lib/octorate.ts) la griglia pubblica ignorava `day.bookable === false` e impediva al listino **Booking Engine (`BE`)** chiuso (`av=0`) di sovrascrivere una Madre aperta (`960387` con `av=1, bookable=false` sul 14–18 gen 2027).
+  2. In [octorate-cache.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-cache.ts) `applyBulkPatchToGridCache` non aggiornava `bookable` su `stopSells: true` / `closed: true` né su riaperture con `availability > 0`.
+  3. In [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts) `patchCalendarItemsForFreedTwinDates` ora controlla sia la Madre sia il listino `BE` della metà gemella (includendo `bookable === false`) prima di consentire la riapertura della Suite `JV`.
+- **Verifica:** `npm run verify:all` (**PASS**: `api:check` OK, `test:booking` **125/125 PASS**, `vite build` OK).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — In attesa di deploy (`MARKDOWN-WEBSITE`) e verifica live su Octorate per `JV` sul 14–15 gennaio 2027.
+
+---
+
 ### 🔴 [27/12/2026 - ORE 20:00] · RIPRISTINO LIVE `JVR (960387) = avail 0` → `JV (960389) = avail 0` + STOP DEFINITIVO `availability: 1` SU SUITE `JV`
 - **Causa radice confermata live:** Il vecchio codice di `patchCalendarItemsForFreedTwinDates` inviava `availability: 1` direttamente sulla suite derivata `JV (960389)` alla cancellazione di `JVL`. Su Octorate (`366879`) scrivere `availability: 1` sulla Suite ha propagato `availability = 1` anche su `JVR (960387)` (occupata da Kemmling Ingo, `#130833206`), facendo tornare verde sia `JVR` sia `JV` dal `30 dic` al `2 gen`.
 - **Intervento live eseguito su Octorate (`366879`):**

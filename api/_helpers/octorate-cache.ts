@@ -609,7 +609,8 @@ export async function refreshMasterGridFromOctorate(
 export async function patchGridMasterCacheItems(
   supabaseAdmin: any,
   updatedItems: any[],
-  sourceLabel = 'incremental-patch'
+  sourceLabel = 'incremental-patch',
+  options?: { replaceDay?: boolean }
 ): Promise<boolean> {
   if (!supabaseAdmin || !Array.isArray(updatedItems) || updatedItems.length === 0) return false;
 
@@ -648,10 +649,30 @@ export async function patchGridMasterCacheItems(
       });
       for (const [ds, newDay] of dayPatches.entries()) {
         const idx = idxByDate.get(ds);
-        if (idx !== undefined) {
-          existingDays[idx] = { ...existingDays[idx], ...newDay };
+        if (options?.replaceDay) {
+          const normalizedDay = compactCalendarDay(newDay);
+          if (!normalizedDay) continue;
+          if (idx !== undefined) {
+            const prevPrice = existingDays[idx]?.price;
+            existingDays[idx] =
+              normalizedDay.price === undefined && prevPrice !== undefined
+                ? { ...normalizedDay, price: prevPrice }
+                : normalizedDay;
+          } else {
+            existingDays.push(normalizedDay);
+          }
+        } else if (idx !== undefined) {
+          const merged = { ...existingDays[idx], ...newDay };
+          if (merged.bookable === true) {
+            delete merged.bookable;
+          }
+          existingDays[idx] = merged;
         } else {
-          existingDays.push(newDay);
+          const cloned = { ...newDay };
+          if (cloned.bookable === true) {
+            delete cloned.bookable;
+          }
+          existingDays.push(cloned);
         }
       }
       existingDays.sort((a: any, b: any) => String(a?.date || '').localeCompare(String(b?.date || '')));
@@ -710,9 +731,44 @@ export async function applyBulkPatchToGridCache(
     return beId > 0 ? beId : null;
   };
 
+  const resolveMotherRateIdForBe = (roomId: number): number | null => {
+    const jPair = getJungleTwinPairByRateId(roomId);
+    if (jPair?.isBe) {
+      const isFpv = jPair.fpvId === roomId;
+      const mPair = JUNGLE_RATE_PAIRS.find((p) => p.key === jPair.key && p.isMother);
+      return mPair ? (isFpv ? mPair.fpvId : mPair.jungleId) : null;
+    }
+    const hPair = getHubitatTwinPairByRateId(roomId);
+    if (hPair?.isBe) {
+      const isFpv = hPair.fpvId === roomId;
+      const mPair = HUBITAT_RATE_PAIRS.find((p) => p.key === hPair.key && p.isMother);
+      return mPair ? (isFpv ? mPair.fpvId : mPair.hubitatId) : null;
+    }
+    const entry = Object.values(ALL_ACCOMMODATIONS_MAP).find((a) => a.ids?.[1] && Number(a.ids[1]) === roomId);
+    return entry?.motherId ? Number(entry.motherId) : null;
+  };
+
+  const resolveJungleSuitePeerIdsSameStructure = (roomId: number): number[] => {
+    const jPair = getJungleTwinPairByRateId(roomId);
+    if (!jPair || (!jPair.isMother && !jPair.isBe)) return [];
+    const isFpv = jPair.fpvId === roomId;
+    const peerKeys =
+      jPair.key === 'jvl' || jPair.key === 'jvr'
+        ? ['jv']
+        : jPair.key === 'jv'
+          ? ['jvl', 'jvr']
+          : [];
+    if (peerKeys.length === 0) return [];
+    return JUNGLE_RATE_PAIRS.filter((p) => peerKeys.includes(p.key) && (p.isMother || p.isBe)).map((p) =>
+      isFpv ? p.fpvId : p.jungleId
+    );
+  };
+
   const syntheticByRoom = new Map<number, Map<string, any>>();
   const explicitMinStayRoomDates = new Set<string>();
+  const explicitFieldRoomDates = new Set<string>();
   const mirroredBeMinStay: Array<{ beId: number; date: string; minstay: number }> = [];
+  const propagatedStatePatches: Array<{ targetId: number; date: string; fields: Record<string, any> }> = [];
 
   for (const b of blocks) {
     const roomId = Number(b?.room);
@@ -727,12 +783,15 @@ export async function applyBulkPatchToGridCache(
     const end = new Date(`${b.dateTo.slice(0, 10)}T00:00:00Z`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
 
-    const beRateId = b.values.minstay !== undefined ? resolveBeRateIdForMother(roomId) : null;
+    const beRateId = resolveBeRateIdForMother(roomId);
+    const motherRateId = resolveMotherRateIdForBe(roomId);
+    const suitePeerIds = resolveJungleSuitePeerIdsSameStructure(roomId);
 
     // Cap a 400 giorni per sicurezza
     for (let i = 0; i < 400 && start <= end; i++) {
       const ds = start.toISOString().slice(0, 10);
       const patch: Record<string, any> = { date: ds };
+      const motherToBeState: Record<string, any> = {};
       if (b.values.price !== undefined) patch.price = Number(b.values.price);
       if (b.values.minstay !== undefined) {
         const msVal = Number(b.values.minstay);
@@ -743,17 +802,99 @@ export async function applyBulkPatchToGridCache(
           mirroredBeMinStay.push({ beId: beRateId, date: ds, minstay: msVal });
         }
       }
-      if (b.values.stopSells !== undefined) patch.stopSells = Boolean(b.values.stopSells);
-      if (b.values.closed !== undefined) patch.closed = Boolean(b.values.closed);
+      if (b.values.stopSells !== undefined) {
+        const ssVal = Boolean(b.values.stopSells);
+        patch.stopSells = ssVal;
+        explicitFieldRoomDates.add(`${roomId}_${ds}_stopSells`);
+        motherToBeState.stopSells = ssVal;
+        if (ssVal) {
+          patch.bookable = false;
+          explicitFieldRoomDates.add(`${roomId}_${ds}_bookable`);
+          motherToBeState.bookable = false;
+        }
+      }
+      if (b.values.closed !== undefined) {
+        const clVal = Boolean(b.values.closed);
+        patch.closed = clVal;
+        explicitFieldRoomDates.add(`${roomId}_${ds}_closed`);
+        motherToBeState.closed = clVal;
+        if (clVal) {
+          patch.bookable = false;
+          explicitFieldRoomDates.add(`${roomId}_${ds}_bookable`);
+          motherToBeState.bookable = false;
+        }
+      }
       if (b.values.availability !== undefined) {
         const availNum = Number(b.values.availability);
         patch.availability = availNum;
-        if (availNum === 0) patch.bookable = false;
+        explicitFieldRoomDates.add(`${roomId}_${ds}_availability`);
+        motherToBeState.availability = availNum;
+        if (availNum <= 0) {
+          patch.bookable = false;
+          explicitFieldRoomDates.add(`${roomId}_${ds}_bookable`);
+          motherToBeState.bookable = false;
+          // BE -> Madre (stessa struttura, solo chiusure)
+          if (motherRateId && motherRateId !== roomId) {
+            propagatedStatePatches.push({
+              targetId: motherRateId,
+              date: ds,
+              fields: { availability: 0, bookable: false }
+            });
+          }
+          // Legame Suite Jungle in cache (JVL/JVR <-> JV, stessa struttura)
+          for (const peerId of suitePeerIds) {
+            if (peerId !== roomId) {
+              propagatedStatePatches.push({
+                targetId: peerId,
+                date: ds,
+                fields: { availability: 0, bookable: false }
+              });
+            }
+          }
+        } else if (b.values.stopSells === false && b.values.closed === false) {
+          patch.bookable = true;
+          explicitFieldRoomDates.add(`${roomId}_${ds}_bookable`);
+          motherToBeState.bookable = true;
+        }
       }
-      if (b.values.bookable !== undefined) patch.bookable = Boolean(b.values.bookable);
+      if (b.values.bookable !== undefined) {
+        patch.bookable = Boolean(b.values.bookable);
+        explicitFieldRoomDates.add(`${roomId}_${ds}_bookable`);
+      }
+
+      // Madre -> BE (stessa struttura): propaga availability/stopSells/closed (e bookable coerente)
+      if (beRateId && beRateId !== roomId && Object.keys(motherToBeState).length > 0) {
+        propagatedStatePatches.push({
+          targetId: beRateId,
+          date: ds,
+          fields: motherToBeState
+        });
+      }
+
       dMap.set(ds, { ...(dMap.get(ds) || {}), ...patch });
       start.setUTCDate(start.getUTCDate() + 1);
     }
+  }
+
+  // Applica propagazioni di disponibilità/chiusura solo sui campi non già esplicitati in blocks
+  for (const prop of propagatedStatePatches) {
+    let targetMap = syntheticByRoom.get(prop.targetId);
+    const filteredFields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(prop.fields)) {
+      if (!explicitFieldRoomDates.has(`${prop.targetId}_${prop.date}_${k}`)) {
+        filteredFields[k] = v;
+      }
+    }
+    if (Object.keys(filteredFields).length === 0) continue;
+    if (!targetMap) {
+      targetMap = new Map<string, any>();
+      syntheticByRoom.set(prop.targetId, targetMap);
+    }
+    targetMap.set(prop.date, {
+      ...(targetMap.get(prop.date) || {}),
+      date: prop.date,
+      ...filteredFields
+    });
   }
 
   // Propaga in cache il minStay dalla Madre alla corrispondente BE (solo se non esiste un blocco BE esplicito)

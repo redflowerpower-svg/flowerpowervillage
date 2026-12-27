@@ -18,7 +18,15 @@ import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { verifyLiveAvailabilityForCheckout } from "../_helpers/octorate-availability-guard.js";
 import { getPrivateOffer, markPrivateOfferRedeemed } from "../_helpers/private-offers.js";
 import { applyBulkPatchToGridCache } from "../_helpers/octorate-cache.js";
-import { getCompanionRateId, getHubitatCompanionRateId } from "../_helpers/octorate-catalog.js";
+import {
+  ALL_ACCOMMODATIONS_MAP,
+  getCompanionRateId,
+  getHubitatCompanionRateId,
+  getHubitatTwinPairByRateId,
+  getJungleTwinPairByRateId,
+  HUBITAT_RATE_PAIRS,
+  JUNGLE_RATE_PAIRS
+} from "../_helpers/octorate-catalog.js";
 import { clearOctorateGridCache } from "./octorate.js";
 import * as https from "https";
 
@@ -45,14 +53,55 @@ async function patchBookedRoomsInGridCache(
   if (!dateFrom || !dateTo) return;
 
   const uniqueIds = new Set<number>();
+  const addWithCompanions = (idNum: number) => {
+    if (!Number.isFinite(idNum) || idNum <= 0) return;
+    uniqueIds.add(idNum);
+    const jComp = getCompanionRateId(idNum);
+    if (jComp && jComp > 0) uniqueIds.add(jComp);
+    const hComp = getHubitatCompanionRateId(idNum);
+    if (hComp && hComp > 0) uniqueIds.add(hComp);
+  };
+
   for (const raw of roomIds) {
     const num = Number(raw);
     if (!Number.isFinite(num) || num <= 0) continue;
-    uniqueIds.add(num);
-    const jComp = getCompanionRateId(num);
-    if (jComp && jComp > 0) uniqueIds.add(jComp);
-    const hComp = getHubitatCompanionRateId(num);
-    if (hComp && hComp > 0) uniqueIds.add(hComp);
+    addWithCompanions(num);
+
+    const jPair = getJungleTwinPairByRateId(num);
+    if (jPair) {
+      const targetKeys =
+        jPair.key === "jvl" || jPair.key === "jvr"
+          ? [jPair.key, "jv"]
+          : jPair.key === "jv"
+            ? ["jv", "jvl", "jvr"]
+            : [jPair.key];
+      for (const p of JUNGLE_RATE_PAIRS) {
+        if (targetKeys.includes(p.key) && (p.isMother || p.isBe)) {
+          addWithCompanions(p.fpvId);
+          addWithCompanions(p.jungleId);
+        }
+      }
+      continue;
+    }
+
+    const hPair = getHubitatTwinPairByRateId(num);
+    if (hPair) {
+      for (const p of HUBITAT_RATE_PAIRS) {
+        if (p.key === hPair.key && (p.isMother || p.isBe)) {
+          addWithCompanions(p.fpvId);
+          addWithCompanions(p.hubitatId);
+        }
+      }
+      continue;
+    }
+
+    const mapEntry = Object.values(ALL_ACCOMMODATIONS_MAP).find(
+      (a) => a.motherId === num || a.ids.includes(String(num))
+    );
+    if (mapEntry) {
+      addWithCompanions(mapEntry.motherId);
+      if (mapEntry.ids[1]) addWithCompanions(Number(mapEntry.ids[1]));
+    }
   }
 
   if (uniqueIds.size === 0) return;

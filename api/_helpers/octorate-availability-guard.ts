@@ -181,6 +181,7 @@ export function evaluateCalendarAvailabilityPure(params: {
     const price = Number(d.price ?? d.value ?? d.amount ?? 0);
     if (av !== undefined && !Number.isNaN(av) && av <= 0) return true;
     if (availField === false || availField === 0) return true;
+    if (d.bookable === false) return true;
     if (d.stopSells === true || d.stopSell === true || d.closed === true) return true;
     if (price >= 10000) return true;
     return false;
