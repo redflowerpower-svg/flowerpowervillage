@@ -49,12 +49,15 @@ export async function handleAccountingLocalGuard(req: VercelRequest, res: Vercel
   const queryRoute = Array.isArray(req.query?.route)
     ? req.query.route.join("/")
     : String(req.query?.route || "");
-  const cleanPath = (pathname || queryRoute || "")
+  const normalizedPathname = pathname.replace(/^api\//i, "").replace(/\/$/, "");
+  const cleanPath = (
+    normalizedPathname === "acc" && queryRoute ? queryRoute : normalizedPathname || queryRoute || ""
+  )
     .replace(/^api\//i, "")
     .replace(/\/$/, "")
     .toLowerCase();
 
-  if (cleanPath === "acc/status" && (req.method === "GET" || req.method === "HEAD")) {
+  if ((cleanPath === "acc/status" || cleanPath === "acc-status") && (req.method === "GET" || req.method === "HEAD")) {
     return res.status(200).json({
       localMode: false,
       environment: "vercel",
@@ -65,15 +68,15 @@ export async function handleAccountingLocalGuard(req: VercelRequest, res: Vercel
     });
   }
 
-  if (cleanPath === "acc/slip-webhook") {
+  if (cleanPath === "acc/slip-webhook" || cleanPath === "acc-slip-webhook") {
     return handleAccountingSlipWebhook(req, res);
   }
 
-  if (cleanPath === "acc/slip-webhook-setup") {
+  if (cleanPath === "acc/slip-webhook-setup" || cleanPath === "acc-slip-webhook-setup") {
     return handleAccountingSlipWebhookSetup(req, res);
   }
 
-  if (cleanPath === "acc/monthly-reminder-cron") {
+  if (cleanPath === "acc/monthly-reminder-cron" || cleanPath === "acc-monthly-reminder-cron") {
     const isVercelCron = Boolean(req.headers["x-vercel-cron"]);
     const authHeader = String(req.headers.authorization || "");
     const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";

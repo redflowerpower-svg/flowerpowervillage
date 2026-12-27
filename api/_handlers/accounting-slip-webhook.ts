@@ -18,7 +18,7 @@ type SlipBranch = "village" | "pizza";
 
 const DEFAULT_SUPERGROUP_CHAT_ID = "-1005704695279";
 const DEFAULT_VILLAGE_THREAD_ID = "2";
-const DEFAULT_WEBHOOK_URL = "https://flowerpowervillage.com/api/acc/slip-webhook";
+const DEFAULT_WEBHOOK_URL = "https://flowerpowervillage.com/api/acc-slip-webhook";
 
 const VILLAGE_CODES = [
   "ORDINARY",

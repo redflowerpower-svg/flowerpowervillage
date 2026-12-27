@@ -110,7 +110,7 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
     return handleMetaWebhook(req, res);
   }
 
-  if (cleanPath === 'acc' || cleanPath.startsWith('acc/')) {
+  if (cleanPath === 'acc' || cleanPath.startsWith('acc/') || cleanPath.startsWith('acc-')) {
     return handleAccountingLocalGuard(req, res);
   }
 
