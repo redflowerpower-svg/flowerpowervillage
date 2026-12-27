@@ -20,6 +20,8 @@ import {
   Zap,
 } from "lucide-react";
 import { AdminAuth } from "../admin/common/AdminAuth";
+import { supabase } from "../lib/supabase";
+import { PizzaMobilePanel } from "../admin/accounting/components/mobile/PizzaMobilePanel";
 import {
   ENERGY_METERS,
   VILLAGE_COST_CODES,
@@ -154,7 +156,11 @@ function NumberField({ id, label, value, onChange, hint, step = "any" }: NumberF
 
 function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const initialDate = todayIso();
-  const [branch, setBranch] = useState<BranchId>("village");
+  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const isPizzaOnly = urlParams.get("mode") === "pizza-only";
+  const initialBranch: BranchId =
+    isPizzaOnly || urlParams.get("branch") === "pizza" ? "pizza" : "village";
+  const [branch, setBranch] = useState<BranchId>(initialBranch);
   const [tab, setTab] = useState<TabId>("home");
   const [period, setPeriod] = useState<string>(initialDate.slice(0, 7));
   const [selectedDate, setSelectedDate] = useState<string>(initialDate);
@@ -347,9 +353,23 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
           : [...prev, saved];
         return next.sort((a, b) => a.entryDate.localeCompare(b.entryDate));
       });
-      showToast(true, `Chiusura del ${selectedDate} salvata.`);
+      showToast(true, `Daily closing ${selectedDate} saved.`);
+      void supabase.auth.getSession().then(({ data: s }) => {
+        const tok = s.session?.access_token;
+        if (!tok) return;
+        void fetch("/api/acc-mobile-pizza", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+          body: JSON.stringify({
+            action: "notify-village",
+            kind: "daily",
+            date: selectedDate,
+            restaurantIncome: Number(payload.restaurant?.incomeFp || 0),
+          }),
+        }).catch(() => {});
+      });
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Errore salvataggio giorno.");
+      showToast(false, err instanceof Error ? err.message : "Error saving daily closing.");
     } finally {
       setSaving(false);
     }
@@ -408,9 +428,27 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         });
       }
       resetCostForm();
-      showToast(true, editingCostId ? "Spesa aggiornata." : "Spesa salvata.");
+      showToast(true, editingCostId ? "Expense updated." : "Expense saved.");
+      if (!editingCostId) {
+        void supabase.auth.getSession().then(({ data: s }) => {
+          const tok = s.session?.access_token;
+          if (!tok) return;
+          void fetch("/api/acc-mobile-pizza", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+            body: JSON.stringify({
+              action: "notify-village",
+              kind: "expense",
+              date: saved.entryDate,
+              code: saved.code,
+              description: saved.description,
+              amount: saved.amount,
+            }),
+          }).catch(() => {});
+        });
+      }
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Errore salvataggio spesa.");
+      showToast(false, err instanceof Error ? err.message : "Error saving expense.");
     } finally {
       setSaving(false);
     }
@@ -491,10 +529,10 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "home", label: "Home", icon: <Home className="h-5 w-5" /> },
-    { id: "daily", label: "Giorno", icon: <Calendar className="h-5 w-5" /> },
-    { id: "costs", label: "Spese", icon: <Receipt className="h-5 w-5" /> },
-    { id: "energy", label: "Energia", icon: <Zap className="h-5 w-5" /> },
-    { id: "summary", label: "Mese", icon: <BarChart3 className="h-5 w-5" /> },
+    { id: "daily", label: "Daily", icon: <Calendar className="h-5 w-5" /> },
+    { id: "costs", label: "Expenses", icon: <Receipt className="h-5 w-5" /> },
+    { id: "energy", label: "Energy", icon: <Zap className="h-5 w-5" /> },
+    { id: "summary", label: "Month", icon: <BarChart3 className="h-5 w-5" /> },
   ];
 
   const moduleToggles: Array<{ key: keyof VillageEnabledModules; label: string; desc: string }> = [
@@ -522,7 +560,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   FP Accounting
                 </h1>
                 <p className="text-[10px] font-semibold text-emerald-400">
-                  Stagione {season}
+                  {branch === "pizza" ? "Flower Power Pizza · Ranong" : `Season ${season}`}
                 </p>
               </div>
             </div>
@@ -533,7 +571,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                 href="/admin?dept=accounting&sub=accounting-village"
                 className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900/70 transition"
               >
-                Console Desktop
+                Desktop Console
               </a>
               <input
                 id="fp-acc-period-picker"
@@ -563,36 +601,35 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
             </div>
           </div>
 
-          {/* Branch Switcher (Village active, Pizza Phase 6 placeholder) */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-800">
-            <button
-              id="fp-acc-branch-village"
-              type="button"
-              onClick={() => setBranch("village")}
-              className={`rounded-lg py-1.5 text-xs font-extrabold transition cursor-pointer ${
-                branch === "village"
-                  ? "bg-emerald-600 text-white shadow"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              🏝️ Village
-            </button>
-            <button
-              id="fp-acc-branch-pizza"
-              type="button"
-              onClick={() => setBranch("pizza")}
-              className={`rounded-lg py-1.5 text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                branch === "pizza"
-                  ? "bg-amber-500 text-slate-950 shadow"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <span>🍕 Pizza</span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                Fase 6
-              </span>
-            </button>
-          </div>
+          {/* Branch Switcher (Village + Pizza both live on Vercel + Supabase) */}
+          {!isPizzaOnly && (
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-800">
+              <button
+                id="fp-acc-branch-village"
+                type="button"
+                onClick={() => setBranch("village")}
+                className={`rounded-lg py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                  branch === "village"
+                    ? "bg-emerald-600 text-white shadow"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                🏝️ Village
+              </button>
+              <button
+                id="fp-acc-branch-pizza"
+                type="button"
+                onClick={() => setBranch("pizza")}
+                className={`rounded-lg py-1.5 text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  branch === "pizza"
+                    ? "bg-amber-500 text-slate-950 shadow"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <span>🍕 Pizza</span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -617,28 +654,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
       <main className="mx-auto max-w-lg px-3 pt-3 space-y-3">
         {branch === "pizza" ? (
-          <section
-            id="fp-acc-pizza-placeholder"
-            className="rounded-2xl border border-amber-500/30 bg-[#1e293b] p-6 text-center space-y-3 mt-4"
-          >
-            <div className="text-4xl">🍕</div>
-            <h2 className="text-lg font-black text-white">Ramo Pizza — In arrivo (Fase 6)</h2>
-            <p className="text-sm leading-relaxed text-slate-300">
-              Il ramo <strong>Pizza</strong> continua su <strong>Telegram</strong> per il manager fino alla <strong>Fase 6</strong>.
-              Nessuna modifica è stata applicata al bot o al foglio Google della pizzeria.
-            </p>
-            <button
-              type="button"
-              onClick={() => setBranch("village")}
-              className="mt-2 inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-500 cursor-pointer"
-            >
-              Torna a Flower Power Village
-            </button>
-          </section>
+          <PizzaMobilePanel period={period} onToast={showToast} />
         ) : loading ? (
           <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-slate-400">
             <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
-            <span className="text-xs font-semibold">Caricamento {period}...</span>
+            <span className="text-xs font-semibold">Loading {period}...</span>
           </div>
         ) : (
           <>
@@ -1472,34 +1492,33 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         )}
       </main>
 
-      {/* Fixed Bottom Navigation */}
-      <nav
-        aria-label="Navigazione principale FP Accounting"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 bg-[#0f172a]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
-      >
-        <div className="mx-auto max-w-lg grid grid-cols-5">
-          {navItems.map((item) => {
-            const active = tab === item.id && branch === "village";
-            return (
-              <button
-                key={item.id}
-                id={`fp-acc-nav-${item.id}`}
-                type="button"
-                onClick={() => {
-                  setBranch("village");
-                  setTab(item.id);
-                }}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-bold transition cursor-pointer ${
-                  active ? "text-emerald-400" : "text-slate-500 hover:text-slate-300"
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Fixed Bottom Navigation (Village only — Pizza renders its own 4-tab bar) */}
+      {branch === "village" && (
+        <nav
+          aria-label="FP Accounting main navigation"
+          className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 bg-[#0f172a]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="mx-auto max-w-lg grid grid-cols-5">
+            {navItems.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  id={`fp-acc-nav-${item.id}`}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-bold transition cursor-pointer ${
+                    active ? "text-emerald-400" : "text-slate-500 hover:text-slate-300"
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

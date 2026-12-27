@@ -3,6 +3,18 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📱 [27/12/2026 - ORE 18:19] · FASE 6 COMPLETATA — APP UNICA MOBILE `/fp-accounting` SU VERCEL + SUPABASE (VILLAGE + PIZZA, ZERO BANNER GOOGLE, 100% INGLESE)
+- **Zero-Touch verificato:** nessuna modifica a Booking pubblico, Pagamenti/Ksher, Cucina, Social, Documenti, `api/_helpers/` o Google Apps Script di backup (`red-utilities-apps` intatto).
+- **Cosa abbiamo costruito:**
+  1. 🔌 **API Serverless Mobile unificata ([accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts))**: autenticata via Bearer Supabase session; gestisce **Pizza** (`upsert-cost`, `delete-cost`, `save-daily-income`, `save-salaries`) con **sync bidirezionale anti-sovrascrittura Google Sheet** (`pull → merge → upsert Supabase → push`) e invia notifiche pulite in **inglese** su `@FP_AccountingBot` sia nel topic **Flower Power Pizza (`4`)** sia nel topic **Flower Power Village (`2`)**.
+  2. 🧭 **Routing & Telegram `/accounting` ([accounting-local-guard.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-local-guard.ts), [viteAccountingPlugin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/viteAccountingPlugin.ts), [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts))**: collegato `/api/acc-mobile-pizza` su Vercel e in dev locale; il comando `/accounting` su Telegram mostra ora due bottoni diretti (`🏝️ Open Village Accounting` e `🍕 Open Pizza Accounting`).
+  3. 🍕 **Pannello Pizza Mobile completo ([PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx))**: 4 schede (**Expenses** con tutti i **15 Quick Items** ordinati per frequenza + **6 Payment Methods** + modifica/elimina, **Income** giornaliero Cash/Scan/Card/LINE MAN/ShopeeFood, **Salaries**, **Summary** con ripartizione per metodo).
+  4. 📲 **App unificata ([FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx))**: rimosso il segnaposto Fase 6, aggiunto supporto `?branch=pizza` e `?mode=pizza-only` (per futuro accesso solo-Pizza del manager), UI base **inglese**, zero banner Google Apps Script.
+- **Verifica:** `tsc` Phase 6 (**0 errori**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `test-village-accounting-engine.mjs` (**6/6 PASS**), `npm run build` (**PASS, 2074 moduli**), `npm run test:booking` (**122/122 PASS**), `security-audit.mjs` (**0 SECRETS DETECTED**).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** (o **`MARKDOWN-PROJECT`**) per pubblicarla subito su `https://flowerpowervillage.com/fp-accounting`.
+
+---
+
 ### 🤖 [27/12/2026 - ORE 14:48] · LETTORE AUTOMATICO RICEVUTE BANCARIE TELEGRAM (GEMINI VISION) — SUPERGRUPPO `-1005704695279` (VILLAGE TOPIC `2` + PIZZA)
 - **Zero-Touch verificato:** nessuna modifica a Booking pubblico, Pagamenti/Ksher, Cucina, Social, Documenti, `api/_helpers/` o `red-utilities-apps`.
 - **Cosa abbiamo costruito:**

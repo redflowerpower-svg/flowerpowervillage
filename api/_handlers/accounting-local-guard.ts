@@ -4,6 +4,7 @@ import {
   handleAccountingSlipWebhook,
   handleAccountingSlipWebhookSetup,
 } from "./accounting-slip-webhook.js";
+import { handleAccountingMobileApi } from "./accounting-mobile-api.js";
 
 const MONTHS_IT = [
   "Gennaio",
@@ -74,6 +75,10 @@ export async function handleAccountingLocalGuard(req: VercelRequest, res: Vercel
 
   if (cleanPath === "acc/slip-webhook-setup" || cleanPath === "acc-slip-webhook-setup") {
     return handleAccountingSlipWebhookSetup(req, res);
+  }
+
+  if (cleanPath === "acc/mobile-pizza" || cleanPath === "acc-mobile-pizza") {
+    return handleAccountingMobileApi(req, res);
   }
 
   if (cleanPath === "acc/monthly-reminder-cron" || cleanPath === "acc-monthly-reminder-cron") {

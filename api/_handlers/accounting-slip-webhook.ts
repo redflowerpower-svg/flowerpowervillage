@@ -1089,10 +1089,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       await tgCall(cfg.botToken, "sendMessage", {
         chat_id: chatIdStr,
         ...(threadId ? { message_thread_id: threadId } : {}),
-        text: "📊 Open Unified Accounting App (Village + Pizza):",
+        text: "📊 <b>Open Flower Power Accounting</b>\nFast, clean, zero Google banner — synced live with Supabase & Telegram.",
+        parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "📱 Open FP Accounting", url: "https://flowerpowervillage.com/fp-accounting" }],
+            [{ text: "🏝️ Open Village Accounting", url: "https://flowerpowervillage.com/fp-accounting?branch=village" }],
+            [{ text: "🍕 Open Pizza Accounting", url: "https://flowerpowervillage.com/fp-accounting?branch=pizza" }],
           ],
         },
       });
