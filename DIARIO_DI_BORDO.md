@@ -3,6 +3,29 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🛡️ [27/12/2026 - ORE 19:42] · FIX GUARDIA SUITE JUNGLE VILLA (`jv`) SU CANCELLAZIONE `jvl` / `jvr`
+- **Causa trovata:** In [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts) la funzione `patchCalendarItemsForFreedTwinDates` (chiamata dal webhook di cancellazione) controllava solo le prenotazioni in cache (`nonMirrorBookings`), senza verificare lo stato live del calendario dell'altra metà (`jvr` / `jvl`) e senza richiudere la Suite `jv` se era rimasta aperta.
+- **Correzione applicata:**
+  1. Prima di riaprire `jv` su una cancellazione di `jvl` (o `jvr`), ora controlla anche se l'altra metà risulta chiusa/indisponibile a calendario (`availability <= 0`, `stopSells: true` o `closed: true`).
+  2. Se una delle due metà è occupata, bloccata o chiusa a calendario, **`jv` non viene mai riaperta** e, se fosse rimasta aperta, viene chiusa con **`stopSells: true, closed: true`** (senza inviare `availability: 0`, così Octorate non azzera la metà libera).
+  3. Aggiunto test di regressione dedicato in [min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts) per lo scenario `2026-12-30` → `2027-01-02`.
+- **Verifica:** `npx tsc --noEmit` (**0 errori**), `npm run api:check` (**PASS**), `npm run test:booking` (**123/123 PASS**).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Per rendere attiva la protezione live su Octorate, verifica/chiudi a mano il 30 dic – 2 gen sulla **Jungle Villa** se è già aperta ora, poi fai deploy quando vuoi (`MARKDOWN-WEBSITE`).
+
+---
+
+### 📱 [27/12/2026 - ORE 18:42] · SEPARAZIONE TOTALE IN 2 APP MOBILE INDIPENDENTI (`/fp-village-accounting` & `/fp-pizza-accounting`) + PARITÀ 1:1 PIZZA
+- **Zero-Touch verificato:** nessuna modifica a Booking pubblico, Pagamenti/Ksher, Cucina, Social, Documenti, `api/_helpers/` o backup Google Apps Script.
+- **Cosa abbiamo fatto:**
+  1. 🏝️ **App 1 — Flower Power Village indipendente ([FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx), [manifest-village-accounting.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/public/manifest-village-accounting.json))**: rimosso completamente il selettore `Village | Pizza` e ogni riferimento Pizza; rotta dedicata `/fp-village-accounting` (alias `/fp-accounting` mantenuto per retrocompatibilità), 100% inglese.
+  2. 🍕 **App 2 — Flower Power Pizza indipendente ([FpPizzaAccountingPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpPizzaAccountingPage.tsx), [manifest-pizza-accounting.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/public/manifest-pizza-accounting.json))**: rotta dedicata `/fp-pizza-accounting`, zero accesso a Village (sicura anche per il manager di Ranong), zero banner Google, 100% inglese.
+  3. 🎯 **Parità esatta 1:1 con la vecchia Mini App (`MiniApp.html`)**: [PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx) aggiornato alle **5 tab** originali (**Home**, **Income** con giorni registrati cliccabili, **Expenses** con 15 Quick Items + 6 metodi + Edit/Delete, **Salaries** con **acconti/pagamenti multipli** + **`Add Staff Member`**, **Summary** con dettaglio **Shop Cash/QR/Card**, **LineMan & ShopeeFood** Gross/Commission/Net separati e **Net Profit**); estese [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts) e [viteAccountingPlugin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/viteAccountingPlugin.ts) con `add-staff`, `add-salary-payment` e `delete-salary-payment`.
+  4. 🧭 **Routing & Dashboard ([App.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/App.tsx), [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts), [AccountingHomeView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/views/AccountingHomeView.tsx), [AccountingVillageView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/views/AccountingVillageView.tsx))**: `/accounting` in Telegram ora restituisce solo il link della propria app in base al topic (`2` → Village, `4` → Pizza); dashboard desktop aggiornata con i 2 link separati.
+- **Verifica:** `tsc` (**0 errori**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `test-village-accounting-engine.mjs` (**6/6 PASS**), `npm run build` (**PASS, 2075 moduli**), `npm run test:booking` (**122/122 PASS**), `security-audit.mjs` (**0 SECRETS DETECTED**).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Eseguire **`MARKDOWN-WEBSITE`** per pubblicare subito entrambe le app indipendenti su Vercel.
+
+---
+
 ### 📱 [27/12/2026 - ORE 18:19] · FASE 6 COMPLETATA — APP UNICA MOBILE `/fp-accounting` SU VERCEL + SUPABASE (VILLAGE + PIZZA, ZERO BANNER GOOGLE, 100% INGLESE)
 - **Zero-Touch verificato:** nessuna modifica a Booking pubblico, Pagamenti/Ksher, Cucina, Social, Documenti, `api/_helpers/` o Google Apps Script di backup (`red-utilities-apps` intatto).
 - **Cosa abbiamo costruito:**

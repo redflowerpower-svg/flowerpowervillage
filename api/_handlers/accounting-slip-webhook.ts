@@ -1086,15 +1086,28 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
     }
 
     if (textCmd.startsWith("/accounting")) {
+      const detected = resolveBranchFromThread(threadId, cfg.villageThreadId, cfg.pizzaThreadId);
+      const isVillageTopic = detected === "village";
       await tgCall(cfg.botToken, "sendMessage", {
         chat_id: chatIdStr,
         ...(threadId ? { message_thread_id: threadId } : {}),
-        text: "📊 <b>Open Flower Power Accounting</b>\nFast, clean, zero Google banner — synced live with Supabase & Telegram.",
+        text: isVillageTopic
+          ? "🏝️ <b>Flower Power Village Accounting</b>\nFast, clean mobile app synced live with Supabase."
+          : "🍕 <b>Flower Power Pizza Accounting</b>\nFast, clean mobile app (zero Google banner) synced live with Supabase & Sheet.",
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "🏝️ Open Village Accounting", url: "https://flowerpowervillage.com/fp-accounting?branch=village" }],
-            [{ text: "🍕 Open Pizza Accounting", url: "https://flowerpowervillage.com/fp-accounting?branch=pizza" }],
+            [
+              isVillageTopic
+                ? {
+                    text: "🏝️ Open Village Accounting",
+                    url: "https://flowerpowervillage.com/fp-village-accounting",
+                  }
+                : {
+                    text: "🍕 Open Pizza Accounting",
+                    url: "https://flowerpowervillage.com/fp-pizza-accounting",
+                  },
+            ],
           ],
         },
       });

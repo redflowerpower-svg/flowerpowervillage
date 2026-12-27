@@ -580,12 +580,24 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
 
     if (action === "save-salaries") {
       const salaries = Array.isArray(body.salaries) ? body.salaries : [];
-      merged.salaries = salaries.map((s: any) => ({
-        staffId: String(s.staffId || ""),
-        staffName: String(s.staffName || ""),
-        amount: round2(Number(s.amount) || 0),
-        note: String(s.note || ""),
-      }));
+      const existingById = new Map<string, any>(
+        merged.salaries.map((s: any) => [String(s.staffId || ""), s])
+      );
+      merged.salaries = salaries.map((s: any) => {
+        const sid = String(s.staffId || "");
+        const prev = existingById.get(sid);
+        return {
+          staffId: sid,
+          staffName: String(s.staffName || ""),
+          amount: round2(Number(s.amount) || 0),
+          note: String(s.note || ""),
+          ...(Array.isArray(s.payments)
+            ? { payments: s.payments }
+            : Array.isArray(prev?.payments)
+            ? { payments: prev.payments }
+            : {}),
+        };
+      });
       const totalSal = round2(
         merged.salaries.reduce((sum: number, s: any) => sum + (Number(s.amount) || 0), 0)
       );
@@ -606,6 +618,158 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         ...merged,
         dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
         staff,
+        sheetSynced,
+      });
+    }
+
+    if (action === "add-salary-payment") {
+      const p = body.payment || {};
+      const staffId = String(p.staffId || "").trim();
+      const staffName = String(p.staffName || "").trim();
+      const date = String(p.date || "").slice(0, 10) || `${period}-01`;
+      const amount = round2(Number(p.amount) || 0);
+      const note = String(p.note || "").trim();
+      if (!staffId || !Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ ok: false, error: "Staff and positive amount are required." });
+      }
+      const payId = `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const existingIdx = merged.salaries.findIndex((s: any) => String(s.staffId) === staffId);
+      if (existingIdx >= 0) {
+        const cur = merged.salaries[existingIdx] as any;
+        const prevPayments = Array.isArray(cur.payments) ? [...cur.payments] : [];
+        const nextPayments = [...prevPayments, { id: payId, date, amount, note }];
+        const nextTotal =
+          prevPayments.length > 0
+            ? round2(nextPayments.reduce((acc, x) => acc + (Number(x.amount) || 0), 0))
+            : round2((Number(cur.amount) || 0) + amount);
+        merged.salaries[existingIdx] = {
+          ...cur,
+          staffName: staffName || cur.staffName,
+          amount: nextTotal,
+          payments: nextPayments,
+        };
+      } else {
+        merged.salaries.push({
+          staffId,
+          staffName,
+          amount,
+          note: "",
+          payments: [{ id: payId, date, amount, note }],
+        });
+      }
+
+      const { sheetSynced } = await saveMergedPizzaMonth(sb, merged, localRow as any);
+
+      await notifyAccountingTelegram(
+        "pizza",
+        [
+          `💵 <b>Salary Payment</b>`,
+          `👤 Staff: <b>${escHtml(staffName || staffId)}</b>`,
+          `📅 Date: <b>${escHtml(date)}</b>`,
+          `💰 Amount: <b>${escHtml(fmtThb(amount))}</b>`,
+          note ? `📝 Note: ${escHtml(note)}` : "",
+          `👤 By: ${escHtml(actorName)}`,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      );
+
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff,
+        sheetSynced,
+      });
+    }
+
+    if (action === "delete-salary-payment") {
+      const staffId = String(body.staffId || "").trim();
+      const paymentId = String(body.paymentId || "").trim();
+      if (!staffId || !paymentId) {
+        return res.status(400).json({ ok: false, error: "staffId and paymentId are required." });
+      }
+      const idx = merged.salaries.findIndex((s: any) => String(s.staffId) === staffId);
+      if (idx >= 0) {
+        const cur = merged.salaries[idx] as any;
+        const prevPayments = Array.isArray(cur.payments) ? cur.payments : [];
+        const nextPayments = prevPayments.filter((x: any) => String(x.id) !== paymentId);
+        merged.salaries[idx] = {
+          ...cur,
+          amount: round2(nextPayments.reduce((acc: number, x: any) => acc + (Number(x.amount) || 0), 0)),
+          payments: nextPayments,
+        };
+      }
+      const { sheetSynced } = await saveMergedPizzaMonth(sb, merged, localRow as any);
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff,
+        sheetSynced,
+      });
+    }
+
+    if (action === "add-staff") {
+      const st = body.staffMember || {};
+      const name = String(st.name || "").trim().toUpperCase();
+      const role = String(st.role || "").trim();
+      const joinedDate = String(st.joinedDate || "").slice(0, 10) || `${period}-01`;
+      if (!name) {
+        return res.status(400).json({ ok: false, error: "Staff name is required." });
+      }
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const newMember = {
+        id: `stf-${slug || "member"}-${Date.now().toString(36)}`,
+        name,
+        role,
+        active: true,
+        joined_date: joinedDate,
+        joined_period: joinedDate.slice(0, 7),
+        exited_date: "",
+        exited_period: "",
+        sort_order: staff.length,
+        updated_at: new Date().toISOString(),
+      };
+      const { error: stErr } = await sb.from("acc_pizza_staff").upsert(newMember, { onConflict: "id" });
+      if (stErr) throw new Error(`Failed saving staff member: ${stErr.message}`);
+
+      const nextStaff = [
+        ...staff,
+        {
+          id: newMember.id,
+          name: newMember.name,
+          role: newMember.role,
+          active: true,
+          joinedPeriod: newMember.joined_period,
+          exitedPeriod: "",
+        },
+      ];
+
+      let sheetSynced = false;
+      const sheetCfg = getSheetConfig();
+      if (sheetCfg) {
+        try {
+          const pushRes = await fetch(sheetCfg.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "push_staff",
+              secret: sheetCfg.secret,
+              staff: nextStaff,
+            }),
+          });
+          sheetSynced = pushRes.ok;
+        } catch {
+          sheetSynced = false;
+        }
+      }
+
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff: nextStaff,
         sheetSynced,
       });
     }

@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import { AdminAuth } from "../admin/common/AdminAuth";
 import { supabase } from "../lib/supabase";
-import { PizzaMobilePanel } from "../admin/accounting/components/mobile/PizzaMobilePanel";
 import {
   ENERGY_METERS,
   VILLAGE_COST_CODES,
@@ -65,7 +64,6 @@ import type {
 } from "../admin/accounting/lib/accounting-village/types";
 
 type TabId = "home" | "daily" | "costs" | "energy" | "summary";
-type BranchId = "village" | "pizza";
 
 const OPERATIONAL_COST_CODES = VILLAGE_COST_CODES.filter(
   (c) => c.code !== "NOMINEE-FP" && c.code !== "PUBLIC-2"
@@ -156,11 +154,6 @@ function NumberField({ id, label, value, onChange, hint, step = "any" }: NumberF
 
 function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const initialDate = todayIso();
-  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
-  const isPizzaOnly = urlParams.get("mode") === "pizza-only";
-  const initialBranch: BranchId =
-    isPizzaOnly || urlParams.get("branch") === "pizza" ? "pizza" : "village";
-  const [branch, setBranch] = useState<BranchId>(initialBranch);
   const [tab, setTab] = useState<TabId>("home");
   const [period, setPeriod] = useState<string>(initialDate.slice(0, 7));
   const [selectedDate, setSelectedDate] = useState<string>(initialDate);
@@ -557,10 +550,10 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
               />
               <div className="min-w-0">
                 <h1 className="text-sm font-black tracking-tight text-white truncate">
-                  FP Accounting
+                  FP Village Accounting
                 </h1>
                 <p className="text-[10px] font-semibold text-emerald-400">
-                  {branch === "pizza" ? "Flower Power Pizza · Ranong" : `Season ${season}`}
+                  Season {season} · Koh Phayam
                 </p>
               </div>
             </div>
@@ -601,35 +594,6 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
             </div>
           </div>
 
-          {/* Branch Switcher (Village + Pizza both live on Vercel + Supabase) */}
-          {!isPizzaOnly && (
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-800">
-              <button
-                id="fp-acc-branch-village"
-                type="button"
-                onClick={() => setBranch("village")}
-                className={`rounded-lg py-1.5 text-xs font-extrabold transition cursor-pointer ${
-                  branch === "village"
-                    ? "bg-emerald-600 text-white shadow"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                🏝️ Village
-              </button>
-              <button
-                id="fp-acc-branch-pizza"
-                type="button"
-                onClick={() => setBranch("pizza")}
-                className={`rounded-lg py-1.5 text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                  branch === "pizza"
-                    ? "bg-amber-500 text-slate-950 shadow"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <span>🍕 Pizza</span>
-              </button>
-            </div>
-          )}
         </div>
       </header>
 
@@ -653,9 +617,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       )}
 
       <main className="mx-auto max-w-lg px-3 pt-3 space-y-3">
-        {branch === "pizza" ? (
-          <PizzaMobilePanel period={period} onToast={showToast} />
-        ) : loading ? (
+        {loading ? (
           <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-slate-400">
             <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
             <span className="text-xs font-semibold">Loading {period}...</span>
@@ -1492,33 +1454,31 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         )}
       </main>
 
-      {/* Fixed Bottom Navigation (Village only — Pizza renders its own 4-tab bar) */}
-      {branch === "village" && (
-        <nav
-          aria-label="FP Accounting main navigation"
-          className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 bg-[#0f172a]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
-        >
-          <div className="mx-auto max-w-lg grid grid-cols-5">
-            {navItems.map((item) => {
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  id={`fp-acc-nav-${item.id}`}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-bold transition cursor-pointer ${
-                    active ? "text-emerald-400" : "text-slate-500 hover:text-slate-300"
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      )}
+      {/* Fixed Bottom Navigation (Village only) */}
+      <nav
+        aria-label="FP Village Accounting navigation"
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 bg-[#0f172a]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="mx-auto max-w-lg grid grid-cols-5">
+          {navItems.map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                id={`fp-acc-nav-${item.id}`}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-bold transition cursor-pointer ${
+                  active ? "text-emerald-400" : "text-slate-500 hover:text-slate-300"
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

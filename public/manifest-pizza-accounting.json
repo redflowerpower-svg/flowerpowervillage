@@ -1,0 +1,25 @@
+{
+  "name": "Flower Power Pizza Accounting",
+  "short_name": "FP Pizza",
+  "description": "Operational mobile accounting — Flower Power Pizza (Ranong)",
+  "start_url": "/fp-pizza-accounting",
+  "scope": "/fp-pizza-accounting",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#f59e0b",
+  "icons": [
+    {
+      "src": "/FP_04_-_LOGO_OFFICIAL_HD.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/flower-power-village-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
