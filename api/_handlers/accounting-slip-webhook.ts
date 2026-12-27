@@ -1,0 +1,1090 @@
+import { VercelRequest, VercelResponse } from "@vercel/node";
+import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
+
+/**
+ * Isolated Telegram Bank Slip OCR Webhook for BOTH:
+ * - Flower Power Village (Topic thread ID 2 inside supergroup -1005704695279)
+ * - Flower Power Pizza   (Pizza topic inside supergroup -1005704695279)
+ *
+ * STRICT COMPARTMENT ISOLATION:
+ * - Zero imports from api/_helpers/, server/, or src/.
+ * - Reads all credentials exclusively from process.env (zero hardcoded secrets).
+ * - Uses Gemini Vision REST API for Thai/English bank slips (K PLUS, Bangkok Bank, SCB, Krungthai, PromptPay).
+ * - Saves drafts in acc_village_history (dataset="tg_slip_draft") for safe 1-tap confirmation & code switching.
+ */
+
+type SlipBranch = "village" | "pizza";
+
+const DEFAULT_SUPERGROUP_CHAT_ID = "-1005704695279";
+const DEFAULT_VILLAGE_THREAD_ID = "2";
+const DEFAULT_WEBHOOK_URL = "https://flowerpowervillage.com/api/acc/slip-webhook";
+
+const VILLAGE_CODES = [
+  "ORDINARY",
+  "MAINT-FP",
+  "DEV-FP",
+  "MAINT-GH",
+  "DEV-GH",
+  "COSTS-JV",
+  "DEV-JV",
+  "COSTS-SPA",
+  "DEV-SPA",
+  "ACCOUNT",
+  "WATER",
+  "DIESEL",
+  "ENERGY-FP",
+  "ENERGY-JV",
+  "TRSFR-OUT-WEE",
+  "TRSFR-IN-WEE",
+  "TRSFR-OUT-SPA",
+  "TRSFR-IN-SPA",
+] as const;
+
+type VillageCode = (typeof VILLAGE_CODES)[number];
+
+const VILLAGE_PARTNER_TAG: Partial<Record<VillageCode, string>> = {
+  ORDINARY: "PON",
+  "MAINT-FP": "PON",
+  "COSTS-JV": "WEE",
+  "DEV-JV": "WEE",
+  "COSTS-SPA": "SPA",
+  "DEV-SPA": "SPA",
+  ACCOUNT: "PON",
+  "ENERGY-FP": "PON",
+  "ENERGY-JV": "WEE",
+  "TRSFR-OUT-WEE": "WEE",
+  "TRSFR-IN-WEE": "WEE",
+  "TRSFR-OUT-SPA": "SPA",
+  "TRSFR-IN-SPA": "SPA",
+};
+
+const PIZZA_METHODS = ["CASH", "BANK KIT", "BANK BSS", "RED", "SIMO", "PON"] as const;
+type PizzaMethod = (typeof PIZZA_METHODS)[number];
+
+export interface ParsedSlip {
+  isPaymentSlip: boolean;
+  dateIso: string;
+  amountThb: number;
+  bankName: string;
+  senderAccountLast4: string;
+  senderName: string;
+  recipientName: string;
+  referenceId: string;
+  memo: string;
+  suggestedDescription: string;
+}
+
+interface KbankSupplierRow {
+  bankName: string;
+  label: string;
+}
+
+interface SlipDraft {
+  id: string;
+  chatId: string;
+  threadId: number | null;
+  messageId: number;
+  branch: SlipBranch;
+  dateIso: string;
+  amountThb: number;
+  bankName: string;
+  senderAccountLast4: string;
+  senderName: string;
+  recipientName: string;
+  referenceId: string;
+  memo: string;
+  caption: string;
+  villageCode: VillageCode;
+  villageDescription: string;
+  pizzaMethod: PizzaMethod;
+  pizzaDescription: string;
+  matchedRule: string;
+  duplicateWarning: string;
+  createdAt: string;
+}
+
+function round2(n: number): number {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round((num + Math.sign(num) * Number.EPSILON) * 100) / 100;
+}
+
+function todayBangkokIso(): string {
+  const d = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function normalizeSlipDateIso(raw: string | undefined | null): string {
+  const s = String(raw || "").trim();
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    let y = Number.parseInt(iso[1], 10);
+    const m = Number.parseInt(iso[2], 10);
+    const d = Number.parseInt(iso[3], 10);
+    if (y >= 2400) y -= 543; // Thai Buddhist Era (e.g. 2569 -> 2026)
+    if (y >= 2020 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
+  if (dmy) {
+    const d = Number.parseInt(dmy[1], 10);
+    const m = Number.parseInt(dmy[2], 10);
+    let y = Number.parseInt(dmy[3], 10);
+    if (y >= 2400) y -= 543;
+    else if (y >= 60 && y <= 99) y = 2000 + y - 43; // Thai B.E. short year (69 -> 2026)
+    else if (y < 100) y += 2000;
+    if (y >= 2020 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  return todayBangkokIso();
+}
+
+export function getSeasonForDate(isoDate: string): string {
+  const y = Number.parseInt(isoDate.slice(0, 4), 10);
+  const m = Number.parseInt(isoDate.slice(5, 7), 10);
+  const startYear = m >= 11 ? y : y - 1;
+  return `${startYear}-${String(startYear + 1).slice(-2)}`;
+}
+
+export function resolveBranchFromThread(
+  threadId: number | string | null | undefined,
+  villageThreadId = DEFAULT_VILLAGE_THREAD_ID,
+  pizzaThreadId = ""
+): SlipBranch | null {
+  const tid = threadId !== null && threadId !== undefined ? String(threadId).trim() : "";
+  if (tid && tid === villageThreadId.trim()) return "village";
+  if (pizzaThreadId.trim()) {
+    return tid === pizzaThreadId.trim() ? "pizza" : null;
+  }
+  return "pizza";
+}
+
+export function classifyVillageSlip(
+  parsed: ParsedSlip,
+  caption: string,
+  suppliers: KbankSupplierRow[]
+): { code: VillageCode; description: string; matchedRule: string } {
+  const captionUpper = String(caption || "").toUpperCase();
+  const combinedUpper = `${caption} ${parsed.recipientName} ${parsed.memo} ${parsed.suggestedDescription}`.toUpperCase();
+
+  // 1. Explicit cost code in user caption
+  for (const code of VILLAGE_CODES) {
+    if (captionUpper.includes(code)) {
+      const cleaned = caption.replace(new RegExp(code, "i"), "").trim();
+      return {
+        code,
+        description: cleaned || parsed.recipientName || parsed.suggestedDescription || code,
+        matchedRule: `Codice caption: ${code}`,
+      };
+    }
+  }
+
+  // 2. Match configured KBank supplier directory
+  for (const sup of suppliers) {
+    const key = String(sup.bankName || "").trim().toUpperCase();
+    if (key && combinedUpper.includes(key)) {
+      return {
+        code: "ORDINARY",
+        description: sup.label || sup.bankName,
+        matchedRule: `Fornitore: ${sup.bankName}`,
+      };
+    }
+  }
+
+  // 3. Domain keywords
+  if (combinedUpper.includes("PJ POWER") || combinedUpper.includes("P.J. POWER")) {
+    return { code: "ENERGY-FP", description: "PJ Power", matchedRule: "Keyword: PJ POWER" };
+  }
+  if (combinedUpper.includes("WEE") || combinedUpper.includes("JUNGLE VILLA")) {
+    return {
+      code: "TRSFR-OUT-WEE",
+      description: caption.trim() || "Transfer OUT Wee",
+      matchedRule: "Partner: WEE / JUNGLE",
+    };
+  }
+  if (combinedUpper.includes("VALERIO") || /\bSPA\b/.test(combinedUpper)) {
+    return {
+      code: "TRSFR-OUT-SPA",
+      description: caption.trim() || "Transfer OUT SPA",
+      matchedRule: "Partner: SPA / VALERIO",
+    };
+  }
+  if (combinedUpper.includes("WATER") || combinedUpper.includes("ประปา")) {
+    return {
+      code: "WATER",
+      description: caption.trim() || "Public Water",
+      matchedRule: "Keyword: WATER",
+    };
+  }
+
+  return {
+    code: "ORDINARY",
+    description: caption.trim() || parsed.suggestedDescription || parsed.recipientName || "Bank Transfer",
+    matchedRule: "Default: ORDINARY",
+  };
+}
+
+export function classifyPizzaSlip(
+  parsed: ParsedSlip,
+  caption: string
+): { method: PizzaMethod; description: string; matchedRule: string } {
+  const captionUpper = String(caption || "").toUpperCase();
+  const senderUpper = `${parsed.senderName} ${parsed.senderAccountLast4}`.toUpperCase();
+  const combinedUpper = `${caption} ${parsed.recipientName} ${parsed.memo} ${parsed.suggestedDescription}`.toUpperCase();
+
+  let method: PizzaMethod = "RED";
+  if (captionUpper.includes("BANK KIT") || senderUpper.includes("KIT")) method = "BANK KIT";
+  else if (captionUpper.includes("BANK BSS") || senderUpper.includes("BSS")) method = "BANK BSS";
+  else if (captionUpper.includes("SIMO") || senderUpper.includes("SIMO")) method = "SIMO";
+  else if (captionUpper.includes("CASH")) method = "CASH";
+  else if (captionUpper.includes("PON") || senderUpper.includes("7820") || senderUpper.includes("782-0") || senderUpper.includes("ONLY PON")) {
+    method = "PON";
+  }
+
+  let description = caption.trim() || parsed.suggestedDescription || parsed.recipientName || "Bank Transfer";
+  let matchedRule = `Metodo: ${method}`;
+
+  if (/\b(MAKRO|MACRO|MARKRO)\s+INVOICE\b/i.test(combinedUpper)) {
+    description = "Makro Invoice";
+    matchedRule = "Preset: Makro Invoice";
+  } else if (/\b(MAKRO|MACRO|MARKRO)\b/i.test(combinedUpper) || combinedUpper.includes("แม็คโคร")) {
+    description = "Makro";
+    matchedRule = "Preset: Makro";
+  } else if (/\bZAINO\b/i.test(combinedUpper)) {
+    description = "Zaino";
+    matchedRule = "Preset: Zaino";
+  }
+
+  return { method, description, matchedRule };
+}
+
+function getSupabase() {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!url || !key) throw new Error("SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY mancante.");
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+function getConfig() {
+  return {
+    botToken: (process.env.ACCOUNTING_TG_BOT_TOKEN || "").trim(),
+    webhookSecret: (process.env.ACCOUNTING_TG_WEBHOOK_SECRET || "").trim(),
+    chatId: (process.env.ACCOUNTING_TG_CHAT_ID || DEFAULT_SUPERGROUP_CHAT_ID).trim(),
+    villageThreadId: (process.env.ACCOUNTING_TG_VILLAGE_THREAD_ID || DEFAULT_VILLAGE_THREAD_ID).trim(),
+    pizzaThreadId: (process.env.ACCOUNTING_TG_PIZZA_THREAD_ID || "").trim(),
+    allowedUsers: (process.env.ACCOUNTING_TG_ALLOWED_USERS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    geminiKey: (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim(),
+    sheetUrl: (process.env.GOOGLE_SHEET_SYNC_URL || "").trim(),
+    sheetSecret: (process.env.GOOGLE_SHEET_SYNC_SECRET || "").trim(),
+  };
+}
+
+function escHtml(v: unknown): string {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function fmtThb(n: number): string {
+  return `${Number(n || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ฿`;
+}
+
+async function tgCall(botToken: string, method: string, payload: Record<string, unknown>) {
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok?: boolean; result?: any; description?: string };
+}
+
+async function downloadTelegramFile(botToken: string, fileId: string): Promise<{ buffer: Buffer; mimeType: string }> {
+  const info = await tgCall(botToken, "getFile", { file_id: fileId });
+  const filePath = info?.result?.file_path;
+  if (!info?.ok || !filePath) {
+    throw new Error(`Telegram getFile fallito: ${info?.description || "file_path mancante"}`);
+  }
+  const fileRes = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`);
+  if (!fileRes.ok) throw new Error(`Download file Telegram fallito (HTTP ${fileRes.status})`);
+  const arr = await fileRes.arrayBuffer();
+  const ext = String(filePath).toLowerCase();
+  const mimeType = ext.endsWith(".png")
+    ? "image/png"
+    : ext.endsWith(".webp")
+    ? "image/webp"
+    : "image/jpeg";
+  return { buffer: Buffer.from(arr), mimeType };
+}
+
+async function parseSlipWithGemini(
+  geminiKey: string,
+  buffer: Buffer,
+  mimeType: string
+): Promise<ParsedSlip> {
+  const prompt = [
+    "You are an OCR parser specialized in Thai & English bank transfer payment slips (K PLUS / Kasikornbank, Bangkok Bank, SCB, Krungthai, TTB, PromptPay, TrueMoney).",
+    "Analyze the image and respond ONLY with a valid JSON object (no markdown, no explanation) with these exact fields:",
+    "{",
+    '  "isPaymentSlip": boolean,',
+    '  "dateIso": "YYYY-MM-DD",',
+    '  "amountThb": number,',
+    '  "bankName": string,',
+    '  "senderAccountLast4": string,',
+    '  "senderName": string,',
+    '  "recipientName": string,',
+    '  "referenceId": string,',
+    '  "memo": string,',
+    '  "suggestedDescription": string',
+    "}",
+    "Rules:",
+    "- If the image is NOT a bank transfer receipt / payment slip, set isPaymentSlip=false and amountThb=0.",
+    "- Convert Thai Buddhist Era years (e.g. 2569 or 69) to Gregorian year (2026) in dateIso.",
+    "- amountThb must be a positive number with decimals (no commas or currency symbols).",
+    "- Keep recipientName in readable Latin or Thai as printed.",
+    "- suggestedDescription should be short and clear (recipient or memo).",
+  ].join("\n");
+
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+  let lastErr = "Gemini non ha restituito risposta.";
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mimeType, data: buffer.toString("base64") } },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      lastErr = `Gemini ${model} HTTP ${res.status}`;
+      continue;
+    }
+
+    const json = (await res.json()) as any;
+    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const cleaned = String(text).replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+    if (!cleaned) continue;
+
+    const raw = JSON.parse(cleaned) as Partial<ParsedSlip>;
+    return {
+      isPaymentSlip: Boolean(raw.isPaymentSlip),
+      dateIso: normalizeSlipDateIso(raw.dateIso),
+      amountThb: round2(Number(raw.amountThb) || 0),
+      bankName: String(raw.bankName || "").trim(),
+      senderAccountLast4: String(raw.senderAccountLast4 || "").replace(/\D/g, "").slice(-4),
+      senderName: String(raw.senderName || "").trim(),
+      recipientName: String(raw.recipientName || "").trim(),
+      referenceId: String(raw.referenceId || "").trim(),
+      memo: String(raw.memo || "").trim(),
+      suggestedDescription: String(raw.suggestedDescription || "").trim(),
+    };
+  }
+
+  throw new Error(lastErr);
+}
+
+async function checkDuplicate(
+  sb: ReturnType<typeof getSupabase>,
+  draft: Pick<SlipDraft, "branch" | "dateIso" | "amountThb" | "referenceId">
+): Promise<string> {
+  const period = draft.dateIso.slice(0, 7);
+  if (draft.branch === "village") {
+    const { data } = await sb
+      .from("acc_village_costs")
+      .select("id, entry_date, amount, description, notes")
+      .eq("period", period);
+    const rows = Array.isArray(data) ? data : [];
+    const byRef = draft.referenceId
+      ? rows.find(
+          (r) =>
+            String(r.notes || "").includes(draft.referenceId) ||
+            String(r.id || "").includes(draft.referenceId.slice(-10))
+        )
+      : null;
+    if (byRef) return `⚠️ POSSIBILE DOPPIONE: stesso riferimento già salvato (${byRef.description} — ${fmtThb(Number(byRef.amount))}).`;
+    const byAmt = rows.find(
+      (r) =>
+        String(r.entry_date).slice(0, 10) === draft.dateIso &&
+        Math.abs(Number(r.amount) - draft.amountThb) < 0.05
+    );
+    if (byAmt) return `⚠️ POSSIBILE DOPPIONE: stessa data e importo già presenti (${byAmt.description}).`;
+    return "";
+  }
+
+  const { data } = await sb
+    .from("acc_pizza_months")
+    .select("costs")
+    .eq("period", period)
+    .maybeSingle();
+  const costs = Array.isArray(data?.costs) ? (data.costs as Array<Record<string, unknown>>) : [];
+  const byRef = draft.referenceId
+    ? costs.find((c) => String(c.note || "").includes(draft.referenceId))
+    : null;
+  if (byRef) return `⚠️ POSSIBILE DOPPIONE: stesso riferimento già in Pizza (${String(byRef.description || "")}).`;
+  const byAmt = costs.find(
+    (c) =>
+      String(c.date || "").slice(0, 10) === draft.dateIso &&
+      Math.abs(Number(c.amount || 0) - draft.amountThb) < 0.05
+  );
+  if (byAmt) return `⚠️ POSSIBILE DOPPIONE: stessa data e importo già in Pizza (${String(byAmt.description || "")}).`;
+  return "";
+}
+
+function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record<string, unknown> } {
+  const isVillage = draft.branch === "village";
+  const header = isVillage
+    ? "🏝️ <b>NUOVA SPESA — FLOWER POWER VILLAGE</b>"
+    : "🍕 <b>NUOVA SPESA — FLOWER POWER PIZZA</b>";
+
+  const lines = [
+    header,
+    "",
+    `📅 Data: <b>${escHtml(draft.dateIso)}</b>`,
+    `💰 Importo: <b>${escHtml(fmtThb(draft.amountThb))}</b>`,
+    isVillage
+      ? `🏷️ Codice: <b>${escHtml(draft.villageCode)}</b>`
+      : `💳 Metodo: <b>${escHtml(draft.pizzaMethod)}</b>`,
+    `📝 Descrizione: <b>${escHtml(isVillage ? draft.villageDescription : draft.pizzaDescription)}</b>`,
+  ];
+
+  if (draft.recipientName) lines.push(`👤 Beneficiario: ${escHtml(draft.recipientName)}`);
+  if (draft.bankName) {
+    lines.push(`🏦 Banca: ${escHtml(draft.bankName)}${draft.senderAccountLast4 ? ` (••${escHtml(draft.senderAccountLast4)})` : ""}`);
+  }
+  if (draft.referenceId) lines.push(`🔖 Rif.: <code>${escHtml(draft.referenceId)}</code>`);
+  if (draft.matchedRule) lines.push(`🤖 Riconoscimento: <i>${escHtml(draft.matchedRule)}</i>`);
+  if (draft.duplicateWarning) {
+    lines.push("");
+    lines.push(escHtml(draft.duplicateWarning));
+  }
+
+  const id = draft.id;
+  const rows: Array<Array<{ text: string; callback_data: string }>> = [
+    [
+      { text: "✅ Conferma e Salva", callback_data: `sl:ok:${id}` },
+      { text: "❌ Annulla", callback_data: `sl:no:${id}` },
+    ],
+    [
+      {
+        text: isVillage ? "🔀 Sposta su 🍕 Pizza" : "🔀 Sposta su 🏝️ Village",
+        callback_data: `sl:br:${id}`,
+      },
+    ],
+  ];
+
+  if (isVillage) {
+    rows.push([
+      { text: draft.villageCode === "ORDINARY" ? "• ORDINARY" : "ORDINARY", callback_data: `sl:vc:${id}:ORDINARY` },
+      { text: draft.villageCode === "MAINT-FP" ? "• MAINT-FP" : "MAINT-FP", callback_data: `sl:vc:${id}:MAINT-FP` },
+      { text: draft.villageCode === "DEV-FP" ? "• DEV-FP" : "DEV-FP", callback_data: `sl:vc:${id}:DEV-FP` },
+      { text: draft.villageCode === "ENERGY-FP" ? "• ENERGY" : "ENERGY", callback_data: `sl:vc:${id}:ENERGY-FP` },
+    ]);
+    rows.push([
+      { text: draft.villageCode === "COSTS-JV" ? "• JV" : "JV", callback_data: `sl:vc:${id}:COSTS-JV` },
+      { text: draft.villageCode === "COSTS-SPA" ? "• SPA" : "SPA", callback_data: `sl:vc:${id}:COSTS-SPA` },
+      { text: draft.villageCode === "TRSFR-OUT-WEE" ? "• WEE OUT" : "WEE OUT", callback_data: `sl:vc:${id}:TRSFR-OUT-WEE` },
+      { text: draft.villageCode === "TRSFR-OUT-SPA" ? "• SPA OUT" : "SPA OUT", callback_data: `sl:vc:${id}:TRSFR-OUT-SPA` },
+    ]);
+  } else {
+    rows.push([
+      { text: draft.pizzaDescription === "Makro Invoice" ? "• 🧾 Makro Inv" : "🧾 Makro Inv", callback_data: `sl:pp:${id}:MI` },
+      { text: draft.pizzaDescription === "Makro" ? "• 📦 Makro" : "📦 Makro", callback_data: `sl:pp:${id}:MK` },
+      { text: draft.pizzaDescription === "Zaino" ? "• 🇮🇹 Zaino" : "🇮🇹 Zaino", callback_data: `sl:pp:${id}:ZN` },
+    ]);
+    rows.push([
+      { text: draft.pizzaMethod === "RED" ? "• RED" : "RED", callback_data: `sl:pm:${id}:RED` },
+      { text: draft.pizzaMethod === "BANK KIT" ? "• KIT" : "KIT", callback_data: `sl:pm:${id}:BANK KIT` },
+      { text: draft.pizzaMethod === "BANK BSS" ? "• BSS" : "BSS", callback_data: `sl:pm:${id}:BANK BSS` },
+      { text: draft.pizzaMethod === "SIMO" ? "• SIMO" : "SIMO", callback_data: `sl:pm:${id}:SIMO` },
+      { text: draft.pizzaMethod === "PON" ? "• PON" : "PON", callback_data: `sl:pm:${id}:PON` },
+    ]);
+  }
+
+  return {
+    text: lines.join("\n"),
+    reply_markup: { inline_keyboard: rows },
+  };
+}
+
+async function saveDraft(sb: ReturnType<typeof getSupabase>, draft: SlipDraft) {
+  const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  try {
+    await sb
+      .from("acc_village_history")
+      .delete()
+      .eq("dataset", "tg_slip_draft")
+      .lt("updated_at", cutoffIso);
+  } catch {
+    // Best-effort cleanup of abandoned drafts older than 48h
+  }
+
+  await sb.from("acc_village_history").upsert(
+    {
+      id: `tg_slip_draft_${draft.id}`,
+      dataset: "tg_slip_draft",
+      season: "draft",
+      period: draft.dateIso.slice(0, 7),
+      payload: draft,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+}
+
+async function loadDraft(sb: ReturnType<typeof getSupabase>, id: string): Promise<SlipDraft | null> {
+  const { data } = await sb
+    .from("acc_village_history")
+    .select("payload")
+    .eq("id", `tg_slip_draft_${id}`)
+    .maybeSingle();
+  return (data?.payload as SlipDraft) || null;
+}
+
+async function deleteDraft(sb: ReturnType<typeof getSupabase>, id: string) {
+  await sb.from("acc_village_history").delete().eq("id", `tg_slip_draft_${id}`);
+}
+
+async function commitPizzaSlipWithSheetSync(
+  sb: ReturnType<typeof getSupabase>,
+  draft: SlipDraft,
+  sheetUrl: string,
+  sheetSecret: string
+): Promise<{ sheetSynced: boolean }> {
+  const period = draft.dateIso.slice(0, 7);
+  const year = Number.parseInt(period.slice(0, 4), 10);
+  const month = Number.parseInt(period.slice(5, 7), 10);
+
+  let sheetSynced = false;
+  let existingRow: Record<string, any> | null = null;
+
+  const { data: localData } = await sb
+    .from("acc_pizza_months")
+    .select("*")
+    .eq("period", period)
+    .maybeSingle();
+  existingRow = (localData as Record<string, any>) || null;
+
+  let costs: Array<Record<string, unknown>> = Array.isArray(existingRow?.costs)
+    ? [...existingRow.costs]
+    : [];
+
+  // Pull fresh month from Google Sheet first so manager's latest entries are never overwritten
+  let remoteMonth: Record<string, any> | null = null;
+  if (sheetUrl && sheetSecret) {
+    try {
+      const pullUrl = `${sheetUrl}?action=pull_month&year=${year}&month=${month}&secret=${encodeURIComponent(sheetSecret)}`;
+      const pullRes = await fetch(pullUrl, { method: "GET" });
+      if (pullRes.ok) {
+        const pullJson = (await pullRes.json()) as any;
+        if (pullJson?.ok && pullJson?.month) {
+          remoteMonth = pullJson.month as Record<string, any>;
+          if (Array.isArray(remoteMonth.costs)) {
+            costs = [...remoteMonth.costs];
+          }
+        }
+      }
+    } catch {
+      // Fall back to Supabase copy
+    }
+  }
+
+  const safeRef = draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
+  const newCost = {
+    id: `tgslip-${safeRef}`,
+    date: draft.dateIso,
+    description: draft.pizzaDescription,
+    amount: draft.amountThb,
+    method: draft.pizzaMethod,
+    source: "telegram",
+    note: draft.referenceId ? `Ref: ${draft.referenceId}` : `Slip ${draft.bankName}`.trim(),
+  };
+
+  if (!costs.some((c) => c.id === newCost.id)) {
+    costs.push(newCost);
+  }
+  costs.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+
+  const dailyHotSpring = remoteMonth?.dailyHotSpring || existingRow?.daily_hotspring || {};
+  const lineman = remoteMonth?.lineman || existingRow?.lineman || { gross: 0, commission: 0, net: 0 };
+  const shopee = remoteMonth?.shopee || existingRow?.shopee || { gross: 0, commission: 0, net: 0 };
+  const salaries = remoteMonth?.salaries || existingRow?.salaries || [];
+  const notes = remoteMonth?.historical?.notes ?? existingRow?.notes ?? "";
+
+  await sb.from("acc_pizza_months").upsert(
+    {
+      period,
+      year,
+      month,
+      costs,
+      daily_hotspring: dailyHotSpring,
+      lineman,
+      shopee,
+      salaries,
+      notes,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "period" }
+  );
+
+  if (sheetUrl && sheetSecret) {
+    try {
+      const pushRes = await fetch(sheetUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "push_month",
+          secret: sheetSecret,
+          record: {
+            year,
+            month,
+            period,
+            costs,
+            dailyHotSpring,
+            lineman,
+            shopee,
+            salaries,
+            notes,
+          },
+        }),
+      });
+      const pushJson = (await pushRes.json().catch(() => null)) as any;
+      sheetSynced = Boolean(pushRes.ok && pushJson?.ok !== false);
+    } catch {
+      sheetSynced = false;
+    }
+  }
+
+  return { sheetSynced };
+}
+
+export async function handleAccountingSlipWebhook(req: VercelRequest, res: VercelResponse) {
+  if (req.method === "GET" || req.method === "HEAD") {
+    return res.status(200).json({ ok: true, service: "accounting-slip-webhook" });
+  }
+  if (req.method !== "POST") {
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+
+  const cfg = getConfig();
+  if (!cfg.botToken) {
+    return res.status(200).json({ ok: false, skipped: "ACCOUNTING_TG_BOT_TOKEN non configurato" });
+  }
+
+  if (cfg.webhookSecret) {
+    const headerSecret = String(req.headers["x-telegram-bot-api-secret-token"] || "");
+    if (headerSecret !== cfg.webhookSecret) {
+      return res.status(401).json({ ok: false, error: "Webhook secret non valido." });
+    }
+  }
+
+  const update = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) || {};
+
+  try {
+    // 1. Callback query (confirmation / edit buttons)
+    if (update.callback_query) {
+      const cb = update.callback_query;
+      const fromId = String(cb?.from?.id || "");
+      const dataStr = String(cb?.data || "");
+      const cbId = String(cb?.id || "");
+
+      if (cfg.allowedUsers.length > 0 && !cfg.allowedUsers.includes(fromId)) {
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: "Utente non autorizzato.",
+          show_alert: true,
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (!dataStr.startsWith("sl:")) {
+        return res.status(200).json({ ok: true });
+      }
+
+      const parts = dataStr.split(":");
+      const action = parts[1];
+      const draftId = parts[2];
+      const value = parts.slice(3).join(":");
+      const sb = getSupabase();
+
+      const draft = await loadDraft(sb, draftId);
+      if (!draft) {
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: "Bozza scaduta o già salvata.",
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === "no") {
+        await deleteDraft(sb, draftId);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: "Annullato.",
+        });
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: draft.chatId,
+          message_id: draft.messageId,
+          text: "❌ <b>Spesa annullata</b> (non salvata in contabilità).",
+          parse_mode: "HTML",
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === "br") {
+        draft.branch = draft.branch === "village" ? "pizza" : "village";
+        draft.duplicateWarning = await checkDuplicate(sb, draft);
+        await saveDraft(sb, draft);
+        const card = renderDraftCard(draft);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: `Spostata su ${draft.branch === "village" ? "Village" : "Pizza"}`,
+        });
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: draft.chatId,
+          message_id: draft.messageId,
+          text: card.text,
+          parse_mode: "HTML",
+          reply_markup: card.reply_markup,
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === "vc" && (VILLAGE_CODES as readonly string[]).includes(value)) {
+        draft.villageCode = value as VillageCode;
+        draft.matchedRule = `Codice scelto: ${value}`;
+        await saveDraft(sb, draft);
+        const card = renderDraftCard(draft);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: `Codice: ${value}`,
+        });
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: draft.chatId,
+          message_id: draft.messageId,
+          text: card.text,
+          parse_mode: "HTML",
+          reply_markup: card.reply_markup,
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === "pm" && (PIZZA_METHODS as readonly string[]).includes(value)) {
+        draft.pizzaMethod = value as PizzaMethod;
+        draft.matchedRule = `Metodo scelto: ${value}`;
+        await saveDraft(sb, draft);
+        const card = renderDraftCard(draft);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: `Metodo: ${value}`,
+        });
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: draft.chatId,
+          message_id: draft.messageId,
+          text: card.text,
+          parse_mode: "HTML",
+          reply_markup: card.reply_markup,
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === "pp") {
+        draft.pizzaDescription =
+          value === "MI" ? "Makro Invoice" : value === "MK" ? "Makro" : value === "ZN" ? "Zaino" : draft.pizzaDescription;
+        draft.matchedRule = `Preset: ${draft.pizzaDescription}`;
+        await saveDraft(sb, draft);
+        const card = renderDraftCard(draft);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: `Descrizione: ${draft.pizzaDescription}`,
+        });
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: draft.chatId,
+          message_id: draft.messageId,
+          text: card.text,
+          parse_mode: "HTML",
+          reply_markup: card.reply_markup,
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (action === "ok") {
+        if (draft.branch === "village") {
+          const safeRef = draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
+          const { error } = await sb.from("acc_village_costs").upsert(
+            {
+              id: `slip-${safeRef}`,
+              season: getSeasonForDate(draft.dateIso),
+              period: draft.dateIso.slice(0, 7),
+              entry_date: draft.dateIso,
+              code: draft.villageCode,
+              description: draft.villageDescription,
+              amount: draft.amountThb,
+              quantity: null,
+              partner_tag: VILLAGE_PARTNER_TAG[draft.villageCode] || null,
+              source: "telegram_slip",
+              notes: [draft.referenceId ? `Ref: ${draft.referenceId}` : "", draft.recipientName]
+                .filter(Boolean)
+                .join(" | "),
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "id" }
+          );
+          if (error) throw new Error(error.message);
+
+          await deleteDraft(sb, draftId);
+          await tgCall(cfg.botToken, "answerCallbackQuery", {
+            callback_query_id: cbId,
+            text: "Salvato in Accounting Village!",
+          });
+          await tgCall(cfg.botToken, "editMessageText", {
+            chat_id: draft.chatId,
+            message_id: draft.messageId,
+            text: `✅ <b>Salvato in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
+            parse_mode: "HTML",
+          });
+          return res.status(200).json({ ok: true });
+        }
+
+        const { sheetSynced } = await commitPizzaSlipWithSheetSync(
+          sb,
+          draft,
+          cfg.sheetUrl,
+          cfg.sheetSecret
+        );
+        await deleteDraft(sb, draftId);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: "Salvato in Accounting Pizza!",
+        });
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: draft.chatId,
+          message_id: draft.messageId,
+          text: `✅ <b>Salvato in Accounting Pizza</b> (${sheetSynced ? "Supabase + Google Sheet" : "Supabase"})\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n💳 ${escHtml(draft.pizzaMethod)} — ${escHtml(draft.pizzaDescription)}`,
+          parse_mode: "HTML",
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      return res.status(200).json({ ok: true });
+    }
+
+    // 2. Incoming message
+    const msg = update.message;
+    if (!msg || !msg.chat) return res.status(200).json({ ok: true });
+
+    const chatIdStr = String(msg.chat.id);
+    if (chatIdStr !== cfg.chatId) {
+      return res.status(200).json({ ok: true });
+    }
+
+    const fromId = String(msg?.from?.id || "");
+    if (cfg.allowedUsers.length > 0 && !cfg.allowedUsers.includes(fromId)) {
+      return res.status(200).json({ ok: true });
+    }
+
+    const threadId = msg.message_thread_id ?? null;
+    const textCmd = String(msg.text || "").trim().toLowerCase();
+
+    if (textCmd.startsWith("/topicid")) {
+      const detected = resolveBranchFromThread(threadId, cfg.villageThreadId, cfg.pizzaThreadId);
+      const label =
+        detected === "village"
+          ? "🏝️ Flower Power Village"
+          : detected === "pizza"
+          ? "🍕 Flower Power Pizza"
+          : "Non assegnato";
+      await tgCall(cfg.botToken, "sendMessage", {
+        chat_id: chatIdStr,
+        ...(threadId ? { message_thread_id: threadId } : {}),
+        reply_to_message_id: msg.message_id,
+        parse_mode: "HTML",
+        text: `📍 <b>Chat ID:</b> <code>${escHtml(chatIdStr)}</code>\n🧵 <b>Topic Thread ID:</b> <code>${escHtml(threadId ?? "general")}</code>\n🔀 <b>Destinazione:</b> ${label}`,
+      });
+      return res.status(200).json({ ok: true });
+    }
+
+    if (textCmd.startsWith("/accounting")) {
+      await tgCall(cfg.botToken, "sendMessage", {
+        chat_id: chatIdStr,
+        ...(threadId ? { message_thread_id: threadId } : {}),
+        text: "📊 Apri l'App Contabilità Unificata (Village + Pizza):",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "📱 Apri FP Accounting", url: "https://flowerpowervillage.com/fp-accounting" }],
+          ],
+        },
+      });
+      return res.status(200).json({ ok: true });
+    }
+
+    // Check for photo or image document
+    let fileId = "";
+    if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+      fileId = String(msg.photo[msg.photo.length - 1].file_id || "");
+    } else if (msg.document && String(msg.document.mime_type || "").startsWith("image/")) {
+      fileId = String(msg.document.file_id || "");
+    }
+
+    if (!fileId) return res.status(200).json({ ok: true });
+
+    const branch = resolveBranchFromThread(threadId, cfg.villageThreadId, cfg.pizzaThreadId);
+    if (!branch) return res.status(200).json({ ok: true });
+
+    if (!cfg.geminiKey) {
+      await tgCall(cfg.botToken, "sendMessage", {
+        chat_id: chatIdStr,
+        ...(threadId ? { message_thread_id: threadId } : {}),
+        reply_to_message_id: msg.message_id,
+        text: "⚠️ GEMINI_API_KEY non configurata su Vercel.",
+      });
+      return res.status(200).json({ ok: true });
+    }
+
+    const statusMsg = await tgCall(cfg.botToken, "sendMessage", {
+      chat_id: chatIdStr,
+      ...(threadId ? { message_thread_id: threadId } : {}),
+      reply_to_message_id: msg.message_id,
+      text: "🔍 Lettura ricevuta bancaria con AI...",
+    });
+    const statusMsgId = statusMsg?.result?.message_id;
+
+    const { buffer, mimeType } = await downloadTelegramFile(cfg.botToken, fileId);
+    const parsed = await parseSlipWithGemini(cfg.geminiKey, buffer, mimeType);
+
+    if (!parsed.isPaymentSlip || parsed.amountThb <= 0) {
+      // Ignore normal photos quietly (delete temp status message)
+      if (statusMsgId) {
+        await tgCall(cfg.botToken, "deleteMessage", { chat_id: chatIdStr, message_id: statusMsgId });
+      }
+      return res.status(200).json({ ok: true, ignored: "not_a_slip" });
+    }
+
+    const sb = getSupabase();
+    const caption = String(msg.caption || "").trim();
+    const season = getSeasonForDate(parsed.dateIso);
+
+    let suppliers: KbankSupplierRow[] = [];
+    try {
+      const { data: cfgRow } = await sb
+        .from("acc_village_config")
+        .select("kbank_suppliers")
+        .eq("season", season)
+        .maybeSingle();
+      if (Array.isArray(cfgRow?.kbank_suppliers)) {
+        suppliers = cfgRow.kbank_suppliers as KbankSupplierRow[];
+      }
+    } catch {
+      suppliers = [];
+    }
+
+    const vClass = classifyVillageSlip(parsed, caption, suppliers);
+    const pClass = classifyPizzaSlip(parsed, caption);
+
+    const draftId = crypto.randomBytes(5).toString("hex");
+    const draft: SlipDraft = {
+      id: draftId,
+      chatId: chatIdStr,
+      threadId,
+      messageId: statusMsgId || msg.message_id,
+      branch,
+      dateIso: parsed.dateIso,
+      amountThb: parsed.amountThb,
+      bankName: parsed.bankName,
+      senderAccountLast4: parsed.senderAccountLast4,
+      senderName: parsed.senderName,
+      recipientName: parsed.recipientName,
+      referenceId: parsed.referenceId,
+      memo: parsed.memo,
+      caption,
+      villageCode: vClass.code,
+      villageDescription: vClass.description,
+      pizzaMethod: pClass.method,
+      pizzaDescription: pClass.description,
+      matchedRule: branch === "village" ? vClass.matchedRule : pClass.matchedRule,
+      duplicateWarning: "",
+      createdAt: new Date().toISOString(),
+    };
+
+    draft.duplicateWarning = await checkDuplicate(sb, draft);
+    await saveDraft(sb, draft);
+
+    const card = renderDraftCard(draft);
+    if (statusMsgId) {
+      await tgCall(cfg.botToken, "editMessageText", {
+        chat_id: chatIdStr,
+        message_id: statusMsgId,
+        text: card.text,
+        parse_mode: "HTML",
+        reply_markup: card.reply_markup,
+      });
+    } else {
+      await tgCall(cfg.botToken, "sendMessage", {
+        chat_id: chatIdStr,
+        ...(threadId ? { message_thread_id: threadId } : {}),
+        reply_to_message_id: msg.message_id,
+        text: card.text,
+        parse_mode: "HTML",
+        reply_markup: card.reply_markup,
+      });
+    }
+
+    return res.status(200).json({ ok: true, draftId });
+  } catch (err) {
+    console.error("[accounting-slip-webhook]", err instanceof Error ? err.message : String(err));
+    return res.status(200).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+export async function handleAccountingSlipWebhookSetup(req: VercelRequest, res: VercelResponse) {
+  const cfg = getConfig();
+  const authHeader = String(req.headers.authorization || "");
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const querySecret = String(req.query?.secret || "").trim();
+  const provided = bearer || querySecret;
+  const expected = cfg.webhookSecret || (process.env.CRON_SECRET || "").trim();
+
+  if (!expected || provided !== expected) {
+    return res.status(401).json({ ok: false, error: "Autorizzazione non valida." });
+  }
+  if (!cfg.botToken) {
+    return res.status(400).json({ ok: false, error: "ACCOUNTING_TG_BOT_TOKEN mancante su Vercel." });
+  }
+
+  const targetUrl = String(req.query?.url || DEFAULT_WEBHOOK_URL).trim();
+  const setRes = await tgCall(cfg.botToken, "setWebhook", {
+    url: targetUrl,
+    ...(cfg.webhookSecret ? { secret_token: cfg.webhookSecret } : {}),
+    allowed_updates: ["message", "callback_query"],
+  });
+  const info = await tgCall(cfg.botToken, "getWebhookInfo", {});
+
+  return res.status(200).json({
+    ok: Boolean(setRes.ok),
+    webhookUrl: targetUrl,
+    chatId: cfg.chatId,
+    villageThreadId: cfg.villageThreadId,
+    pizzaThreadId: cfg.pizzaThreadId || "(tutti gli altri topic del supergruppo)",
+    pendingUpdates: info?.result?.pending_update_count ?? 0,
+    lastError: info?.result?.last_error_message || null,
+  });
+}

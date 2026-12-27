@@ -1840,7 +1840,7 @@ async function buildVillageAccountingPayload(
     salaries,
     savedInvoices,
     devInvestments,
-    history,
+    rawHistory,
   ] = await Promise.all([
     getVillageSeasonConfig(season),
     listVillageBookings(season),
@@ -1854,6 +1854,8 @@ async function buildVillageAccountingPayload(
     listVillageDevInvestments(),
     listVillageHistory(),
   ]);
+
+  const history = rawHistory.filter((h) => h.dataset !== "tg_slip_draft");
 
   const allEnergyByPeriod = new Map<string, VillageEnergyMetersReading>();
   for (const r of prevSeasonEnergy) allEnergyByPeriod.set(r.period, r);
