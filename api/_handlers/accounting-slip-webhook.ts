@@ -270,7 +270,7 @@ export function classifyPizzaSlip(
   }
 
   let description = caption.trim() || parsed.suggestedDescription || parsed.recipientName || "Bank Transfer";
-  let matchedRule = `Metodo: ${method}`;
+  let matchedRule = `Method: ${method}`;
 
   if (/\b(MAKRO|MACRO|MARKRO)\s+INVOICE\b/i.test(combinedUpper)) {
     description = "Makro Invoice";
@@ -434,51 +434,106 @@ async function parseSlipWithGemini(
   throw new Error(`Gemini OCR fallito (${errors.join(", ")})`);
 }
 
-async function checkDuplicate(
+interface DuplicateCheckResult {
+  kind: "none" | "exact" | "possible";
+  warning: string;
+  existingBranch?: SlipBranch;
+  existingDate?: string;
+  existingDesc?: string;
+  existingAmount?: number;
+}
+
+async function checkDuplicateDetailed(
   sb: ReturnType<typeof getSupabase>,
   draft: Pick<SlipDraft, "branch" | "dateIso" | "amountThb" | "referenceId">
-): Promise<string> {
+): Promise<DuplicateCheckResult> {
   const period = draft.dateIso.slice(0, 7);
-  if (draft.branch === "village") {
-    const { data } = await sb
-      .from("acc_village_costs")
-      .select("id, entry_date, amount, description, notes")
-      .eq("period", period);
-    const rows = Array.isArray(data) ? data : [];
-    const byRef = draft.referenceId
-      ? rows.find(
-          (r) =>
-            String(r.notes || "").includes(draft.referenceId) ||
-            String(r.id || "").includes(draft.referenceId.slice(-10))
-        )
-      : null;
-    if (byRef) return `⚠️ POSSIBILE DOPPIONE: stesso riferimento già salvato (${byRef.description} — ${fmtThb(Number(byRef.amount))}).`;
-    const byAmt = rows.find(
-      (r) =>
-        String(r.entry_date).slice(0, 10) === draft.dateIso &&
-        Math.abs(Number(r.amount) - draft.amountThb) < 0.05
-    );
-    if (byAmt) return `⚠️ POSSIBILE DOPPIONE: stessa data e importo già presenti (${byAmt.description}).`;
-    return "";
-  }
+  const refClean = draft.referenceId.trim();
 
-  const { data } = await sb
+  // Check exact reference ID across BOTH branches first (same bank receipt can NEVER be saved twice!)
+  const { data: vRowsData } = await sb
+    .from("acc_village_costs")
+    .select("id, entry_date, amount, description, notes")
+    .eq("period", period);
+  const vRows = Array.isArray(vRowsData) ? vRowsData : [];
+
+  const { data: pRowData } = await sb
     .from("acc_pizza_months")
     .select("costs")
     .eq("period", period)
     .maybeSingle();
-  const costs = Array.isArray(data?.costs) ? (data.costs as Array<Record<string, unknown>>) : [];
-  const byRef = draft.referenceId
-    ? costs.find((c) => String(c.note || "").includes(draft.referenceId))
-    : null;
-  if (byRef) return `⚠️ POSSIBILE DOPPIONE: stesso riferimento già in Pizza (${String(byRef.description || "")}).`;
-  const byAmt = costs.find(
+  const pCosts = Array.isArray(pRowData?.costs) ? (pRowData.costs as Array<Record<string, unknown>>) : [];
+
+  if (refClean) {
+    const vExact = vRows.find(
+      (r) =>
+        String(r.notes || "").includes(refClean) ||
+        String(r.id || "").includes(refClean.slice(-12))
+    );
+    if (vExact) {
+      return {
+        kind: "exact",
+        warning: `⛔ DUPLICATE RECEIPT: same reference already saved in Village (${vExact.description} — ${fmtThb(Number(vExact.amount))}).`,
+        existingBranch: "village",
+        existingDate: String(vExact.entry_date).slice(0, 10),
+        existingDesc: String(vExact.description || ""),
+        existingAmount: Number(vExact.amount || 0),
+      };
+    }
+
+    const pExact = pCosts.find(
+      (c) =>
+        String(c.note || "").includes(refClean) ||
+        String(c.id || "").includes(refClean.slice(-12))
+    );
+    if (pExact) {
+      return {
+        kind: "exact",
+        warning: `⛔ DUPLICATE RECEIPT: same reference already saved in Pizza (${String(pExact.description || "")} — ${fmtThb(Number(pExact.amount || 0))}).`,
+        existingBranch: "pizza",
+        existingDate: String(pExact.date || "").slice(0, 10),
+        existingDesc: String(pExact.description || ""),
+        existingAmount: Number(pExact.amount || 0),
+      };
+    }
+  }
+
+  // Soft check (same date + same amount inside target branch)
+  if (draft.branch === "village") {
+    const byAmt = vRows.find(
+      (r) =>
+        String(r.entry_date).slice(0, 10) === draft.dateIso &&
+        Math.abs(Number(r.amount) - draft.amountThb) < 0.05
+    );
+    if (byAmt) {
+      return {
+        kind: "possible",
+        warning: `⚠️ POSSIBLE DUPLICATE: same date and amount already exist (${byAmt.description}).`,
+      };
+    }
+    return { kind: "none", warning: "" };
+  }
+
+  const byAmt = pCosts.find(
     (c) =>
       String(c.date || "").slice(0, 10) === draft.dateIso &&
       Math.abs(Number(c.amount || 0) - draft.amountThb) < 0.05
   );
-  if (byAmt) return `⚠️ POSSIBILE DOPPIONE: stessa data e importo già in Pizza (${String(byAmt.description || "")}).`;
-  return "";
+  if (byAmt) {
+    return {
+      kind: "possible",
+      warning: `⚠️ POSSIBLE DUPLICATE: same date and amount already in Pizza (${String(byAmt.description || "")}).`,
+    };
+  }
+  return { kind: "none", warning: "" };
+}
+
+async function checkDuplicate(
+  sb: ReturnType<typeof getSupabase>,
+  draft: Pick<SlipDraft, "branch" | "dateIso" | "amountThb" | "referenceId">
+): Promise<string> {
+  const res = await checkDuplicateDetailed(sb, draft);
+  return res.warning;
 }
 
 type InlineBtn = {
@@ -545,26 +600,26 @@ async function editDraftCardSafe(
 function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record<string, unknown> } {
   const isVillage = draft.branch === "village";
   const header = isVillage
-    ? "🏝️ <b>NUOVA SPESA — FLOWER POWER VILLAGE</b>"
-    : "🍕 <b>NUOVA SPESA — FLOWER POWER PIZZA</b>";
+    ? "🏝️ <b>NEW EXPENSE — FLOWER POWER VILLAGE</b>"
+    : "🍕 <b>NEW EXPENSE — FLOWER POWER PIZZA</b>";
 
   const lines = [
     header,
     "",
-    `📅 Data: <b>${escHtml(draft.dateIso)}</b>`,
-    `💰 Importo: <b>${escHtml(fmtThb(draft.amountThb))}</b>`,
+    `📅 Date: <b>${escHtml(draft.dateIso)}</b>`,
+    `💰 Amount: <b>${escHtml(fmtThb(draft.amountThb))}</b>`,
     isVillage
-      ? `🏷️ Codice: <b>${escHtml(draft.villageCode)}</b>`
-      : `💳 Metodo: <b>${escHtml(draft.pizzaMethod)}</b>`,
-    `📝 Descrizione: <b>${escHtml(isVillage ? draft.villageDescription : draft.pizzaDescription)}</b>`,
+      ? `🏷️ Code: <b>${escHtml(draft.villageCode)}</b>`
+      : `💳 Method: <b>${escHtml(draft.pizzaMethod)}</b>`,
+    `📝 Description: <b>${escHtml(isVillage ? draft.villageDescription : draft.pizzaDescription)}</b>`,
   ];
 
-  if (draft.recipientName) lines.push(`👤 Beneficiario: ${escHtml(draft.recipientName)}`);
+  if (draft.recipientName) lines.push(`👤 Recipient: ${escHtml(draft.recipientName)}`);
   if (draft.bankName) {
-    lines.push(`🏦 Banca: ${escHtml(draft.bankName)}${draft.senderAccountLast4 ? ` (••${escHtml(draft.senderAccountLast4)})` : ""}`);
+    lines.push(`🏦 Bank: ${escHtml(draft.bankName)}${draft.senderAccountLast4 ? ` (••${escHtml(draft.senderAccountLast4)})` : ""}`);
   }
-  if (draft.referenceId) lines.push(`🔖 Rif.: <code>${escHtml(draft.referenceId)}</code>`);
-  if (draft.matchedRule) lines.push(`🤖 Riconoscimento: <i>${escHtml(draft.matchedRule)}</i>`);
+  if (draft.referenceId) lines.push(`🔖 Ref.: <code>${escHtml(draft.referenceId)}</code>`);
+  if (draft.matchedRule) lines.push(`🤖 Match: <i>${escHtml(draft.matchedRule)}</i>`);
   if (draft.duplicateWarning) {
     lines.push("");
     lines.push(escHtml(draft.duplicateWarning));
@@ -575,7 +630,7 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
 
   if (isVillage) {
     // Section 1: Category / Code
-    rows.push(sectionHeaderRow("1. DESCRIZIONE / CODICE"));
+    rows.push(sectionHeaderRow("1. DESCRIPTION / CODE"));
     rows.push([
       choiceBtn("ORDINARY", draft.villageCode === "ORDINARY", `sl:vc:${id}:ORDINARY`),
       choiceBtn("MAINT-FP", draft.villageCode === "MAINT-FP", `sl:vc:${id}:MAINT-FP`),
@@ -590,7 +645,7 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
     ]);
   } else {
     // Section 1: Quick Descriptions (ALL 15 real items from Accounting Pizza Mini App)
-    rows.push(sectionHeaderRow("1. DESCRIZIONE"));
+    rows.push(sectionHeaderRow("1. DESCRIPTION"));
     for (let i = 0; i < PIZZA_QUICK_ITEMS.length; i += 3) {
       const slice = PIZZA_QUICK_ITEMS.slice(i, i + 3);
       rows.push(
@@ -601,7 +656,7 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
     }
 
     // Section 2: Payment Method (2 clean rows of 3)
-    rows.push(sectionHeaderRow("2. METODO DI PAGAMENTO"));
+    rows.push(sectionHeaderRow("2. PAYMENT METHOD"));
     rows.push([
       choiceBtn("RED", draft.pizzaMethod === "RED", `sl:pm:${id}:RED`),
       choiceBtn("KIT", draft.pizzaMethod === "BANK KIT", `sl:pm:${id}:BANK KIT`),
@@ -615,14 +670,14 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
   }
 
   // Section 3: Submit / Actions
-  rows.push(sectionHeaderRow(isVillage ? "2. INVIO" : "3. INVIO"));
+  rows.push(sectionHeaderRow(isVillage ? "2. SUBMIT" : "3. SUBMIT"));
   rows.push([
-    { text: "✅ Conferma e Salva", callback_data: `sl:ok:${id}`, style: "primary" },
-    { text: "❌ Annulla", callback_data: `sl:no:${id}`, style: "danger" },
+    { text: "✅ Confirm & Save", callback_data: `sl:ok:${id}`, style: "primary" },
+    { text: "❌ Cancel", callback_data: `sl:no:${id}`, style: "danger" },
   ]);
   rows.push([
     {
-      text: isVillage ? "🔀 Sposta su 🍕 Pizza" : "🔀 Sposta su 🏝️ Village",
+      text: isVillage ? "🔀 Move to 🍕 Pizza" : "🔀 Move to 🏝️ Village",
       callback_data: `sl:br:${id}`,
     },
   ]);
@@ -699,7 +754,7 @@ async function commitPizzaSlipWithSheetSync(
   let remoteMonth: Record<string, any> | null = null;
   if (sheetUrl && sheetSecret) {
     try {
-      const pullUrl = `${sheetUrl}?action=pull_month&year=${year}&month=${month}&secret=${encodeURIComponent(sheetSecret)}`;
+      const pullUrl = `${sheetUrl}?action=pull_month&period=${encodeURIComponent(period)}&secret=${encodeURIComponent(sheetSecret)}`;
       const pullRes = await fetch(pullUrl, { method: "GET" });
       if (pullRes.ok) {
         const pullJson = (await pullRes.json()) as any;
@@ -731,19 +786,19 @@ async function commitPizzaSlipWithSheetSync(
   }
   costs.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
 
-  const dailyHotSpring = remoteMonth?.dailyHotSpring || existingRow?.daily_hotspring || {};
+  const dailyHotSpring = remoteMonth?.dailyHotSpring || existingRow?.daily_hot_spring || {};
   const lineman = remoteMonth?.lineman || existingRow?.lineman || { gross: 0, commission: 0, net: 0 };
   const shopee = remoteMonth?.shopee || existingRow?.shopee || { gross: 0, commission: 0, net: 0 };
   const salaries = remoteMonth?.salaries || existingRow?.salaries || [];
   const notes = remoteMonth?.historical?.notes ?? existingRow?.notes ?? "";
 
-  await sb.from("acc_pizza_months").upsert(
+  const { error: upsertErr } = await sb.from("acc_pizza_months").upsert(
     {
       period,
       year,
       month,
       costs,
-      daily_hotspring: dailyHotSpring,
+      daily_hot_spring: dailyHotSpring,
       lineman,
       shopee,
       salaries,
@@ -752,6 +807,9 @@ async function commitPizzaSlipWithSheetSync(
     },
     { onConflict: "period" }
   );
+  if (upsertErr) {
+    throw new Error(`Supabase acc_pizza_months upsert fallito: ${upsertErr.message}`);
+  }
 
   if (sheetUrl && sheetSecret) {
     try {
@@ -817,7 +875,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       if (cfg.allowedUsers.length > 0 && !cfg.allowedUsers.includes(fromId)) {
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: "Utente non autorizzato.",
+          text: "User not authorized.",
           show_alert: true,
         });
         return res.status(200).json({ ok: true });
@@ -842,7 +900,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       if (!draft) {
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: "Bozza scaduta o già salvata.",
+          text: "Draft expired or already saved.",
         });
         return res.status(200).json({ ok: true });
       }
@@ -851,12 +909,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         await deleteDraft(sb, draftId);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: "Annullato.",
+          text: "Cancelled.",
         });
         await tgCall(cfg.botToken, "editMessageText", {
           chat_id: draft.chatId,
           message_id: draft.messageId,
-          text: "❌ <b>Spesa annullata</b> (non salvata in contabilità).",
+          text: "❌ <b>Expense cancelled</b> (not saved to accounting).",
           parse_mode: "HTML",
         });
         return res.status(200).json({ ok: true });
@@ -869,7 +927,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: `Spostata su ${draft.branch === "village" ? "Village" : "Pizza"}`,
+          text: `Moved to ${draft.branch === "village" ? "Village" : "Pizza"}`,
         });
         await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
@@ -877,12 +935,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
       if (action === "vc" && (VILLAGE_CODES as readonly string[]).includes(value)) {
         draft.villageCode = value as VillageCode;
-        draft.matchedRule = `Codice scelto: ${value}`;
+        draft.matchedRule = `Selected code: ${value}`;
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: `Codice: ${value}`,
+          text: `Code: ${value}`,
         });
         await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
@@ -890,12 +948,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
       if (action === "pm" && (PIZZA_METHODS as readonly string[]).includes(value)) {
         draft.pizzaMethod = value as PizzaMethod;
-        draft.matchedRule = `Metodo scelto: ${value}`;
+        draft.matchedRule = `Selected method: ${value}`;
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: `Metodo: ${value}`,
+          text: `Method: ${value}`,
         });
         await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
@@ -905,12 +963,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         const idx = Number.parseInt(value, 10);
         if (Number.isFinite(idx) && idx >= 0 && idx < PIZZA_QUICK_ITEMS.length) {
           draft.pizzaDescription = PIZZA_QUICK_ITEMS[idx];
-          draft.matchedRule = `Descrizione scelta: ${draft.pizzaDescription}`;
+          draft.matchedRule = `Selected description: ${draft.pizzaDescription}`;
           await saveDraft(sb, draft);
           const card = renderDraftCard(draft);
           await tgCall(cfg.botToken, "answerCallbackQuery", {
             callback_query_id: cbId,
-            text: `Descrizione: ${draft.pizzaDescription}`,
+            text: `Description: ${draft.pizzaDescription}`,
           });
           await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         }
@@ -958,12 +1016,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           await deleteDraft(sb, draftId);
           await tgCall(cfg.botToken, "answerCallbackQuery", {
             callback_query_id: cbId,
-            text: "Salvato in Accounting Village!",
+            text: "Saved to Accounting Village!",
           });
           await tgCall(cfg.botToken, "editMessageText", {
             chat_id: draft.chatId,
             message_id: draft.messageId,
-            text: `✅ <b>Salvato in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
+            text: `✅ <b>Saved to Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
             parse_mode: "HTML",
           });
           return res.status(200).json({ ok: true });
@@ -978,12 +1036,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         await deleteDraft(sb, draftId);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: "Salvato in Accounting Pizza!",
+          text: "Saved to Accounting Pizza!",
         });
         await tgCall(cfg.botToken, "editMessageText", {
           chat_id: draft.chatId,
           message_id: draft.messageId,
-          text: `✅ <b>Salvato in Accounting Pizza</b> (${sheetSynced ? "Supabase + Google Sheet" : "Supabase"})\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n💳 ${escHtml(draft.pizzaMethod)} — ${escHtml(draft.pizzaDescription)}`,
+          text: `✅ <b>Saved to Accounting Pizza</b> (${sheetSynced ? "Supabase + Google Sheet" : "Supabase"})\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n💳 ${escHtml(draft.pizzaMethod)} — ${escHtml(draft.pizzaDescription)}`,
           parse_mode: "HTML",
         });
         return res.status(200).json({ ok: true });
@@ -1016,13 +1074,13 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           ? "🏝️ Flower Power Village"
           : detected === "pizza"
           ? "🍕 Flower Power Pizza"
-          : "Non assegnato";
+          : "Unassigned";
       await tgCall(cfg.botToken, "sendMessage", {
         chat_id: chatIdStr,
         ...(threadId ? { message_thread_id: threadId } : {}),
         reply_to_message_id: msg.message_id,
         parse_mode: "HTML",
-        text: `📍 <b>Chat ID:</b> <code>${escHtml(chatIdStr)}</code>\n🧵 <b>Topic Thread ID:</b> <code>${escHtml(threadId ?? "general")}</code>\n🔀 <b>Destinazione:</b> ${label}`,
+        text: `📍 <b>Chat ID:</b> <code>${escHtml(chatIdStr)}</code>\n🧵 <b>Topic Thread ID:</b> <code>${escHtml(threadId ?? "general")}</code>\n🔀 <b>Destination:</b> ${label}`,
       });
       return res.status(200).json({ ok: true });
     }
@@ -1031,10 +1089,10 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       await tgCall(cfg.botToken, "sendMessage", {
         chat_id: chatIdStr,
         ...(threadId ? { message_thread_id: threadId } : {}),
-        text: "📊 Apri l'App Contabilità Unificata (Village + Pizza):",
+        text: "📊 Open Unified Accounting App (Village + Pizza):",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "📱 Apri FP Accounting", url: "https://flowerpowervillage.com/fp-accounting" }],
+            [{ text: "📱 Open FP Accounting", url: "https://flowerpowervillage.com/fp-accounting" }],
           ],
         },
       });
@@ -1068,7 +1126,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       chat_id: chatIdStr,
       ...(threadId ? { message_thread_id: threadId } : {}),
       reply_to_message_id: msg.message_id,
-      text: "🔍 Lettura ricevuta bancaria con AI...",
+      text: "🔍 Reading bank receipt with AI...",
     });
     const statusMsgId = statusMsg?.result?.message_id;
 
@@ -1129,7 +1187,46 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       createdAt: new Date().toISOString(),
     };
 
-    draft.duplicateWarning = await checkDuplicate(sb, draft);
+    const dupCheck = await checkDuplicateDetailed(sb, draft);
+    if (dupCheck.kind === "exact") {
+      const branchLabel =
+        dupCheck.existingBranch === "village"
+          ? "🏝️ Flower Power Village"
+          : "🍕 Flower Power Pizza";
+      const dupText = [
+        "⛔ <b>DUPLICATE RECEIPT — DISCARDED</b>",
+        "",
+        `This receipt is <b>already recorded</b> in <b>${branchLabel}</b>:`,
+        `📅 Date: <b>${escHtml(dupCheck.existingDate || draft.dateIso)}</b>`,
+        `💰 Amount: <b>${escHtml(fmtThb(dupCheck.existingAmount ?? draft.amountThb))}</b>`,
+        `📝 Description: <b>${escHtml(dupCheck.existingDesc || "—")}</b>`,
+        draft.referenceId ? `🔖 Ref.: <code>${escHtml(draft.referenceId)}</code>` : "",
+        "",
+        "<i>Duplicate copy discarded automatically. Nothing was saved.</i>",
+      ]
+        .filter((l, i, arr) => l !== "" || (i > 0 && arr[i - 1] !== ""))
+        .join("\n");
+
+      if (statusMsgId) {
+        await tgCall(cfg.botToken, "editMessageText", {
+          chat_id: chatIdStr,
+          message_id: statusMsgId,
+          text: dupText,
+          parse_mode: "HTML",
+        });
+      } else {
+        await tgCall(cfg.botToken, "sendMessage", {
+          chat_id: chatIdStr,
+          ...(threadId ? { message_thread_id: threadId } : {}),
+          reply_to_message_id: msg.message_id,
+          text: dupText,
+          parse_mode: "HTML",
+        });
+      }
+      return res.status(200).json({ ok: true, discarded: "exact_duplicate" });
+    }
+
+    draft.duplicateWarning = dupCheck.warning;
     await saveDraft(sb, draft);
 
     const card = renderDraftCard(draft);
@@ -1158,7 +1255,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           ...(msgObj.message_thread_id ? { message_thread_id: msgObj.message_thread_id } : {}),
           reply_to_message_id: msgObj.message_id,
           parse_mode: "HTML",
-          text: `⚠️ <b>Errore lettura ricevuta:</b> ${escHtml(errMsg.slice(0, 220))}`,
+          text: `⚠️ <b>Receipt read error:</b> ${escHtml(errMsg.slice(0, 220))}`,
         });
       }
     } catch {
