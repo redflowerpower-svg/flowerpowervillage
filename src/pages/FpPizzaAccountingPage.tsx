@@ -25,7 +25,7 @@ function FpPizzaAccountingInner({ onLogout }: { onLogout: () => Promise<void> })
         <div className="mx-auto max-w-lg flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <img
-              src="/FP_04_-_LOGO_OFFICIAL_HD.png"
+              src="/flower-power-pizza-logo-256.png"
               alt="Flower Power Pizza"
               className="h-8 w-8 rounded-full border border-amber-500/50 object-cover shrink-0"
             />

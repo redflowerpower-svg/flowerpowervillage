@@ -159,11 +159,19 @@ function DynamicHeadManager() {
         if (manifestLink) manifestLink.href = '/manifest-pizza-accounting.json';
         if (appleTitle) appleTitle.content = 'FP Pizza';
         if (themeColor) themeColor.content = '#f59e0b';
+        const appleIcon = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
+        if (appleIcon) appleIcon.href = '/flower-power-pizza-logo-256.png';
+        const favIcon = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+        if (favIcon) favIcon.href = '/flower-power-pizza-logo-256.png';
       } else if (isFpVillageAccounting) {
         document.title = 'Flower Power Village — Accounting';
         if (manifestLink) manifestLink.href = '/manifest-village-accounting.json';
         if (appleTitle) appleTitle.content = 'FP Village';
         if (themeColor) themeColor.content = '#10b981';
+        const appleIcon = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
+        if (appleIcon) appleIcon.href = '/flower-power-village-logo-512.png';
+        const favIcon = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+        if (favIcon) favIcon.href = '/flower-power-village-logo-512.png';
       } else if (isAdmin) {
         document.title = 'Admin FP — Flower Power Staff Portal';
         if (manifestLink) manifestLink.href = '/manifest.json';
