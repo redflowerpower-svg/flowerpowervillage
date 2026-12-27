@@ -105,38 +105,45 @@ export async function handleDownloadConfirmation(req: VercelRequest, res: Vercel
 
         if (octResData) {
             octorateReservationId = String(octResData.id || octorateReservationId || "");
+            const cached = await getPendingBookingAsync(session_id, supabase);
             const guestObj = (octResData.guests && octResData.guests[0]) || {};
             const guestName = octResData.guestsList ||
                               guestObj.customerName ||
                               `${guestObj.givenName || octResData.firstName || ""} ${guestObj.familyName || octResData.lastName || ""}`.trim() ||
+                              cached?.guestName ||
                               "Guest";
-            const guestEmail = octResData.guestMailAddress || guestObj.email || "";
-            const guestPhone = guestObj.phone || "";
-            const checkIn = (octResData.checkin || "").slice(0, 10);
-            const checkOut = (octResData.checkout || "").slice(0, 10);
+            const guestEmail = octResData.guestMailAddress || guestObj.email || cached?.guestEmail || "";
+            const guestPhone = guestObj.phone || cached?.guestPhone || "";
+            const checkIn = (octResData.checkin || "").slice(0, 10) || cached?.checkIn || "";
+            const checkOut = (octResData.checkout || "").slice(0, 10) || cached?.checkOut || "";
             const nights = (checkIn && checkOut)
               ? Math.max(1, Math.round((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / (1000 * 60 * 60 * 24)))
-              : 1;
-            const grandTotal = Number(octResData.totalGross || 0);
-            const depositAmount = Number(octResData.totalPaid || Math.round(grandTotal * 0.3));
+              : Number(cached?.nights || 1);
+            const grandTotal = Number(octResData.totalGross || cached?.grandTotal || 0);
+            const depositAmount = Number(octResData.totalPaid || cached?.depositAmount || Math.round(grandTotal * 0.3));
             const balanceDue = Number(grandTotal - depositAmount);
 
             metadata = {
-              accommodationId: octResData.product || undefined,
+              accommodationId: octResData.product || cached?.accommodationId || undefined,
               guestName,
               guestEmail,
               guestPhone,
-              accommodationName: octResData.roomName || "Flower Power Village",
-              roomName: octResData.roomName || "Flower Power Village",
+              accommodationName: cached?.accommodationName || octResData.roomName || "Flower Power Village",
+              roomName: cached?.accommodationName || octResData.roomName || "Flower Power Village",
               checkIn,
               checkOut,
               nights: String(nights),
-              guests: String(octResData.totalGuest || 1),
+              guests: String(octResData.totalGuest || cached?.guests || 1),
               grandTotal: String(grandTotal),
               totalPrice: String(grandTotal),
               depositAmount: String(depositAmount),
               depositPaid: String(depositAmount),
               balanceDue: String(balanceDue),
+              extraBreakfast: cached ? String(cached.extraBreakfast) : undefined,
+              extraAC: cached ? String(cached.extraAC) : undefined,
+              promoCode: cached?.promoCode || "",
+              discountAmount: cached ? String(cached.discountAmount || 0) : undefined,
+              lang: cached?.lang || "EN",
               gateway: "ksher",
               stripeSessionId: session_id
             };

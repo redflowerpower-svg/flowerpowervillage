@@ -17,8 +17,59 @@ import { mirrorHubitatReservationToStandby } from "../_helpers/octorate-hubitat-
 import { sendDepartmentTelegramMessage } from "../_helpers/telegram.js";
 import { verifyLiveAvailabilityForCheckout } from "../_helpers/octorate-availability-guard.js";
 import { getPrivateOffer, markPrivateOfferRedeemed } from "../_helpers/private-offers.js";
+import { applyBulkPatchToGridCache } from "../_helpers/octorate-cache.js";
+import { getCompanionRateId, getHubitatCompanionRateId } from "../_helpers/octorate-catalog.js";
 import { clearOctorateGridCache } from "./octorate.js";
 import * as https from "https";
+
+function getLastOccupiedNightISO(checkIn: string, checkOut: string): string {
+  const ci = String(checkIn || "").slice(0, 10);
+  const co = String(checkOut || "").slice(0, 10);
+  if (!co) return ci;
+  const dt = new Date(`${co}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return ci;
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  const lastNight = dt.toISOString().slice(0, 10);
+  return ci && lastNight < ci ? ci : lastNight;
+}
+
+async function patchBookedRoomsInGridCache(
+  sb: any,
+  roomIds: Array<number | string | null | undefined>,
+  checkIn: string,
+  checkOut: string
+): Promise<void> {
+  if (!sb || !checkIn || !checkOut) return;
+  const dateFrom = String(checkIn).slice(0, 10);
+  const dateTo = getLastOccupiedNightISO(checkIn, checkOut);
+  if (!dateFrom || !dateTo) return;
+
+  const uniqueIds = new Set<number>();
+  for (const raw of roomIds) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) continue;
+    uniqueIds.add(num);
+    const jComp = getCompanionRateId(num);
+    if (jComp && jComp > 0) uniqueIds.add(jComp);
+    const hComp = getHubitatCompanionRateId(num);
+    if (hComp && hComp > 0) uniqueIds.add(hComp);
+  }
+
+  if (uniqueIds.size === 0) return;
+
+  const blocks = Array.from(uniqueIds).map((room) => ({
+    room,
+    dateFrom,
+    dateTo,
+    values: { availability: 0, bookable: false }
+  }));
+
+  try {
+    await applyBulkPatchToGridCache(sb, blocks, "direct-booking-confirmed");
+  } catch (cachePatchErr) {
+    console.warn("[Verify API] Grid cache immediate patch non-fatal warning:", cachePatchErr);
+  }
+}
 
 // Robust HTTP POST using Node built-in https — avoids global fetch() issues in vercel dev on Windows
 function httpsPost(url: string, body: object, headers: Record<string, string>): Promise<{ status: number; body: string }> {
@@ -576,7 +627,13 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
         const octData = JSON.parse(octRaw.body);
         octorateReservationId = String(octData.id || octData.reservationId || "") || null;
         octorateStatus = "confirmed";
-        // Invalida subito la cache in-memory della griglia Octorate così la camera sparisce immediatamente dal sito
+        // Aggiorna subito la cache Supabase `grid_master_v1` + RAM così la camera sparisce immediatamente dal sito (0 chiamate Octorate)
+        await patchBookedRoomsInGridCache(
+          sb,
+          [usedProductId, target.productId, target.motherId, Number(accommodationId)],
+          primaryCheckIn,
+          primaryCheckOut
+        );
         try { clearOctorateGridCache(); } catch { }
         console.log(`[Verify API] Octorate reservation created: #${octorateReservationId} on structure ${target.structureId} (product ${usedProductId})`);
 
@@ -744,6 +801,13 @@ export async function finalizeWebsiteBooking(input: FinalizeBookingInput): Promi
                   if (segResId) {
                     extraResIds.push(`${seg.roomName}: #${segResId}`);
                     console.log(`[Verify API] Split-stay segment ${idx + 1} created: #${segResId} (${seg.roomName})`);
+                    await patchBookedRoomsInGridCache(
+                      sb,
+                      [segProductId, segTarget.productId, segTarget.motherId, Number(seg.accommodationId)],
+                      seg.checkIn,
+                      seg.checkOut
+                    );
+                    try { clearOctorateGridCache(); } catch { }
                     if (segTarget.structureId === "366879" || segTarget.structureId === "619403") {
                       await mirrorHubitatReservationToStandby({
                         supabaseAdmin: sb,

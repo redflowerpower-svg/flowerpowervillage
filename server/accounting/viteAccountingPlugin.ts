@@ -63,6 +63,71 @@ import {
   saveStaffRoster,
 } from "./accounting-pizza/supabaseStore";
 import {
+  deleteBooking as deleteVillageBooking,
+  deleteCost as deleteVillageCost,
+  getOrCreateSeasonConfig as getVillageSeasonConfig,
+  getStaffRoster as getVillageStaffRoster,
+  listBookings as listVillageBookings,
+  listCosts as listVillageCosts,
+  listDailyRecords as listVillageDailyRecords,
+  listDevInvestments as listVillageDevInvestments,
+  listEnergyReadings as listVillageEnergyReadings,
+  listHistory as listVillageHistory,
+  listPartnerInvoices as listVillagePartnerInvoices,
+  listSalaries as listVillageSalaries,
+  saveSeasonConfig as saveVillageSeasonConfig,
+  saveStaffRoster as saveVillageStaffRoster,
+  upsertBookings as upsertVillageBookings,
+  upsertCost as upsertVillageCost,
+  upsertDailyRecord as upsertVillageDailyRecord,
+  upsertDevInvestment as upsertVillageDevInvestment,
+  upsertEnergyReading as upsertVillageEnergyReading,
+  upsertPartnerInvoice as upsertVillagePartnerInvoice,
+  upsertSalaries as upsertVillageSalaries,
+} from "./accounting-village/supabaseStore";
+import {
+  parseAndImportOctorateBuffer,
+  syncOctorateBookingsForSeason,
+} from "./accounting-village/octorateSync";
+import {
+  findKbankFpvPdfForPeriod,
+  scanKbankFpvTransactions,
+} from "./accounting-village/kbankFpvParser";
+import {
+  exportPartnerInvoicePdf,
+  resolveVillageInvoicesBaseFolder,
+} from "./accounting-village/partnerPdf";
+import {
+  getPreviousPeriod as getVillagePreviousPeriod,
+  getPreviousSeason as getVillagePreviousSeason,
+  getSeasonForDate as getVillageSeasonForDate,
+  getSeasonForPeriod as getVillageSeasonForPeriod,
+  getSeasonMonths as getVillageSeasonMonths,
+} from "../../src/admin/accounting/lib/accounting-village/constants";
+import {
+  computeBookingFinancials as computeVillageBookingFinancials,
+  computeEnergyMonth as computeVillageEnergyMonth,
+  computeMonthlySectionTotals as computeVillageMonthlySectionTotals,
+  computePonInvoice as computeVillagePonInvoice,
+  computeRoomMonthlyKpis as computeVillageRoomMonthlyKpis,
+  computeSeasonBalance as computeVillageSeasonBalance,
+  computeSpaInvoice as computeVillageSpaInvoice,
+  computeWeeInvoice as computeVillageWeeInvoice,
+} from "../../src/admin/accounting/lib/accounting-village/engine";
+import type {
+  DevInvestmentRecord as VillageDevInvestmentRecord,
+  EnergyMetersReading as VillageEnergyMetersReading,
+  EnergyMonthlyComputed as VillageEnergyMonthlyComputed,
+  PartnerCode as VillagePartnerCode,
+  PartnerInvoiceRecord as VillagePartnerInvoiceRecord,
+  VillageBookingRecord,
+  VillageCostRecord,
+  VillageDailyRecord,
+  VillageSalaryEntry,
+  VillageSeasonConfig,
+  VillageStaffMember,
+} from "../../src/admin/accounting/lib/accounting-village/types";
+import {
   isGoogleSheetSyncEnabled,
   pullMonthFromSheet,
   pushAllLocalToSheet,
@@ -1734,6 +1799,598 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         }
 
         sendJson(res, 400, { error: `Azione non riconosciuta: ${body.action}` });
+        return true;
+      }
+    }
+
+async function buildVillageAccountingPayload(
+  seasonInput?: string | null,
+  periodInput?: string | null,
+  weeModeOverride?: "checkin_month" | "prorata"
+) {
+  const now = new Date();
+  const defaultPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const defaultPeriod = `${defaultPrev.getFullYear()}-${String(defaultPrev.getMonth() + 1).padStart(2, "0")}`;
+  const defaultSeason = getVillageSeasonForPeriod(defaultPeriod);
+
+  const season = seasonInput && /^\d{4}-\d{2}$/.test(seasonInput)
+    ? seasonInput
+    : periodInput && /^\d{4}-\d{2}$/.test(periodInput)
+    ? getVillageSeasonForPeriod(periodInput)
+    : defaultSeason;
+
+  const seasonMonths = getVillageSeasonMonths(season);
+  const period =
+    periodInput &&
+    /^\d{4}-\d{2}$/.test(periodInput) &&
+    seasonMonths.some((m) => m.period === periodInput)
+      ? periodInput
+      : seasonMonths[0].period;
+
+  const prevSeason = getVillagePreviousSeason(season);
+
+  const [
+    config,
+    bookings,
+    dailyRecords,
+    costs,
+    energyReadings,
+    prevSeasonEnergy,
+    staff,
+    salaries,
+    savedInvoices,
+    devInvestments,
+    history,
+  ] = await Promise.all([
+    getVillageSeasonConfig(season),
+    listVillageBookings(season),
+    listVillageDailyRecords(season),
+    listVillageCosts(season),
+    listVillageEnergyReadings(season),
+    listVillageEnergyReadings(prevSeason).catch(() => [] as VillageEnergyMetersReading[]),
+    getVillageStaffRoster(),
+    listVillageSalaries(season),
+    listVillagePartnerInvoices(season),
+    listVillageDevInvestments(),
+    listVillageHistory(),
+  ]);
+
+  const allEnergyByPeriod = new Map<string, VillageEnergyMetersReading>();
+  for (const r of prevSeasonEnergy) allEnergyByPeriod.set(r.period, r);
+  for (const r of energyReadings) allEnergyByPeriod.set(r.period, r);
+
+  const roomKpis = computeVillageRoomMonthlyKpis(bookings, season);
+  const seasonBalance = computeVillageSeasonBalance(
+    season,
+    bookings,
+    dailyRecords,
+    costs,
+    salaries,
+    config
+  );
+
+  // Compute monthly energy deltas across the season using previous period as baseline
+  const energyByPeriod: Record<string, VillageEnergyMonthlyComputed> = {};
+  for (const m of seasonMonths) {
+    const curr = allEnergyByPeriod.get(m.period);
+    if (!curr) continue;
+    const prev = allEnergyByPeriod.get(getVillagePreviousPeriod(m.period)) || null;
+    energyByPeriod[m.period] = computeVillageEnergyMonth(curr, prev, config);
+  }
+
+  const getOrZeroEnergy = (p: string): VillageEnergyMonthlyComputed => {
+    if (energyByPeriod[p]) return energyByPeriod[p];
+    const emptyReading: VillageEnergyMetersReading = {
+      period: p,
+      season,
+      readingDate: null,
+      meters: {
+        generator: 0,
+        inverter1: 0,
+        inverter2: 0,
+        inverter3: 0,
+        inverter4: 0,
+        public1: 0,
+        shopFridge: 0,
+        shop: 0,
+        ghSolar: 0,
+        ghPublic: 0,
+        inputInverter: 0,
+        energyJv: 0,
+        gardenJv: 0,
+        pool: 0,
+        ice: 0,
+        public2: 0,
+        yoga: 0,
+        sauna: 0,
+        houseSpa: 0,
+        extra: 0,
+      },
+      isBaseline: false,
+    };
+    return computeVillageEnergyMonth(emptyReading, null, config);
+  };
+
+  // Extract season opening balances for WEE & SPA from acc_village_history
+  const findOpeningBalance = (partner: "WEE" | "SPA"): number => {
+    const candidates = history.filter((h) => h.dataset === "partner_opening_balance");
+    const exactSeason = candidates.find((h) => {
+      const pTag = String((h.payload as Record<string, unknown>)?.partner || h.id || "").toUpperCase();
+      return h.season === season && pTag.includes(partner);
+    });
+    const fallback = candidates.find((h) => {
+      const pTag = String((h.payload as Record<string, unknown>)?.partner || h.id || "").toUpperCase();
+      return pTag.includes(partner);
+    });
+    const row = exactSeason || fallback;
+    if (!row) return 0;
+    const pl = row.payload as Record<string, unknown>;
+    const raw =
+      pl.openingCashBalance ??
+      pl.opening_cash_balance ??
+      pl.openingBalance ??
+      pl.balance ??
+      pl.amount ??
+      0;
+    return Number.isFinite(Number(raw)) ? Number(raw) : 0;
+  };
+
+  let weeOpening = findOpeningBalance("WEE");
+  let spaOpening = findOpeningBalance("SPA");
+
+  // Chain perpetual cash balances month by month up to `period`
+  let weeInvoice = computeVillageWeeInvoice({
+    period,
+    season,
+    bookings,
+    sectionTotals: computeVillageMonthlySectionTotals(period, dailyRecords, costs, salaries, config),
+    energy: getOrZeroEnergy(period),
+    config,
+    openingCashBalance: weeOpening,
+    modeOverride: weeModeOverride,
+  });
+  let spaInvoice = computeVillageSpaInvoice({
+    period,
+    season,
+    sectionTotals: computeVillageMonthlySectionTotals(period, dailyRecords, costs, salaries, config),
+    energy: getOrZeroEnergy(period),
+    config,
+    openingCashBalance: spaOpening,
+  });
+
+  for (const m of seasonMonths) {
+    const mTotals = computeVillageMonthlySectionTotals(m.period, dailyRecords, costs, salaries, config);
+    const mEnergy = getOrZeroEnergy(m.period);
+
+    const finalizedWee = savedInvoices.find(
+      (i) => i.partner === "WEE" && i.period === m.period && i.status === "finalized"
+    );
+    const finalizedSpa = savedInvoices.find(
+      (i) => i.partner === "SPA" && i.period === m.period && i.status === "finalized"
+    );
+
+    const calcWee = computeVillageWeeInvoice({
+      period: m.period,
+      season,
+      bookings,
+      sectionTotals: mTotals,
+      energy: mEnergy,
+      config,
+      openingCashBalance: weeOpening,
+      modeOverride: m.period === period ? weeModeOverride : undefined,
+    });
+    const calcSpa = computeVillageSpaInvoice({
+      period: m.period,
+      season,
+      sectionTotals: mTotals,
+      energy: mEnergy,
+      config,
+      openingCashBalance: spaOpening,
+    });
+
+    if (m.period === period) {
+      weeInvoice = calcWee;
+      spaInvoice = calcSpa;
+      break;
+    }
+
+    weeOpening = finalizedWee ? finalizedWee.closingCashBalance : calcWee.closingCashBalance;
+    spaOpening = finalizedSpa ? finalizedSpa.closingCashBalance : calcSpa.closingCashBalance;
+  }
+
+  const sectionTotals = computeVillageMonthlySectionTotals(
+    period,
+    dailyRecords,
+    costs,
+    salaries,
+    config
+  );
+  const fpRoomTotalKpi = roomKpis.find(
+    (k) => k.period === period && k.structure === "FP" && k.roomCode === "TOTAL"
+  );
+  const ponInvoice = computeVillagePonInvoice({
+    period,
+    season,
+    sectionTotals,
+    fpRoomNetGain: fpRoomTotalKpi ? fpRoomTotalKpi.netGain : 0,
+    energy: getOrZeroEnergy(period),
+    config,
+    activeDevInvestments: devInvestments,
+  });
+
+  const [pyStr, pmStr] = period.split("-");
+  const kbankFpvPdf = findKbankFpvPdfForPeriod(
+    Number.parseInt(pyStr, 10),
+    Number.parseInt(pmStr, 10)
+  );
+
+  const seasonSet = new Set<string>([defaultSeason, season, "2025-26", "2026-27"]);
+  for (const h of history) {
+    if (/^\d{4}-\d{2}$/.test(h.season)) seasonSet.add(h.season);
+  }
+  const availableSeasons = Array.from(seasonSet).sort().reverse();
+
+  return {
+    season,
+    period,
+    availableSeasons,
+    seasonMonths,
+    config,
+    bookings,
+    roomKpis,
+    dailyRecords,
+    costs,
+    energyReadings,
+    prevSeasonBaseline: prevSeasonEnergy.length > 0 ? prevSeasonEnergy[prevSeasonEnergy.length - 1] : null,
+    energyByPeriod,
+    staff,
+    salaries,
+    sectionTotals,
+    seasonBalance,
+    ponInvoice,
+    weeInvoice,
+    spaInvoice,
+    savedInvoices,
+    devInvestments,
+    history,
+    kbankFpvPdf: {
+      found: kbankFpvPdf.found,
+      fileName: kbankFpvPdf.fileName,
+      folderPath: kbankFpvPdf.folderPath,
+    },
+  };
+}
+
+    // 7. Accounting Flower Power Village (Supabase acc_village_* + Octorate + KBank FPV + Partner PDFs)
+    if (route === "village-accounting/upload-bookings" && method === "POST") {
+      const formData = await readFormData(req);
+      const file = formData.get("file");
+      const seasonRaw = String(formData.get("season") || "2025-26");
+      const periodRaw = String(formData.get("period") || "");
+      if (!(file instanceof File)) {
+        sendJson(res, 400, { error: "Seleziona un file Excel (.xlsx/.xls) o CSV Octorate." });
+        return true;
+      }
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const config = await getVillageSeasonConfig(seasonRaw);
+      const summary = await parseAndImportOctorateBuffer(buffer, file.name, seasonRaw, config);
+      const payload = await buildVillageAccountingPayload(seasonRaw, periodRaw || undefined);
+      sendJson(res, 200, { ...payload, syncSummary: summary });
+      return true;
+    }
+
+    if (route === "village-accounting") {
+      if (method === "GET") {
+        const seasonRaw = url.searchParams.get("season");
+        const periodRaw = url.searchParams.get("period");
+        const weeModeRaw = url.searchParams.get("weeMode");
+        const weeMode =
+          weeModeRaw === "prorata" || weeModeRaw === "checkin_month" ? weeModeRaw : undefined;
+        const payload = await buildVillageAccountingPayload(seasonRaw, periodRaw, weeMode);
+        sendJson(res, 200, payload);
+        return true;
+      }
+
+      if (method === "POST") {
+        const body = await readJsonBody<{
+          action: string;
+          season?: string;
+          period?: string;
+          weeMode?: "checkin_month" | "prorata";
+          config?: VillageSeasonConfig;
+          booking?: Partial<VillageBookingRecord>;
+          id?: string;
+          daily?: VillageDailyRecord;
+          cost?: VillageCostRecord;
+          costs?: VillageCostRecord[];
+          energy?: VillageEnergyMetersReading;
+          staff?: VillageStaffMember[];
+          salaries?: VillageSalaryEntry[];
+          investment?: VillageDevInvestmentRecord;
+          partner?: VillagePartnerCode;
+        }>(req);
+
+        const season = body.season && /^\d{4}-\d{2}$/.test(body.season) ? body.season : "2025-26";
+        const period = body.period && /^\d{4}-\d{2}$/.test(body.period) ? body.period : undefined;
+
+        if (body.action === "save-config" && body.config) {
+          await saveVillageSeasonConfig({ ...body.config, season });
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "upsert-booking" && body.booking) {
+          const b = body.booking;
+          const checkIn = String(b.checkIn || "").slice(0, 10);
+          const checkOut = String(b.checkOut || "").slice(0, 10);
+          if (!checkIn || !checkOut) {
+            sendJson(res, 400, { error: "Date check-in e check-out obbligatorie." });
+            return true;
+          }
+          const bookingSeason = getVillageSeasonForDate(checkIn);
+          const config = await getVillageSeasonConfig(bookingSeason);
+          const structure = (b.structure || "FP") as VillageBookingRecord["structure"];
+          const channel = (b.channel || "private") as VillageBookingRecord["channel"];
+          const financials = computeVillageBookingFinancials(
+            {
+              structure,
+              channel,
+              checkIn,
+              checkOut,
+              octorateAmount: Number(b.octorateAmount) || 0,
+              breakfastPax: Number(b.breakfastPax) || 0,
+              hasAc: Boolean(b.hasAc),
+              notes: b.notes || "",
+            },
+            config
+          );
+          const full: VillageBookingRecord = {
+            id: b.id || `man-${checkIn}-${Date.now().toString(36)}`,
+            season: bookingSeason,
+            structure,
+            roomCode: String(b.roomCode || "RED"),
+            checkIn,
+            checkOut,
+            nights: financials.nights,
+            channel,
+            ratePlan: String(b.ratePlan || ""),
+            breakfastPax: Math.max(0, Number(b.breakfastPax) || 0),
+            hasAc: Boolean(b.hasAc),
+            extraBed: Math.max(0, Number(b.extraBed) || 0),
+            pax: Math.max(1, Number(b.pax) || 2),
+            octorateAmount: Number(b.octorateAmount) || 0,
+            grossAmount:
+              b.manualOverride && b.grossAmount !== undefined ? Number(b.grossAmount) : financials.grossAmount,
+            netGain:
+              b.manualOverride && b.netGain !== undefined ? Number(b.netGain) : financials.netGain,
+            commissionPct: financials.commissionPct,
+            bookingCode: String(b.bookingCode || ""),
+            guestName: String(b.guestName || ""),
+            country: String(b.country || ""),
+            notes: String(b.notes || ""),
+            excludeFromWee: Boolean(b.excludeFromWee ?? financials.excludeFromWee),
+            source: b.source || "manual_desktop",
+            manualOverride: b.manualOverride !== undefined ? Boolean(b.manualOverride) : true,
+          };
+          await upsertVillageBookings([full]);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "delete-booking" && body.id) {
+          await deleteVillageBooking(body.id);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "sync-octorate") {
+          const syncSummary = await syncOctorateBookingsForSeason(season);
+          const payload = await buildVillageAccountingPayload(season, period, body.weeMode);
+          sendJson(res, 200, { ...payload, syncSummary });
+          return true;
+        }
+
+        if (body.action === "upsert-daily" && body.daily) {
+          const d = body.daily;
+          const entryDate = String(d.entryDate || "").slice(0, 10);
+          await upsertVillageDailyRecord({
+            ...d,
+            entryDate,
+            period: entryDate.slice(0, 7),
+            season: getVillageSeasonForDate(entryDate),
+            source: d.source || "desktop",
+          });
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "upsert-cost" && body.cost) {
+          const c = body.cost;
+          const entryDate = String(c.entryDate || "").slice(0, 10);
+          await upsertVillageCost({
+            ...c,
+            id: c.id || `desk-${entryDate}-${c.code}-${Date.now().toString(36)}`,
+            entryDate,
+            period: entryDate.slice(0, 7),
+            season: getVillageSeasonForDate(entryDate),
+            source: c.source || "desktop",
+          });
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "upsert-costs-batch" && Array.isArray(body.costs)) {
+          for (const c of body.costs) {
+            const entryDate = String(c.entryDate || "").slice(0, 10);
+            await upsertVillageCost({
+              ...c,
+              id: c.id || `kbank-${entryDate}-${c.code}-${Date.now().toString(36)}`,
+              entryDate,
+              period: entryDate.slice(0, 7),
+              season: getVillageSeasonForDate(entryDate),
+              source: c.source || "kbank_fpv",
+            });
+          }
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "delete-cost" && body.id) {
+          await deleteVillageCost(body.id);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "upsert-energy" && body.energy) {
+          const e = body.energy;
+          await upsertVillageEnergyReading({
+            ...e,
+            season: getVillageSeasonForPeriod(e.period),
+            source: e.source || "desktop",
+          });
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "save-staff" && Array.isArray(body.staff)) {
+          await saveVillageStaffRoster(body.staff);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "save-salaries" && Array.isArray(body.salaries)) {
+          await upsertVillageSalaries(body.salaries);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "upsert-dev-investment" && body.investment) {
+          await upsertVillageDevInvestment(body.investment);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "finalize-partner-invoice" && body.partner) {
+          const payload = await buildVillageAccountingPayload(season, period, body.weeMode);
+          const nowIso = new Date().toISOString();
+          let record: VillagePartnerInvoiceRecord;
+          if (body.partner === "PON") {
+            const inv = payload.ponInvoice;
+            record = {
+              partner: "PON",
+              period: payload.period,
+              season: payload.season,
+              invoiceNumber: inv.invoiceNumber,
+              status: "finalized",
+              openingCashBalance: 0,
+              monthlyNetGain: inv.netVillageIncome,
+              monthlyTransfersNet: 0,
+              closingCashBalance: inv.commissionAmount,
+              snapshot: inv as unknown as Record<string, unknown>,
+              finalizedAt: nowIso,
+            };
+          } else if (body.partner === "WEE") {
+            const inv = payload.weeInvoice;
+            record = {
+              partner: "WEE",
+              period: payload.period,
+              season: payload.season,
+              invoiceNumber: inv.invoiceNumber,
+              status: "finalized",
+              openingCashBalance: inv.openingCashBalance,
+              monthlyNetGain: inv.totalNetGain,
+              monthlyTransfersNet: inv.transfersNet,
+              closingCashBalance: inv.closingCashBalance,
+              snapshot: inv as unknown as Record<string, unknown>,
+              finalizedAt: nowIso,
+            };
+          } else {
+            const inv = payload.spaInvoice;
+            record = {
+              partner: "SPA",
+              period: payload.period,
+              season: payload.season,
+              invoiceNumber: inv.invoiceNumber,
+              status: "finalized",
+              openingCashBalance: inv.openingCashBalance,
+              monthlyNetGain: inv.totalNetGain,
+              monthlyTransfersNet: inv.transfersNet,
+              closingCashBalance: inv.closingCashBalance,
+              snapshot: inv as unknown as Record<string, unknown>,
+              finalizedAt: nowIso,
+            };
+          }
+          await upsertVillagePartnerInvoice(record);
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "unfinalize-partner-invoice" && body.partner) {
+          const payload = await buildVillageAccountingPayload(season, period, body.weeMode);
+          const existing = payload.savedInvoices.find(
+            (i) => i.partner === body.partner && i.period === payload.period
+          );
+          if (existing) {
+            await upsertVillagePartnerInvoice({
+              ...existing,
+              status: "draft",
+              finalizedAt: null,
+            });
+          }
+          sendJson(res, 200, await buildVillageAccountingPayload(season, period, body.weeMode));
+          return true;
+        }
+
+        if (body.action === "export-partner-pdf" && body.partner) {
+          const payload = await buildVillageAccountingPayload(season, period, body.weeMode);
+          const pdf = await exportPartnerInvoicePdf({
+            partner: body.partner,
+            season: payload.season,
+            period: payload.period,
+            ponInvoice: payload.ponInvoice,
+            weeInvoice: payload.weeInvoice,
+            spaInvoice: payload.spaInvoice,
+            activeDevInvestments: payload.devInvestments,
+          });
+          const existing = payload.savedInvoices.find(
+            (i) => i.partner === body.partner && i.period === payload.period
+          );
+          if (existing) {
+            await upsertVillagePartnerInvoice({
+              ...existing,
+              pdfExportedAt: new Date().toISOString(),
+            });
+          }
+          sendJson(res, 200, { ok: true, ...pdf });
+          return true;
+        }
+
+        if (body.action === "open-invoices-folder") {
+          const baseFolder = resolveVillageInvoicesBaseFolder();
+          const target = period ? path.join(baseFolder, season, period) : baseFolder;
+          const openTarget = fs.existsSync(target) ? target : baseFolder;
+          if (!fs.existsSync(openTarget)) fs.mkdirSync(openTarget, { recursive: true });
+          execFile("explorer.exe", [openTarget]);
+          sendJson(res, 200, { ok: true, opened: openTarget });
+          return true;
+        }
+
+        if (body.action === "scan-kbank-fpv") {
+          const targetPeriod = period || getVillageSeasonMonths(season)[0].period;
+          const [yStr, mStr] = targetPeriod.split("-");
+          const config = await getVillageSeasonConfig(season);
+          const existingCosts = await listVillageCosts(season, targetPeriod);
+          const scan = await scanKbankFpvTransactions(
+            Number.parseInt(yStr, 10),
+            Number.parseInt(mStr, 10),
+            config.kbankSuppliers,
+            existingCosts
+          );
+          sendJson(res, 200, scan);
+          return true;
+        }
+
+        sendJson(res, 400, { error: `Azione village-accounting non riconosciuta: ${body.action}` });
         return true;
       }
     }
