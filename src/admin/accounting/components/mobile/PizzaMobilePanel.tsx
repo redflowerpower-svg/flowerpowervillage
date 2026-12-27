@@ -47,6 +47,7 @@ const PIZZA_QUICK_ITEMS = [
 interface SalaryPaymentItem {
   id: string;
   date: string;
+  type?: "salary" | "advance";
   amount: number;
   note?: string;
 }
@@ -146,6 +147,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
 
   // Salaries & Add Staff state
   const [payStaffId, setPayStaffId] = useState<string | null>(null);
+  const [payType, setPayType] = useState<"salary" | "advance">("advance");
   const [payDate, setPayDate] = useState(defaultDate);
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
@@ -284,7 +286,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
           note: expNote.trim(),
         },
       },
-      editingId ? "Expense updated." : "Expense saved."
+      editingId ? "Cost updated." : "Cost saved."
     );
     if (ok) resetExpenseForm();
   };
@@ -314,6 +316,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
       onToast(false, "Enter a positive payment amount.");
       return;
     }
+    const label = payType === "salary" ? "Salary" : "Advance";
     const ok = await postAction(
       {
         action: "add-salary-payment",
@@ -321,11 +324,12 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
           staffId: staff.id,
           staffName: staff.name,
           date: payDate,
+          type: payType,
           amount,
           note: payNote.trim(),
         },
       },
-      `Payment saved for ${staff.name}.`
+      `${label} saved for ${staff.name}.`
     );
     if (ok) {
       setPayStaffId(null);
@@ -377,6 +381,23 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
     () => round2((data?.salaries || []).reduce((s, x) => s + (Number(x.amount) || 0), 0)),
     [data?.salaries]
   );
+
+  const salarySplitTotals = useMemo(() => {
+    let salaryTotal = 0;
+    let advanceTotal = 0;
+    for (const x of data?.salaries || []) {
+      const payments = Array.isArray(x.payments) ? x.payments : [];
+      if (payments.length > 0) {
+        for (const p of payments) {
+          if (p.type === "salary") salaryTotal += Number(p.amount) || 0;
+          else advanceTotal += Number(p.amount) || 0;
+        }
+      } else {
+        salaryTotal += Number(x.amount) || 0;
+      }
+    }
+    return { salaryTotal: round2(salaryTotal), advanceTotal: round2(advanceTotal) };
+  }, [data?.salaries]);
 
   const agenciesNet = round2((data?.lineman?.net || 0) + (data?.shopee?.net || 0));
   const totalIncome = round2((data?.dailySummary?.registerTotal || 0) + agenciesNet);
@@ -439,7 +460,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
                 <p className="text-[10px] text-slate-500">LineMan + Shopee</p>
               </div>
               <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                <p className="text-[10px] font-semibold text-slate-400">Expenses</p>
+                <p className="text-[10px] font-semibold text-slate-400">Costs</p>
                 <p className="mt-0.5 text-base font-black text-rose-400">{fmtBaht(totalExpenses)}</p>
                 <p className="text-[10px] text-slate-500">{data.costs.length} entries</p>
               </div>
@@ -469,7 +490,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
               className="rounded-2xl border border-amber-500/30 bg-amber-950/40 p-4 text-left hover:bg-amber-900/40 transition cursor-pointer"
             >
               <Receipt className="h-5 w-5 text-amber-400" />
-              <div className="mt-2 text-sm font-black text-white">+ New Expense</div>
+              <div className="mt-2 text-sm font-black text-white">+ New Cost</div>
               <div className="text-[10px] text-amber-300/80">15 Quick Items</div>
             </button>
             <button
@@ -495,10 +516,10 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
           {/* Latest 5 expenses */}
           <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Latest Expenses
+              Latest Costs
             </h3>
             {data.costs.length === 0 ? (
-              <p className="text-xs text-slate-500">No expenses recorded yet.</p>
+              <p className="text-xs text-slate-500">No costs recorded yet.</p>
             ) : (
               <div className="divide-y divide-slate-800">
                 {[...data.costs]
@@ -634,7 +655,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-black text-white flex items-center gap-1.5">
                 <Receipt className="h-4 w-4 text-amber-400" />
-                {editingId ? "Edit Expense" : "New Expense"}
+                {editingId ? "Edit Cost" : "New Cost"}
               </h2>
               {editingId && (
                 <button
@@ -721,14 +742,14 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-sm font-black text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              <span>{editingId ? "Update Expense" : "Save Expense"}</span>
+              <span>{editingId ? "Update Cost" : "Save Cost"}</span>
             </button>
           </form>
 
           <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Recent Expenses ({data?.costs.length || 0})
+                Recent Costs ({data?.costs.length || 0})
               </h3>
               <span className="text-xs font-black text-amber-300">{fmtBaht(totalExpenses)}</span>
             </div>
@@ -765,7 +786,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
                       aria-label="Delete expense"
                       onClick={() => {
                         if (window.confirm(`Delete "${c.description}" (${fmtBaht(c.amount)})?`)) {
-                          void postAction({ action: "delete-cost", id: c.id }, "Expense deleted.");
+                          void postAction({ action: "delete-cost", id: c.id }, "Cost deleted.");
                         }
                       }}
                       className="rounded-lg bg-rose-950/60 p-1.5 text-rose-400 hover:text-rose-200 cursor-pointer"
@@ -792,10 +813,29 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
               <span className="text-xs font-black text-sky-300">{fmtBaht(totalSalaries)}</span>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl bg-slate-900/70 p-2.5 border border-slate-800">
+                <p className="text-[10px] font-semibold text-slate-400">Salary (Month-end)</p>
+                <p className="text-sm font-black text-emerald-400 tabular-nums">{fmtBaht(salarySplitTotals.salaryTotal)}</p>
+              </div>
+              <div className="rounded-xl bg-slate-900/70 p-2.5 border border-slate-800">
+                <p className="text-[10px] font-semibold text-slate-400">Advance</p>
+                <p className="text-sm font-black text-amber-300 tabular-nums">{fmtBaht(salarySplitTotals.advanceTotal)}</p>
+              </div>
+            </div>
+
             <div className="space-y-2.5">
               {activeStaff.map((s) => {
                 const entry = data?.salaries.find((x) => x.staffId === s.id);
                 const payments = entry?.payments || [];
+                const staffSalarySum =
+                  payments.length > 0
+                    ? round2(payments.filter((p) => p.type === "salary").reduce((a, p) => a + (Number(p.amount) || 0), 0))
+                    : round2(Number(entry?.amount) || 0);
+                const staffAdvanceSum =
+                  payments.length > 0
+                    ? round2(payments.filter((p) => p.type !== "salary").reduce((a, p) => a + (Number(p.amount) || 0), 0))
+                    : 0;
                 const isAdding = payStaffId === s.id;
                 return (
                   <div
@@ -807,65 +847,124 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
                         <div className="text-xs font-black text-white truncate">{s.name}</div>
                         {s.role && <div className="text-[10px] text-slate-400">{s.role}</div>}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs font-black text-sky-300 tabular-nums">
-                          {fmtBaht(entry?.amount || 0)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPayStaffId(isAdding ? null : s.id);
+                      <span className="text-xs font-black text-sky-300 tabular-nums shrink-0">
+                        Total: {fmtBaht(entry?.amount || 0)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-[10px]">
+                      <span className="text-emerald-400 font-bold tabular-nums">
+                        Salary: {fmtBaht(staffSalarySum)}
+                      </span>
+                      <span className="text-amber-300 font-bold tabular-nums">
+                        Advance: {fmtBaht(staffAdvanceSum)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isAdding && payType === "advance") {
+                            setPayStaffId(null);
+                          } else {
+                            setPayStaffId(s.id);
+                            setPayType("advance");
                             setPayAmount("");
                             setPayNote("");
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-sky-600/20 border border-sky-500/40 px-2 py-1 text-[10px] font-bold text-sky-300 hover:bg-sky-600/40 cursor-pointer"
-                        >
-                          <Plus className="h-3 w-3" /> Pay
-                        </button>
-                      </div>
+                          }
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                          isAdding && payType === "advance"
+                            ? "bg-amber-500 text-slate-950 border-amber-400"
+                            : "bg-amber-950/40 text-amber-300 border-amber-500/40 hover:bg-amber-900/40"
+                        }`}
+                      >
+                        <Plus className="h-3 w-3" /> Advance
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isAdding && payType === "salary") {
+                            setPayStaffId(null);
+                          } else {
+                            setPayStaffId(s.id);
+                            setPayType("salary");
+                            setPayAmount("");
+                            setPayNote("");
+                          }
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                          isAdding && payType === "salary"
+                            ? "bg-emerald-500 text-slate-950 border-emerald-400"
+                            : "bg-emerald-950/40 text-emerald-300 border-emerald-500/40 hover:bg-emerald-900/40"
+                        }`}
+                      >
+                        <Plus className="h-3 w-3" /> Salary
+                      </button>
                     </div>
 
                     {payments.length > 0 && (
                       <div className="space-y-1 border-t border-slate-800 pt-1.5">
-                        {payments.map((p) => (
-                          <div key={p.id} className="flex items-center justify-between text-[10px] text-slate-300">
-                            <span>
-                              {p.date} · <strong className="text-emerald-300">{fmtBaht(p.amount)}</strong>
-                              {p.note ? ` · ${p.note}` : ""}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label="Delete salary payment"
-                              onClick={() => {
-                                if (window.confirm(`Delete payment of ${fmtBaht(p.amount)} for ${s.name}?`)) {
-                                  void postAction(
-                                    { action: "delete-salary-payment", staffId: s.id, paymentId: p.id },
-                                    "Payment deleted."
-                                  );
-                                }
-                              }}
-                              className="text-rose-400 hover:text-rose-200 px-1 cursor-pointer"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
+                        {payments.map((p) => {
+                          const isSal = p.type === "salary";
+                          return (
+                            <div key={p.id} className="flex items-center justify-between text-[10px] text-slate-300 gap-2">
+                              <span className="truncate">
+                                {p.date} ·{" "}
+                                <span
+                                  className={`rounded px-1 py-0.5 font-bold ${
+                                    isSal
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "bg-amber-500/20 text-amber-300"
+                                  }`}
+                                >
+                                  {isSal ? "Salary" : "Advance"}
+                                </span>{" "}
+                                · <strong className="text-white tabular-nums">{fmtBaht(p.amount)}</strong>
+                                {p.note ? ` · ${p.note}` : ""}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label="Delete salary payment"
+                                onClick={() => {
+                                  if (window.confirm(`Delete payment of ${fmtBaht(p.amount)} for ${s.name}?`)) {
+                                    void postAction(
+                                      { action: "delete-salary-payment", staffId: s.id, paymentId: p.id },
+                                      "Payment deleted."
+                                    );
+                                  }
+                                }}
+                                className="text-rose-400 hover:text-rose-200 px-1 cursor-pointer shrink-0"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 
                     {isAdding && (
                       <div className="space-y-2 border-t border-slate-800 pt-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          New {payType === "salary" ? "Salary (Month-end)" : "Advance"}
+                        </div>
                         <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                           <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
-                          <input type="number" step="0.01" inputMode="decimal" placeholder="Amount (฿)" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 font-black text-sky-300" />
+                          <input type="number" step="0.01" inputMode="decimal" placeholder="Amount (฿)" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className={`rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 font-black ${payType === "salary" ? "text-emerald-300" : "text-amber-300"}`} />
                         </div>
                         <div className="flex gap-1.5">
-                          <input type="text" placeholder="Note (e.g. Advance)" value={payNote} onChange={(e) => setPayNote(e.target.value)} className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-white" />
+                          <input type="text" placeholder={payType === "salary" ? "Note (e.g. Month-end)" : "Note (e.g. Advance)"} value={payNote} onChange={(e) => setPayNote(e.target.value)} className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-white" />
                           <button
                             type="button"
                             disabled={saving}
                             onClick={() => void handleAddSalaryPayment(s)}
-                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
+                            className={`rounded-lg px-3 py-1.5 text-[11px] font-bold text-slate-950 cursor-pointer ${
+                              payType === "salary"
+                                ? "bg-emerald-500 hover:bg-emerald-400"
+                                : "bg-amber-500 hover:bg-amber-400"
+                            }`}
                           >
                             Save
                           </button>
@@ -961,11 +1060,11 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
             </div>
           </section>
 
-          {/* Expenses by Method */}
+          {/* Costs by Method */}
           <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
-            <h3 className="font-black text-white">🧾 Expenses by Method</h3>
+            <h3 className="font-black text-white">🧾 Costs by Method</h3>
             {Object.entries(expensesByMethod).length === 0 ? (
-              <p className="text-slate-500">No expenses yet for {period}.</p>
+              <p className="text-slate-500">No costs yet for {period}.</p>
             ) : (
               Object.entries(expensesByMethod)
                 .sort((a, b) => b[1] - a[1])
@@ -977,7 +1076,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
                 ))
             )}
             <div className="flex justify-between border-t border-slate-800 pt-2 font-black text-rose-400">
-              <span>Total Expenses</span><span className="tabular-nums">{fmtBaht(totalExpenses)}</span>
+              <span>Total Costs</span><span className="tabular-nums">{fmtBaht(totalExpenses)}</span>
             </div>
           </section>
 
@@ -985,8 +1084,10 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
           <section className="rounded-2xl border border-amber-500/30 bg-[#1e293b] p-4 space-y-2 text-xs">
             <h3 className="font-black text-white">📊 Monthly Balance ({period})</h3>
             <div className="flex justify-between"><span className="text-slate-400">Total Income (Shop + Agencies)</span><span className="font-bold text-emerald-400 tabular-nums">{fmtBaht(totalIncome)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Total Expenses</span><span className="font-bold text-rose-400 tabular-nums">- {fmtBaht(totalExpenses)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Total Salaries</span><span className="font-bold text-sky-300 tabular-nums">- {fmtBaht(totalSalaries)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-400">Total Costs</span><span className="font-bold text-rose-400 tabular-nums">- {fmtBaht(totalExpenses)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-400">Salary (Month-end)</span><span className="font-bold text-emerald-300 tabular-nums">- {fmtBaht(salarySplitTotals.salaryTotal)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-400">Advance</span><span className="font-bold text-amber-300 tabular-nums">- {fmtBaht(salarySplitTotals.advanceTotal)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-400 font-bold">Total Salaries</span><span className="font-bold text-sky-300 tabular-nums">- {fmtBaht(totalSalaries)}</span></div>
             <div className="flex justify-between border-t border-slate-700 pt-2 text-sm font-black">
               <span className="text-white">Net Profit</span>
               <span className={netProfit >= 0 ? "text-emerald-400 tabular-nums" : "text-rose-400 tabular-nums"}>
@@ -1007,7 +1108,7 @@ export function PizzaMobilePanel({ period, onToast }: Props) {
             [
               { id: "home", label: "Home", icon: <Home className="h-5 w-5" /> },
               { id: "income", label: "Income", icon: <Coins className="h-5 w-5" /> },
-              { id: "expenses", label: "Expenses", icon: <Receipt className="h-5 w-5" /> },
+              { id: "expenses", label: "Costs", icon: <Receipt className="h-5 w-5" /> },
               { id: "salaries", label: "Salaries", icon: <Users className="h-5 w-5" /> },
               { id: "summary", label: "Summary", icon: <BarChart3 className="h-5 w-5" /> },
             ] as Array<{ id: PizzaTab; label: string; icon: React.ReactNode }>
