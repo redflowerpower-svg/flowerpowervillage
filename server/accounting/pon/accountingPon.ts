@@ -265,6 +265,24 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
   const ksherSource = findKsherSourcePdfInVillageDrive(period);
   const kpsrScan = matchUploadSlotFiles(pdfFiles, kpsrTarget, /^KPSR_.*\.pdf$/i);
 
+  let fppPasswordProtected = false;
+  if (fppScan.matched.length > 0) {
+    for (const f of fppScan.matched) {
+      if (await checkPdfNeedsPassword(path.join(ponPeriodFolder, f))) {
+        fppPasswordProtected = true;
+      }
+    }
+  }
+
+  let fpvPasswordProtected = false;
+  if (fpvScan.matched.length > 0) {
+    for (const f of fpvScan.matched) {
+      if (await checkPdfNeedsPassword(path.join(ponPeriodFolder, f))) {
+        fpvPasswordProtected = true;
+      }
+    }
+  }
+
   let kpsrPasswordProtected = false;
   if (kpsrScan.matched.length > 0) {
     for (const f of kpsrScan.matched) {
@@ -335,23 +353,25 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
     {
       id: "fpp_bank",
       label: "1. Estratto Conto Banca Flower Power Pizza",
-      description: "File PDF scaricato da KBank Kasikorn (rinominato automaticamente in formato Pon).",
+      description: "File PDF scaricato da KBank Kasikorn (conto 782-0, sblocco automatico pwd 09083 se protetto).",
       kind: "upload",
-      ready: fppScan.matched.length > 0,
+      ready: fppScan.matched.length > 0 && !fppPasswordProtected,
       filesInPon: fppScan.matched,
       targetFileName: fppTarget,
       needsRename: fppScan.needsRename,
+      passwordProtected: fppPasswordProtected,
       expectedPattern: fppTarget,
     },
     {
       id: "fpv_bank",
       label: "2. Estratto Conto Banca Flower Power Village",
-      description: "File PDF scaricato da KBank Kasikorn (rinominato automaticamente in formato Pon).",
+      description: "File PDF scaricato da KBank Kasikorn (conto 786-7, sblocco automatico pwd 09083 se protetto).",
       kind: "upload",
-      ready: fpvScan.matched.length > 0,
+      ready: fpvScan.matched.length > 0 && !fpvPasswordProtected,
       filesInPon: fpvScan.matched,
       targetFileName: fpvTarget,
       needsRename: fpvScan.needsRename,
+      passwordProtected: fpvPasswordProtected,
       expectedPattern: fpvTarget,
     },
     {
@@ -441,6 +461,10 @@ export async function saveUploadedPonFile(params: {
     const res = await unlockPdfBuffer(params.buffer, params.password || "7820");
     outputBuffer = res.buffer;
     unlockedPdf = !res.alreadyUnlocked;
+  } else if (params.slot === "fpp_bank" || params.slot === "fpv_bank") {
+    const res = await unlockPdfBuffer(params.buffer, params.password || "09083");
+    outputBuffer = res.buffer;
+    unlockedPdf = !res.alreadyUnlocked;
   }
 
   const targetName = getPonTargetFileName(params.slot, params.year, params.month);
@@ -449,9 +473,10 @@ export async function saveUploadedPonFile(params: {
   return { fileName: targetName, savedPath, unlockedPdf };
 }
 
-export async function unlockExistingKpsrInPon(params: {
+export async function unlockExistingPonPdf(params: {
   year: number;
   month: number;
+  slot?: PonUploadSlot;
   fileName?: string;
   password?: string;
 }): Promise<{ unlockedFiles: string[] }> {
@@ -460,17 +485,24 @@ export async function unlockExistingKpsrInPon(params: {
     throw new Error(`Cartella non trovata: ${ponPeriodFolder}`);
   }
 
-  const kpsrTarget = getPonTargetFileName("kpsr", params.year, params.month);
+  const slot = params.slot || "kpsr";
+  const defaultPwd = slot === "kpsr" ? "7820" : "09083";
+  const targetName = getPonTargetFileName(slot, params.year, params.month);
+  const legacyRegex =
+    slot === "fpp_bank"
+      ? /^FPP\s+resultFile_.*\.pdf$/i
+      : slot === "fpv_bank"
+      ? /^FPV\s+resultFile_.*\.pdf$/i
+      : /^KPSR_.*\.pdf$/i;
+
   const targets = params.fileName
     ? [path.basename(params.fileName)]
     : fs
         .readdirSync(ponPeriodFolder)
-        .filter(
-          (f) => f.toLowerCase() === kpsrTarget.toLowerCase() || /^KPSR_.*\.pdf$/i.test(f)
-        );
+        .filter((f) => f.toLowerCase() === targetName.toLowerCase() || legacyRegex.test(f));
 
   if (targets.length === 0) {
-    throw new Error("Nessun file Kshop QR (KPSR) trovato nella cartella.");
+    throw new Error(`Nessun file PDF trovato per lo slot ${slot} nella cartella.`);
   }
 
   const unlockedFiles: string[] = [];
@@ -478,7 +510,7 @@ export async function unlockExistingKpsrInPon(params: {
     const fullPath = path.join(ponPeriodFolder, name);
     if (!fs.existsSync(fullPath)) continue;
     const raw = fs.readFileSync(fullPath);
-    const res = await unlockPdfBuffer(raw, params.password || "7820");
+    const res = await unlockPdfBuffer(raw, params.password || defaultPwd);
     if (!res.alreadyUnlocked) {
       fs.writeFileSync(fullPath, res.buffer);
       unlockedFiles.push(name);
@@ -486,6 +518,19 @@ export async function unlockExistingKpsrInPon(params: {
   }
 
   return { unlockedFiles };
+}
+
+export async function unlockExistingKpsrInPon(params: {
+  year: number;
+  month: number;
+  fileName?: string;
+  password?: string;
+}): Promise<{ unlockedFiles: string[] }> {
+  return unlockExistingPonPdf({
+    ...params,
+    slot: "kpsr",
+    password: params.password || "7820",
+  });
 }
 
 export function syncKsherToPon(params: {

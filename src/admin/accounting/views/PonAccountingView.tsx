@@ -108,19 +108,21 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
     }
   }
 
-  async function handleUnlockExistingKpsr(fileName?: string) {
-    setBusyAction("unlock-kpsr");
+  async function handleUnlockExistingPdf(slot: PonUploadSlot, fileName?: string) {
+    setBusyAction(`unlock-${slot}`);
     setMessage(null);
+    const pwd = slot === "kpsr" ? kpsrPassword || "7820" : "09083";
     try {
       const res = await fetch("/api/acc/pon-accounting", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "unlock-kpsr",
+          action: "unlock-pdf",
+          slot,
           year,
           month,
           fileName,
-          password: kpsrPassword || "7820",
+          password: pwd,
         }),
       });
       const data = await res.json();
@@ -140,6 +142,89 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
       setMessage({
         type: "err",
         text: err instanceof Error ? err.message : "Errore sblocco PDF.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleImportKbankFromGmail(slot: "fpp_bank" | "fpv_bank") {
+    setBusyAction(`gmail-${slot}`);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/acc/gmail-bridge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "import-kbank",
+          year,
+          month,
+          slot,
+          password: "09083",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Errore import estratto KBank da Gmail.");
+      }
+      setStatus(data.status as PonMonthStatus);
+      const saved: string[] = data.result?.savedFiles || [];
+      const unlocked: string[] = data.result?.unlockedFiles || [];
+      if (saved.length > 0) {
+        setMessage({
+          type: "ok",
+          text: `Estratto KBank importato da Gmail: ${saved.join(", ")}${unlocked.length > 0 ? " (sbloccato 09083)" : ""}.`,
+        });
+      } else {
+        setMessage({
+          type: "err",
+          text: `Nessun estratto KBank trovato in Gmail per ${slot === "fpp_bank" ? "FPP (782-0)" : "FPV (786-7)"}. Verifica l'inoltro da redflowerpower@gmail.com o clicca "Send to Email" su K BIZ.`,
+        });
+      }
+    } catch (err) {
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Errore Gmail Bridge KBank.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleImportKpsrFromGmail() {
+    setBusyAction("gmail-kpsr");
+    setMessage(null);
+    try {
+      const res = await fetch("/api/acc/gmail-bridge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "import-kshop",
+          year,
+          month,
+          password: kpsrPassword || "7820",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Errore import KPSR da Gmail.");
+      }
+      setStatus(data.status as PonMonthStatus);
+      if (data.result?.found) {
+        setMessage({
+          type: "ok",
+          text: `K-Shop importato da Gmail${data.result.pdfFileName ? `: ${data.result.pdfFileName} (sbloccato ${kpsrPassword || "7820"})` : ""}${data.result.csvFileName ? ` + CSV ${data.result.csvFileName}` : ""}.`,
+        });
+      } else {
+        setMessage({
+          type: "err",
+          text: "Nessuna email K-Shop trovata in Gmail per questo mese.",
+        });
+      }
+    } catch (err) {
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Errore Gmail Bridge.",
       });
     } finally {
       setBusyAction(null);
@@ -516,16 +601,16 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
                                   <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                                   {fname}
                                 </span>
-                                {isKpsr && slot.passwordProtected && (
+                                {(isKpsr || slot.id === "fpp_bank" || slot.id === "fpv_bank") && slot.passwordProtected && (
                                   <button
-                                    id="pon-unlock-existing-kpsr-btn"
+                                    id={`pon-unlock-existing-${slot.id}-btn`}
                                     type="button"
-                                    onClick={() => handleUnlockExistingKpsr(fname)}
+                                    onClick={() => handleUnlockExistingPdf(slot.id as PonUploadSlot, fname)}
                                     disabled={busyAction !== null}
                                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
                                   >
                                     <Unlock className="h-3 w-3" />
-                                    Rimuovi Password
+                                    {isKpsr ? "Rimuovi Password" : "Rimuovi Password (09083)"}
                                   </button>
                                 )}
                               </li>
@@ -595,6 +680,36 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
                               className="w-20 rounded-md border border-slate-300 px-2 py-1 text-xs font-mono font-bold text-slate-800"
                             />
                           </div>
+                        )}
+
+                        {isKpsr && (
+                          <button
+                            id="pon-sync-kpsr-gmail-btn"
+                            type="button"
+                            onClick={handleImportKpsrFromGmail}
+                            disabled={busyAction !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            <FolderSync className="h-3.5 w-3.5" />
+                            {busyAction === "gmail-kpsr"
+                              ? "Download & sblocco..."
+                              : "Importa & Sblocca da Gmail"}
+                          </button>
+                        )}
+
+                        {(slot.id === "fpp_bank" || slot.id === "fpv_bank") && (
+                          <button
+                            id={`pon-sync-${slot.id}-gmail-btn`}
+                            type="button"
+                            onClick={() => handleImportKbankFromGmail(slot.id as "fpp_bank" | "fpv_bank")}
+                            disabled={busyAction !== null}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            <FolderSync className="h-3.5 w-3.5" />
+                            {busyAction === `gmail-${slot.id}`
+                              ? "Download & sblocco..."
+                              : "Importa & Sblocca da Gmail"}
+                          </button>
                         )}
 
                         {slot.id === "ksher" && slot.sourceSyncExists && (

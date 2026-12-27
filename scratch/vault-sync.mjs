@@ -262,12 +262,49 @@ function syncEnvFromReport(reportText) {
   if (fs.existsSync(ENV_LOCAL_PATH)) {
     const existingLocal = fs.readFileSync(ENV_LOCAL_PATH, 'utf8');
     const lvMatch = existingLocal.match(/^LOYVERSE_API_TOKEN=(.*)$/m);
-    if (lvMatch) existingLoyverseToken = lvMatch[1].trim().replace(/^["']|["']$/g, '');
+    if (lvMatch) {
+      const candidate = lvMatch[1].trim().replace(/^["']|["']$/g, '');
+      if (/^[A-Za-z0-9_-]{16,}$/.test(candidate)) existingLoyverseToken = candidate;
+    }
   }
   const loyverseApiToken =
-    extract(/\*\*LOYVERSE_API_TOKEN:\*\*\s*`([^`]+)`/) ||
-    extract(/LOYVERSE_API_TOKEN:\s*([^\s\n\r]+)/) ||
+    extract(/\*\*LOYVERSE_API_TOKEN\s*:?\*\*\s*[:=]?\s*`?([A-Za-z0-9_-]{16,})`?/) ||
+    extract(/LOYVERSE_API_TOKEN\s*[:=]\s*`?([A-Za-z0-9_-]{16,})`?/) ||
     existingLoyverseToken ||
+    '';
+
+  // Pizzeria Gmail Bridge (Google Apps Script for K-Shop, LINE MAN, ShopeeFood)
+  const readExistingEnvVal = (keyName) => {
+    if (!fs.existsSync(ENV_LOCAL_PATH)) return '';
+    const existingLocal = fs.readFileSync(ENV_LOCAL_PATH, 'utf8');
+    const m = existingLocal.match(new RegExp(`^${keyName}=(.*)$`, 'm'));
+    return m ? m[1].trim().replace(/^["']|["']$/g, '') : '';
+  };
+  const existingBridgeUrl = readExistingEnvVal('PIZZERIA_GMAIL_BRIDGE_URL');
+  const existingBridgeSecret = readExistingEnvVal('PIZZERIA_GMAIL_BRIDGE_SECRET');
+  const pizzeriaGmailBridgeUrl =
+    extract(/\*\*PIZZERIA_GMAIL_BRIDGE_URL\s*:?\*\*\s*[:=]?\s*`?(https:\/\/[^\s`]+)`?/) ||
+    extract(/PIZZERIA_GMAIL_BRIDGE_URL\s*[:=]\s*`?(https:\/\/[^\s`]+)`?/) ||
+    (existingBridgeUrl.startsWith('https://') ? existingBridgeUrl : '') ||
+    '';
+  const pizzeriaGmailBridgeSecret =
+    extract(/\*\*PIZZERIA_GMAIL_BRIDGE_SECRET\s*:?\*\*\s*[:=]?\s*`?([A-Za-z0-9_-]{8,})`?/) ||
+    extract(/PIZZERIA_GMAIL_BRIDGE_SECRET\s*[:=]\s*`?([A-Za-z0-9_-]{8,})`?/) ||
+    (/^[A-Za-z0-9_-]{8,}$/.test(existingBridgeSecret) ? existingBridgeSecret : '') ||
+    '';
+
+  // Optional separate KBank Gmail Bridge (e.g. deployed on redflowerpower@gmail.com)
+  const existingKbankBridgeUrl = readExistingEnvVal('KBANK_GMAIL_BRIDGE_URL');
+  const existingKbankBridgeSecret = readExistingEnvVal('KBANK_GMAIL_BRIDGE_SECRET');
+  const kbankGmailBridgeUrl =
+    extract(/\*\*KBANK_GMAIL_BRIDGE_URL\s*:?\*\*\s*[:=]?\s*`?(https:\/\/[^\s`]+)`?/) ||
+    extract(/KBANK_GMAIL_BRIDGE_URL\s*[:=]\s*`?(https:\/\/[^\s`]+)`?/) ||
+    (existingKbankBridgeUrl.startsWith('https://') ? existingKbankBridgeUrl : '') ||
+    '';
+  const kbankGmailBridgeSecret =
+    extract(/\*\*KBANK_GMAIL_BRIDGE_SECRET\s*:?\*\*\s*[:=]?\s*`?([A-Za-z0-9_-]{8,})`?/) ||
+    extract(/KBANK_GMAIL_BRIDGE_SECRET\s*[:=]\s*`?([A-Za-z0-9_-]{8,})`?/) ||
+    (/^[A-Za-z0-9_-]{8,}$/.test(existingKbankBridgeSecret) ? existingKbankBridgeSecret : '') ||
     '';
 
   const masterVaultKey = getMasterKey();
@@ -358,7 +395,15 @@ function syncEnvFromReport(reportText) {
     `VITE_TIKTOK_CLIENT_KEY=${extract(/\*\*TikTok Client Key:\*\*\s*`([^`]+)`/) || ''}`,
     ``,
     `# Loyverse POS API (Local Accounting)`,
-    `LOYVERSE_API_TOKEN=${loyverseApiToken}`
+    `LOYVERSE_API_TOKEN=${loyverseApiToken}`,
+    ``,
+    `# Pizzeria Gmail Bridge (K-Shop, LINE MAN, ShopeeFood)`,
+    `PIZZERIA_GMAIL_BRIDGE_URL=${pizzeriaGmailBridgeUrl}`,
+    `PIZZERIA_GMAIL_BRIDGE_SECRET=${pizzeriaGmailBridgeSecret}`,
+    ``,
+    `# Optional KBank Gmail Bridge (FPP & FPV E-Statements on redflowerpower@gmail.com)`,
+    `KBANK_GMAIL_BRIDGE_URL=${kbankGmailBridgeUrl}`,
+    `KBANK_GMAIL_BRIDGE_SECRET=${kbankGmailBridgeSecret}`
   ].join('\n');
 
   fs.writeFileSync(ENV_PATH, envLines, 'utf8');

@@ -3,6 +3,29 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📱 [27/12/2026 - ORE 01:05] · ACCOUNTING FLOWER POWER VILLAGE — FASE 2 COMPLETATA (APP UNICA MOBILE PWA `/fp-accounting`)
+- **Zero-Touch verificato:** nessuna modifica a Contabilità Pizzeria (`acc_pizza_*`, Bot Telegram del manager), Booking pubblico, Cucina, Social o Tickets Village.
+- **Cosa abbiamo costruito:**
+  1. 📲 **Manifest PWA dedicato ([manifest-accounting.json](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/public/manifest-accounting.json))**: installabile sulla Home di iPhone/Android con apertura a tutto schermo (`standalone`, `scope: /fp-accounting`).
+  2. 🔌 **Client Store Supabase diretto ([clientStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/clientStore.ts))**: legge e salva in tempo reale su `acc_village_*` tramite sessione autenticata `<AdminAuth>` (zero passaggi intermedi Google Sheet).
+  3. 🧭 **Pagina Mobile PWA ([FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx))**: sostituisce al 100% `00 - FP-SMARTPHONE.xlsm` con selettore ramo (`🏝️ Village` attivo + `🍕 Pizza` segnaposto Fase 6), navigazione fissa a 5 tab (**Home**, **Giorno**, **Spese**, **Energia**, **Mese**), toggle moduli opzionali (`Market`, `Ganja`, `Tuk Tuk`, `Diesel`, `Extra X1–X3`), scorciatoie `SHORTS`, rubrica `KBANK`, controllo live delta `kWh` sui 17+ contatori e avviso immediato in caso di lettura inferiore al mese precedente.
+  4. 🛣️ **Registrazione Route ([App.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/App.tsx))**: aggiunte rotte lazy `/fp-accounting` e `/fp-accounting/*` con manifest e titolo dinamici in `DynamicHeadManager`.
+- **Stato:** 🟡 **FASE 2 PRONTA SU `staging` (LOCALE)** — Prossimo passo: **Fase 3 (Motore Prenotazioni Octorate Live & Calendario ex File 01)**.
+
+---
+
+### 🧾 [27/12/2026 - ORE 00:45] · ACCOUNTING FLOWER POWER VILLAGE — FASE 1 COMPLETATA (SCHEMA DB, MOTORE CERTIFICATO & IMPORT STORICO 2016–2026)
+- **Zero-Touch verificato:** nessuna modifica a Contabilità Pizzeria (`acc_pizza_*`, Bot Telegram del manager), Booking pubblico, Cucina, Social o file Excel originali su Dropbox.
+- **Cosa abbiamo costruito:**
+  1. 🗄️ **Migrazione SQL isolata ([20261227000000_create_village_accounting_tables.sql](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/supabase/migrations/20261227000000_create_village_accounting_tables.sql))**: create 10 tabelle `acc_village_*` prive di foreign key incrociate, con RLS abilitato e `GRANT` espliciti per `authenticated` e `service_role` (zero accesso `anon`).
+  2. 🧠 **Motore di calcolo puro TypeScript ([types.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/types.ts), [constants.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/constants.ts), [engine.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/engine.ts))**: risolti tutti i bug storici dei 3 file Excel (aliquote OTA specifiche per canale, segno corretto su scorporo AC, AC Website preservata, Pool in kWh e non Baht per Jungle Villas, stipendi Low Season non raddoppiati, acqua SPA su unità acqua reali, niente doppio conteggio `COSTS-JV` e niente doppio `Tickets` su PON, split multi-mese "cavalli" illimitato).
+  3. 🔌 **Store CRUD server Supabase ([supabaseStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/accounting-village/supabaseStore.ts))**: layer completo pronto per essere collegato alle API e alla futura App Unica PWA.
+  4. 🧪 **Suite test automatici ([test-village-accounting-engine.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/test-village-accounting-engine.mjs))**: verifica matematica su confini stagionali NOV–OTT, parsing camere 3 strutture, 7 canali OTA, split cross-year, energia 17 contatori, fatture `PON`/`WEE`/`SPA` e `BALANCE`.
+  5. 📥 **Importatore storico 2016–2026 ([import-village-accounting-history.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/import-village-accounting-history.mjs))**: sola lettura su Dropbox, decifratore Agile in RAM senza alcuna password salvata nel codice, supporto `--dry-run` e `--apply`. Validato sul File 01: **742 prenotazioni 2025-26** + **119 righe storiche ROOM** (`FP` 1.604.431,16 ฿, `GH` 600.799,58 ฿, `JV` 1.000.235,01 ฿).
+- **Stato:** ✅ **MIGRAZIONE SQL & IMPORT STORICO COMPLETATI LIVE SU SUPABASE** — Importati in sola lettura da Dropbox: `acc_village_config` (2), `acc_village_bookings` (742), `acc_village_daily` (365), `acc_village_costs` (425), `acc_village_energy` (13), `acc_village_staff` (15), `acc_village_salaries` (147), `acc_village_history` (121 = 119 `ROOM` + 2 saldi apertura `WEE`/`SPA`). Pronto per la **Fase 2 (App Unica Mobile PWA)**.
+
+---
+
 ### 🛡️ [24/12/2026 - ORE 14:35] · DIAGNOSI LIVE `MIRROR-125367120-vv3z` (BOOKING `#125367120`) + BLINDATURA CANCELLAZIONI SPECCHIO & ALERT CONVERSIONE DIRETTA
 - **Causa radice verificata live:** la prenotazione originale `807324 #125367120` (*Dana Korandova*, Booking.com Ref `5074788057`, `05–17 Feb 2027`) risulta **ancora `CONFIRMED` su Octorate** (`updateTime` fermo al `02/11/2026`, zero webhook di cancellazione ricevuti), quindi lo specchio `366879 #130833170` (`MIRROR-125367120-vv3z`) era correttamente allineato all'originale. Nessun altro specchio orfano trovato sui 64 attivi in cache.
 - **Cosa abbiamo fatto per prevenire il problema in futuro:**
@@ -5016,3 +5039,33 @@
   - **Tickets Pizza**: `11/11` contatori KPSR identici, `171/171` ticket, `107,792.00 THB`, `reconciliationDiff = 0.00 THB`.
 - **UI & Rotte (`viteAccountingPlugin.ts`, `AccountingDashboard.tsx`, `PizzaTicketsView.tsx`, `AccountingPizzaView.tsx`)**:
   - Aggiunto badge `Loyverse API OK`, rotta `GET /api/acc/loyverse?action=status|tickets` (con auto-attach di `KPSR_Check.csv` da Drive se presente), azione `import_loyverse_from_api` su `/api/acc/accounting-pizza` e pulsanti 1-clic **"Scarica Live da Loyverse API"** / **"Importa Live da Loyverse API"**.
+
+### 🟩 [26/12/2026 - ORE 23:25] · CONTABILITÀ FASE 3 & 4: GMAIL BRIDGE PIZZERIA + AUTO-PILOT MENSILE
+- **Google Apps Script `pizzeria-gmail-bridge` (`scripts/google-apps-script/pizzeria-gmail-bridge/`)**:
+  - Creati `Code.gs` (sola lettura su `flowerpowerpizzaranong.th@gmail.com`: zero OAuth Cloud Console, zero inoltri manuali, trigger giornaliero opzionale alle 06:00 per archiviare `KPSR_*.csv` su Drive) e `README_SETUP.md` (guida setup in 2 minuti).
+  - Aggiornati `server/accounting/envLoader.ts` e `scratch/vault-sync.mjs` per `PIZZERIA_GMAIL_BRIDGE_URL` e `PIZZERIA_GMAIL_BRIDGE_SECRET` con preservazione automatica sicura.
+- **Parser Reali & Connettore (`server/accounting/gmail/`)**:
+  - `parseLinemanReportCsv.ts` (supporta sia `REPORT_<MMM><YY>.csv` mensile sia fallback giornaliero `Balance-Report-YYYY-MM-DD.csv`).
+  - `parseShopeeMonthlyExcel.ts` (supporta `03_รายงานยอดขายสะสมประจำเดือน_*.xlsx` con Lordo/Commissioni/Netto esatti).
+  - `pizzeriaGmailBridge.ts` (scarica `KPSR` CSV in Pizza Drive, sblocca `KPSR` PDF con `7820` via `mupdf` in Pon Slot 4, e aggiorna LINE MAN/ShopeeFood in Supabase + Google Sheet).
+- **Auto-Pilot Mensile & Controlli Manuali (`server/accounting/autopilot/monthlyAutopilot.ts`)**:
+  - Nuova card **Auto-Pilot Mensile** in `AccountingHomeView.tsx`: all'apertura completa automaticamente **solo ciò che manca** (`force: false`, 1 sola volta per sessione browser) + pulsante **"Forza Sync Mese"** (`force: true`).
+  - Aggiunti pulsanti 1-clic **"Importa da Gmail"** (*Accounting Pizza*), **"Scarica KPSR da Gmail"** (*Tickets Pizza*) e **"Importa & Sblocca da Gmail"** (*Monthly Pon* Slot 4).
+
+### 🟩 [26/12/2026 - ORE 23:45] · CONTABILITÀ FASE 5: 4 AUTOMAZIONI EXTRA (FORNITORI TELEGRAM, KBANK GMAIL, REMINDER TELEGRAM & 1-CLICK PIZZA)
+- **1. Fornitori Village Makro & Zaino da Telegram (`viteAccountingPlugin.ts`, `VillageTicketsView.tsx`)**:
+  - Nuovo endpoint locale `GET /api/acc/village-suppliers?year=YYYY&month=MM&syncSheet=1` che legge in autonomia solo le fatture **Makro** (`Makro`/`makro`/`Markro`) e **Zaino** da `acc_pizza_months` (con sync opzionale Google Sheet).
+  - Auto-caricamento nello Step 1 di *Tickets Village* (senza sovrascrivere modifiche manuali) + pulsante **"Carica Makro & Zaino da Telegram"**, badge `Telegram` e tasto rosso **`X`** su ogni singola fattura per escludere istantaneamente il cibo staff dal ricarico 45% (con striscia recuperabile **"Ripristina"**).
+- **2. Estratti Conto KBank (`FPP 782-0` & `FPV 786-7`) da Gmail (`Code.gs`, `README_SETUP.md`, `pizzeriaGmailBridge.ts`, `accountingPon.ts`, `monthlyAutopilot.ts`, `PonAccountingView.tsx`, `envLoader.ts`, `vault-sync.mjs`)**:
+  - Esteso il bridge Gmail per intercettare gli e-statement KBank (sia diretti sia inoltrati da `redflowerpower@gmail.com`), riconoscere `782-0` (Pizza Slot 1) e `786-7` (Village Slot 2) e rimuovere automaticamente la password **`09083`** con `mupdf` in locale.
+  - Aggiunto supporto opzionale a secondo bridge (`KBANK_GMAIL_BRIDGE_URL/SECRET` protetti nel Vault), controllo password su Slot 1 e 2 e pulsanti **"Importa & Sblocca da Gmail"** / **"Rimuovi Password (09083)"**.
+- **3. Promemoria Mensile Telegram il 2 del Mese (`vercel.json`, `accounting-local-guard.ts`, `viteAccountingPlugin.ts`, `AccountingHomeView.tsx`)**:
+  - Nuovo cron `0 3 2 * *` (10:00 Bangkok del 2° giorno di ogni mese) su `/api/acc/monthly-reminder-cron`: verifica read-only su Supabase (`acc_pizza_months` e `acc_village_monthly_residuals`) e invia su Telegram (`topic: DAILY_REPORT`, banner verde `✅✅✅`) la checklist delle automazioni pronte e delle 3 azioni rapide rimaste.
+  - Aggiunto endpoint locale `POST /api/acc/monthly-reminder` e pulsante manuale **"Invia Checklist Telegram"** nella card Auto-Pilot.
+- **4. Fast Path 1-Clic in Tickets Pizza (`PizzaTicketsView.tsx`)**:
+  - Nuovo pulsante **"Prepara Mese in 1 Clic"** nello Step 1: scarica live da Loyverse API, recupera `KPSR_Check.csv` da Drive o Gmail Bridge, esegue subito la riconciliazione KPSR e apre direttamente lo **Step 3** (con riepilogo compatto e pulsante **"Ispeziona dettaglio KPSR (Step 2)"**).
+- **Raffinamento Filtro Fornitori (`Makro Invoice` + `Zaino`)**:
+  - Stretto il filtro in `GET /api/acc/village-suppliers`, `POST /api/acc/monthly-reminder` e `/api/acc/monthly-reminder-cron` **esclusivamente** alle voci `Makro Invoice` (incluse varianti typo `macro/markro invoice`) e `Zaino`, escludendo automaticamente le spese `Makro` semplici (non fatturate).
+  - Copiati i sorgenti della Mini App Telegram in `scripts/google-apps-script/accounting-pizza/` (`red-utilities-apps` intatto), aggiunto il tasto rapido **`Makro Invoice`** in `MiniApp.html` (senza inflazionare il contatore `Makro`) e aggiunto `<datalist id="pizza-cost-presets">` in `AccountingPizzaView.tsx`.
+  - **Pubblicazione live Mini App Telegram (26/12/2026 - ORE 23:51)**: aggiornato via `clasp` lo stesso identico deployment ID attivo (`AKfycb...G5O`) alla versione **`@26`** (`Add Makro Invoice quick item preset`), URL Telegram e `GOOGLE_SHEET_SYNC_URL` invariati.
+  - **Attivazione & verifica live Gmail Bridge (`FP Pizza Gmail Bridge`, 27/12/2026 - ORE 00:42)**: collegato e verificato `HTTP 200 OK` (`gmailBridgeConfigured: true`, `kbankGmailBridgeConfigured: true`, `loyverseConfigured: true`). Durante il test live su `2026-11` individuati e risolti 2 bug reali in `scripts/google-apps-script/pizzeria-gmail-bridge/Code.gs`: (1) mittente `shopeefood.com` al posto di `from:shopee`, (2) esclusione di `KPLUSSHOP@kasikornbank.com` e `KPSR_*.pdf` dalla ricerca `KBANK`. Rieseguito test live `fetch_month` `2026-11`: **LINE MAN `REPORT_NOV26.csv`**, **ShopeeFood `03_รายงานยอดขายสะสมประจำเดือน_Flower Power Pizza_29Nov26.xlsx`**, **K-Shop `KPSR_20261206.csv` + `.pdf`**, **KBank `null/null`** (zero falsi positivi).
