@@ -1085,7 +1085,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       return res.status(200).json({ ok: true });
     }
 
-    if (textCmd.startsWith("/accounting")) {
+    if (/^\/(acc|accounting)(?:@|\s|$)/.test(textCmd)) {
       const detected = resolveBranchFromThread(threadId, cfg.villageThreadId, cfg.pizzaThreadId);
       const isVillageTopic = detected === "village";
       await tgCall(cfg.botToken, "sendMessage", {
@@ -1300,6 +1300,12 @@ export async function handleAccountingSlipWebhookSetup(req: VercelRequest, res: 
     url: targetUrl,
     ...(cfg.webhookSecret ? { secret_token: cfg.webhookSecret } : {}),
     allowed_updates: ["message", "callback_query"],
+  });
+  await tgCall(cfg.botToken, "setMyCommands", {
+    commands: [
+      { command: "acc", description: "Open Accounting App (Village / Pizza)" },
+      { command: "topicid", description: "Show current topic ID" },
+    ],
   });
   const info = await tgCall(cfg.botToken, "getWebhookInfo", {});
 
