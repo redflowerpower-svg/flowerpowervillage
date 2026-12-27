@@ -481,6 +481,67 @@ async function checkDuplicate(
   return "";
 }
 
+type InlineBtn = {
+  text: string;
+  callback_data: string;
+  style?: "success" | "danger" | "primary";
+};
+
+function choiceBtn(label: string, selected: boolean, callback_data: string): InlineBtn {
+  return {
+    text: label,
+    callback_data,
+    ...(selected ? { style: "success" as const } : {}),
+  };
+}
+
+function sectionHeaderRow(title: string): InlineBtn[] {
+  return [{ text: `━━ ${title} ━━`, callback_data: "sl:noop" }];
+}
+
+function stripBtnStyles(replyMarkup: Record<string, unknown>, draft: SlipDraft): Record<string, unknown> {
+  const kb = (replyMarkup.inline_keyboard as InlineBtn[][]) || [];
+  const selectedDesc = draft.branch === "village" ? draft.villageCode : draft.pizzaDescription;
+  const selectedMethod = draft.branch === "pizza" ? draft.pizzaMethod : "";
+  const cleaned = kb.map((row) =>
+    row.map((btn) => {
+      const { style, ...rest } = btn;
+      if (style === "success" && !rest.callback_data.startsWith("sl:ok:")) {
+        if (rest.text === selectedDesc || rest.text === selectedMethod || rest.callback_data.includes(":vc:") || rest.callback_data.includes(":pq:") || rest.callback_data.includes(":pm:")) {
+          return { ...rest, text: `🟢 ${rest.text}` };
+        }
+      }
+      return rest;
+    })
+  );
+  return { inline_keyboard: cleaned };
+}
+
+async function editDraftCardSafe(
+  botToken: string,
+  chatId: string,
+  messageId: number,
+  draft: SlipDraft,
+  card: { text: string; reply_markup: Record<string, unknown> }
+) {
+  const res = await tgCall(botToken, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text: card.text,
+    parse_mode: "HTML",
+    reply_markup: card.reply_markup,
+  });
+  if (!res?.ok) {
+    await tgCall(botToken, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text: card.text,
+      parse_mode: "HTML",
+      reply_markup: stripBtnStyles(card.reply_markup, draft),
+    });
+  }
+}
+
 function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record<string, unknown> } {
   const isVillage = draft.branch === "village";
   const header = isVillage
@@ -508,49 +569,56 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
     lines.push("");
     lines.push(escHtml(draft.duplicateWarning));
   }
-  lines.push("");
-  lines.push("👇 <b>Scegli la descrizione rapida qui sotto</b> (poi premi Conferma e Salva):");
 
   const id = draft.id;
-  const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+  const rows: InlineBtn[][] = [];
 
   if (isVillage) {
+    // Section 1: Category / Code
+    rows.push(sectionHeaderRow("1. DESCRIZIONE / CODICE"));
     rows.push([
-      { text: draft.villageCode === "ORDINARY" ? "• ORDINARY" : "ORDINARY", callback_data: `sl:vc:${id}:ORDINARY` },
-      { text: draft.villageCode === "MAINT-FP" ? "• MAINT-FP" : "MAINT-FP", callback_data: `sl:vc:${id}:MAINT-FP` },
-      { text: draft.villageCode === "DEV-FP" ? "• DEV-FP" : "DEV-FP", callback_data: `sl:vc:${id}:DEV-FP` },
-      { text: draft.villageCode === "ENERGY-FP" ? "• ENERGY" : "ENERGY", callback_data: `sl:vc:${id}:ENERGY-FP` },
+      choiceBtn("ORDINARY", draft.villageCode === "ORDINARY", `sl:vc:${id}:ORDINARY`),
+      choiceBtn("MAINT-FP", draft.villageCode === "MAINT-FP", `sl:vc:${id}:MAINT-FP`),
+      choiceBtn("DEV-FP", draft.villageCode === "DEV-FP", `sl:vc:${id}:DEV-FP`),
+      choiceBtn("ENERGY", draft.villageCode === "ENERGY-FP", `sl:vc:${id}:ENERGY-FP`),
     ]);
     rows.push([
-      { text: draft.villageCode === "COSTS-JV" ? "• JV" : "JV", callback_data: `sl:vc:${id}:COSTS-JV` },
-      { text: draft.villageCode === "COSTS-SPA" ? "• SPA" : "SPA", callback_data: `sl:vc:${id}:COSTS-SPA` },
-      { text: draft.villageCode === "TRSFR-OUT-WEE" ? "• WEE OUT" : "WEE OUT", callback_data: `sl:vc:${id}:TRSFR-OUT-WEE` },
-      { text: draft.villageCode === "TRSFR-OUT-SPA" ? "• SPA OUT" : "SPA OUT", callback_data: `sl:vc:${id}:TRSFR-OUT-SPA` },
+      choiceBtn("JV", draft.villageCode === "COSTS-JV", `sl:vc:${id}:COSTS-JV`),
+      choiceBtn("SPA", draft.villageCode === "COSTS-SPA", `sl:vc:${id}:COSTS-SPA`),
+      choiceBtn("WEE OUT", draft.villageCode === "TRSFR-OUT-WEE", `sl:vc:${id}:TRSFR-OUT-WEE`),
+      choiceBtn("SPA OUT", draft.villageCode === "TRSFR-OUT-SPA", `sl:vc:${id}:TRSFR-OUT-SPA`),
     ]);
   } else {
-    // Show ALL 15 real quick descriptions from Accounting Pizza Mini App (3 per row)
+    // Section 1: Quick Descriptions (ALL 15 real items from Accounting Pizza Mini App)
+    rows.push(sectionHeaderRow("1. DESCRIZIONE"));
     for (let i = 0; i < PIZZA_QUICK_ITEMS.length; i += 3) {
       const slice = PIZZA_QUICK_ITEMS.slice(i, i + 3);
       rows.push(
-        slice.map((item, offset) => ({
-          text: draft.pizzaDescription === item ? `• ${item}` : item,
-          callback_data: `sl:pq:${id}:${i + offset}`,
-        }))
+        slice.map((item, offset) =>
+          choiceBtn(item, draft.pizzaDescription === item, `sl:pq:${id}:${i + offset}`)
+        )
       );
     }
+
+    // Section 2: Payment Method (2 clean rows of 3)
+    rows.push(sectionHeaderRow("2. METODO DI PAGAMENTO"));
     rows.push([
-      { text: draft.pizzaMethod === "RED" ? "• RED" : "RED", callback_data: `sl:pm:${id}:RED` },
-      { text: draft.pizzaMethod === "BANK KIT" ? "• KIT" : "KIT", callback_data: `sl:pm:${id}:BANK KIT` },
-      { text: draft.pizzaMethod === "BANK BSS" ? "• BSS" : "BSS", callback_data: `sl:pm:${id}:BANK BSS` },
-      { text: draft.pizzaMethod === "SIMO" ? "• SIMO" : "SIMO", callback_data: `sl:pm:${id}:SIMO` },
-      { text: draft.pizzaMethod === "PON" ? "• PON" : "PON", callback_data: `sl:pm:${id}:PON` },
-      { text: draft.pizzaMethod === "CASH" ? "• CASH" : "CASH", callback_data: `sl:pm:${id}:CASH` },
+      choiceBtn("RED", draft.pizzaMethod === "RED", `sl:pm:${id}:RED`),
+      choiceBtn("KIT", draft.pizzaMethod === "BANK KIT", `sl:pm:${id}:BANK KIT`),
+      choiceBtn("BSS", draft.pizzaMethod === "BANK BSS", `sl:pm:${id}:BANK BSS`),
+    ]);
+    rows.push([
+      choiceBtn("SIMO", draft.pizzaMethod === "SIMO", `sl:pm:${id}:SIMO`),
+      choiceBtn("PON", draft.pizzaMethod === "PON", `sl:pm:${id}:PON`),
+      choiceBtn("CASH", draft.pizzaMethod === "CASH", `sl:pm:${id}:CASH`),
     ]);
   }
 
+  // Section 3: Submit / Actions
+  rows.push(sectionHeaderRow(isVillage ? "2. INVIO" : "3. INVIO"));
   rows.push([
-    { text: "✅ Conferma e Salva", callback_data: `sl:ok:${id}` },
-    { text: "❌ Annulla", callback_data: `sl:no:${id}` },
+    { text: "✅ Conferma e Salva", callback_data: `sl:ok:${id}`, style: "primary" },
+    { text: "❌ Annulla", callback_data: `sl:no:${id}`, style: "danger" },
   ]);
   rows.push([
     {
@@ -755,6 +823,11 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         return res.status(200).json({ ok: true });
       }
 
+      if (dataStr === "sl:noop") {
+        await tgCall(cfg.botToken, "answerCallbackQuery", { callback_query_id: cbId });
+        return res.status(200).json({ ok: true });
+      }
+
       if (!dataStr.startsWith("sl:")) {
         return res.status(200).json({ ok: true });
       }
@@ -798,13 +871,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           callback_query_id: cbId,
           text: `Spostata su ${draft.branch === "village" ? "Village" : "Pizza"}`,
         });
-        await tgCall(cfg.botToken, "editMessageText", {
-          chat_id: draft.chatId,
-          message_id: draft.messageId,
-          text: card.text,
-          parse_mode: "HTML",
-          reply_markup: card.reply_markup,
-        });
+        await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
       }
 
@@ -817,13 +884,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           callback_query_id: cbId,
           text: `Codice: ${value}`,
         });
-        await tgCall(cfg.botToken, "editMessageText", {
-          chat_id: draft.chatId,
-          message_id: draft.messageId,
-          text: card.text,
-          parse_mode: "HTML",
-          reply_markup: card.reply_markup,
-        });
+        await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
       }
 
@@ -836,13 +897,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           callback_query_id: cbId,
           text: `Metodo: ${value}`,
         });
-        await tgCall(cfg.botToken, "editMessageText", {
-          chat_id: draft.chatId,
-          message_id: draft.messageId,
-          text: card.text,
-          parse_mode: "HTML",
-          reply_markup: card.reply_markup,
-        });
+        await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
       }
 
@@ -857,13 +912,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
             callback_query_id: cbId,
             text: `Descrizione: ${draft.pizzaDescription}`,
           });
-          await tgCall(cfg.botToken, "editMessageText", {
-            chat_id: draft.chatId,
-            message_id: draft.messageId,
-            text: card.text,
-            parse_mode: "HTML",
-            reply_markup: card.reply_markup,
-          });
+          await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         }
         return res.status(200).json({ ok: true });
       }
@@ -878,13 +927,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           callback_query_id: cbId,
           text: `Descrizione: ${draft.pizzaDescription}`,
         });
-        await tgCall(cfg.botToken, "editMessageText", {
-          chat_id: draft.chatId,
-          message_id: draft.messageId,
-          text: card.text,
-          parse_mode: "HTML",
-          reply_markup: card.reply_markup,
-        });
+        await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
       }
 
@@ -1091,13 +1134,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
     const card = renderDraftCard(draft);
     if (statusMsgId) {
-      await tgCall(cfg.botToken, "editMessageText", {
-        chat_id: chatIdStr,
-        message_id: statusMsgId,
-        text: card.text,
-        parse_mode: "HTML",
-        reply_markup: card.reply_markup,
-      });
+      await editDraftCardSafe(cfg.botToken, chatIdStr, statusMsgId, draft, card);
     } else {
       await tgCall(cfg.botToken, "sendMessage", {
         chat_id: chatIdStr,
