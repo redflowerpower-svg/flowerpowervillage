@@ -3,6 +3,19 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔴 [27/12/2026 - ORE 20:00] · RIPRISTINO LIVE `JVR (960387) = avail 0` → `JV (960389) = avail 0` + STOP DEFINITIVO `availability: 1` SU SUITE `JV`
+- **Causa radice confermata live:** Il vecchio codice di `patchCalendarItemsForFreedTwinDates` inviava `availability: 1` direttamente sulla suite derivata `JV (960389)` alla cancellazione di `JVL`. Su Octorate (`366879`) scrivere `availability: 1` sulla Suite ha propagato `availability = 1` anche su `JVR (960387)` (occupata da Kemmling Ingo, `#130833206`), facendo tornare verde sia `JVR` sia `JV` dal `30 dic` al `2 gen`.
+- **Intervento live eseguito su Octorate (`366879`):**
+  1. Inviato `availability: 0` solo su **`JVR Mother (960387)`** per `2026-12-30` → `2027-01-02` (HTTP 200, `success: true`, zero modifiche a `JVL 960385`).
+  2. Verificato live 3s dopo: **`JV Mother (960389)` e `JV BE (960403)` sono scese automaticamente a `avail = 0` (`stopSells = true`)** — **ROSSE / Non disponibili** dal `30 dic` al `2 gen`. **`JVL Mother (960385)` e `JVL BE (960415)`** restano **`avail = 1, stopSells = false`** (aperte e prenotabili).
+  3. Cache Supabase `grid_master_v1` riallineata con gli item live appena verificati.
+- **Blindatura definitiva codice (locale su `staging`):**
+  1. In [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts): impedito per sempre l'invio di `availability: 1` direttamente su `JV` (`pair.key === 'jv'`). Quando `JVL` e `JVR` sono entrambe libere, è Octorate a ricalcolare automaticamente `avail = 1` sulla Suite.
+  2. In [min-stay-and-lock.contract.test.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/tests/booking/min-stay-and-lock.contract.test.ts): aggiunta asserzione `assert.equal(jvSuiteBlock?.values.availability, undefined)` per `960389`.
+- **Stato:** Live su Octorate **RISOLTO & VERIFICATO** | Fix definitivo pronto in locale su `staging` (in attesa di `MARKDOWN-WEBSITE`).
+
+---
+
 ### 🛡️ [27/12/2026 - ORE 19:42] · FIX GUARDIA SUITE JUNGLE VILLA (`jv`) SU CANCELLAZIONE `jvl` / `jvr`
 - **Causa trovata:** In [octorate-jungle-mirror.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-jungle-mirror.ts) la funzione `patchCalendarItemsForFreedTwinDates` (chiamata dal webhook di cancellazione) controllava solo le prenotazioni in cache (`nonMirrorBookings`), senza verificare lo stato live del calendario dell'altra metà (`jvr` / `jvl`) e senza richiudere la Suite `jv` se era rimasta aperta.
 - **Correzione applicata:**

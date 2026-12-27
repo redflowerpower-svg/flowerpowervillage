@@ -157,6 +157,7 @@ describe("Notti Minime Dinamiche & Gap-Fill", () => {
     const jvSuiteBlock = blocks.find((b) => b.room === 960389);
     assert.equal(jvSuiteBlock?.dateFrom, "2026-12-05");
     assert.equal(jvSuiteBlock?.dateTo, "2026-12-07");
+    assert.equal(jvSuiteBlock?.values.availability, undefined);
 
     // Dopo la patch in memoria: 29 nov ha minStay=2!
     const afterUpdates = calculateServerDynamicMinStay(
