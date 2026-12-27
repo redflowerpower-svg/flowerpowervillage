@@ -114,6 +114,7 @@ interface RemotePizzaMonth {
   lineman?: { gross?: number; commission?: number; net?: number };
   shopee?: { gross?: number; commission?: number; net?: number };
   salaries?: Array<Record<string, unknown>>;
+  salaryPayments?: Array<Record<string, unknown>>;
   historical?: {
     isSeededHistorical?: boolean;
     notes?: string;
@@ -211,11 +212,53 @@ function mergeMonth(
     SHOPEE_DEFAULT_COMMISSION_RATE
   );
 
-  const salaries = Array.isArray(remote?.salaries)
-    ? [...remote.salaries]
+  const baseSalaries = Array.isArray(remote?.salaries)
+    ? remote.salaries.map((s) => ({ ...s }))
     : Array.isArray(localRow?.salaries)
-    ? [...localRow.salaries]
+    ? localRow.salaries.map((s: Record<string, unknown>) => ({ ...s }))
     : [];
+
+  // Attach remote.salaryPayments (from Google Sheet SALARY_PAYMENTS tab) so both apps stay 1:1
+  if (Array.isArray(remote?.salaryPayments)) {
+    const byStaff = new Map<string, Array<Record<string, unknown>>>();
+    for (const raw of remote.salaryPayments) {
+      const sid = String(raw.staffId || "").trim();
+      if (!sid) continue;
+      const list = byStaff.get(sid) || [];
+      list.push({
+        id: String(raw.id || ""),
+        date: String(raw.date || ""),
+        type: String(raw.type || "").toLowerCase() === "salary" ? "salary" : "advance",
+        amount: round2(Number(raw.amount) || 0),
+        note: String(raw.note || ""),
+      });
+      byStaff.set(sid, list);
+    }
+    for (const s of baseSalaries) {
+      const sid = String(s.staffId || "").trim();
+      if (byStaff.has(sid)) {
+        const list = byStaff.get(sid)!;
+        s.payments = list;
+        if (list.length > 0) {
+          s.amount = round2(list.reduce((acc, x) => acc + (Number(x.amount) || 0), 0));
+        }
+      }
+    }
+    for (const [sid, list] of byStaff.entries()) {
+      if (!baseSalaries.some((s) => String(s.staffId || "").trim() === sid)) {
+        const sample = remote.salaryPayments.find((r) => String(r.staffId || "").trim() === sid);
+        baseSalaries.push({
+          staffId: sid,
+          staffName: String(sample?.staffName || sid),
+          amount: round2(list.reduce((acc, x) => acc + (Number(x.amount) || 0), 0)),
+          note: "",
+          payments: list,
+        });
+      }
+    }
+  }
+
+  const salaries = baseSalaries;
 
   const notes =
     remote?.historical?.notes !== undefined
@@ -316,6 +359,22 @@ async function saveMergedPizzaMonth(
   );
   if (error) throw new Error(`Failed saving acc_pizza_months: ${error.message}`);
 
+  const flatSalaryPayments: Array<Record<string, unknown>> = [];
+  for (const s of merged.salaries) {
+    const payments = Array.isArray(s.payments) ? s.payments : [];
+    for (const p of payments) {
+      flatSalaryPayments.push({
+        id: String(p.id || ""),
+        staffId: String(s.staffId || ""),
+        staffName: String(s.staffName || ""),
+        date: String(p.date || `${merged.period}-01`),
+        type: String(p.type || "").toLowerCase() === "salary" ? "salary" : "advance",
+        amount: round2(Number(p.amount) || 0),
+        note: String(p.note || ""),
+      });
+    }
+  }
+
   const sheetSynced = await pushPizzaMonthToSheet({
     year: merged.year,
     month: merged.month,
@@ -326,6 +385,7 @@ async function saveMergedPizzaMonth(
     lineman: merged.lineman,
     shopee: merged.shopee,
     salaries: merged.salaries,
+    salaryPayments: flatSalaryPayments,
     notes: merged.notes,
   });
 
@@ -628,16 +688,19 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       const staffName = String(p.staffName || "").trim();
       const date = String(p.date || "").slice(0, 10) || `${period}-01`;
       const amount = round2(Number(p.amount) || 0);
+      const payType: "salary" | "advance" =
+        String(p.type || "").toLowerCase() === "salary" ? "salary" : "advance";
       const note = String(p.note || "").trim();
       if (!staffId || !Number.isFinite(amount) || amount <= 0) {
         return res.status(400).json({ ok: false, error: "Staff and positive amount are required." });
       }
       const payId = `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const newPayment = { id: payId, date, type: payType, amount, note };
       const existingIdx = merged.salaries.findIndex((s: any) => String(s.staffId) === staffId);
       if (existingIdx >= 0) {
         const cur = merged.salaries[existingIdx] as any;
         const prevPayments = Array.isArray(cur.payments) ? [...cur.payments] : [];
-        const nextPayments = [...prevPayments, { id: payId, date, amount, note }];
+        const nextPayments = [...prevPayments, newPayment];
         const nextTotal =
           prevPayments.length > 0
             ? round2(nextPayments.reduce((acc, x) => acc + (Number(x.amount) || 0), 0))
@@ -654,16 +717,17 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
           staffName,
           amount,
           note: "",
-          payments: [{ id: payId, date, amount, note }],
+          payments: [newPayment],
         });
       }
 
       const { sheetSynced } = await saveMergedPizzaMonth(sb, merged, localRow as any);
 
+      const typeLabel = payType === "salary" ? "Salary (Month-end)" : "Advance";
       await notifyAccountingTelegram(
         "pizza",
         [
-          `💵 <b>Salary Payment</b>`,
+          `💵 <b>${typeLabel} Recorded</b>`,
           `👤 Staff: <b>${escHtml(staffName || staffId)}</b>`,
           `📅 Date: <b>${escHtml(date)}</b>`,
           `💰 Amount: <b>${escHtml(fmtThb(amount))}</b>`,

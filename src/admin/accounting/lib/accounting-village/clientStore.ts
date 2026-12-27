@@ -18,6 +18,7 @@ import type {
   VillagePartnerRules,
   VillageSalaryEntry,
   VillageSeasonConfig,
+  VillageStaffMember,
 } from "./types";
 
 function rowToConfig(row: Record<string, unknown>, season: string): VillageSeasonConfig {
@@ -247,6 +248,62 @@ export async function fetchSalariesByPeriod(period: string): Promise<VillageSala
     .eq("period", period)
     .order("department", { ascending: true })
     .order("staff_name", { ascending: true });
-  if (error) throw new Error(`Errore lettura stipendi ${period}: ${error.message}`);
+  if (error) throw new Error(`Error loading salaries ${period}: ${error.message}`);
   return (data || []).map((r) => rowToSalary(r as Record<string, unknown>));
+}
+
+export async function fetchVillageStaff(): Promise<VillageStaffMember[]> {
+  const { data, error } = await supabase
+    .from("acc_village_staff")
+    .select("*")
+    .order("department", { ascending: true })
+    .order("sort_order", { ascending: true })
+    .order("name", { ascending: true });
+  if (error) throw new Error(`Error loading Village staff: ${error.message}`);
+  return (data || []).map((r: any) => ({
+    id: String(r.id),
+    name: String(r.name || ""),
+    department: String(r.department || "FP") as StaffDepartment,
+    role: String(r.role || ""),
+    active: Boolean(r.active),
+    sortOrder: Number(r.sort_order) || 0,
+  }));
+}
+
+export async function upsertVillageSalaryEntry(entry: VillageSalaryEntry): Promise<VillageSalaryEntry> {
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("acc_village_salaries").upsert(
+    {
+      period: entry.period,
+      staff_id: entry.staffId,
+      season: entry.season,
+      staff_name: entry.staffName,
+      department: entry.department,
+      amount: Number(entry.amount) || 0,
+      loan: Number(entry.loan) || 0,
+      status_note: entry.statusNote || "",
+      updated_at: now,
+    },
+    { onConflict: "period,staff_id" }
+  );
+  if (error) throw new Error(`Error saving salary: ${error.message}`);
+  return { ...entry, updatedAt: now };
+}
+
+export async function upsertVillageStaffMember(member: VillageStaffMember): Promise<VillageStaffMember> {
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("acc_village_staff").upsert(
+    {
+      id: member.id,
+      name: member.name,
+      department: member.department,
+      role: member.role || "",
+      active: Boolean(member.active),
+      sort_order: Number(member.sortOrder) || 0,
+      updated_at: now,
+    },
+    { onConflict: "id" }
+  );
+  if (error) throw new Error(`Error saving staff member: ${error.message}`);
+  return member;
 }

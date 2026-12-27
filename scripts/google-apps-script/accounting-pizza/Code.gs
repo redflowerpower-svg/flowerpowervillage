@@ -655,6 +655,40 @@ function upsertMonthRecord_(rec) {
     });
   }
 
+  // 4b. Salary payments (individual Advance / Salary entries synced from Vercel)
+  if (Array.isArray(rec.salaryPayments)) {
+    var paySheet = getSpreadsheet_().getSheetByName(SHEET_NAMES.SALARY_PAYMENTS);
+    if (paySheet) {
+      var allPayValues = paySheet.getDataRange().getValues();
+      var keptPayRows = [];
+      for (var pIdx = 1; pIdx < allPayValues.length; pIdx++) {
+        if (normalizePeriod_(allPayValues[pIdx][1]) !== period) {
+          keptPayRows.push(allPayValues[pIdx]);
+        }
+      }
+      var newPayRows = rec.salaryPayments.map(function (p) {
+        return [
+          normalizeStr_(p.id),
+          period,
+          normalizeStr_(p.staffId),
+          normalizeStr_(p.staffName),
+          normalizeStr_(p.date) || (period + "-01"),
+          normalizeStr_(p.type) === "salary" ? "salary" : "advance",
+          round2_(p.amount),
+          normalizeStr_(p.note) || "",
+          nowIso,
+        ];
+      });
+      var mergedPays = keptPayRows.concat(newPayRows);
+      if (paySheet.getLastRow() > 1) {
+        paySheet.getRange(2, 1, paySheet.getLastRow() - 1, 9).clearContent();
+      }
+      if (mergedPays.length > 0) {
+        paySheet.getRange(2, 1, mergedPays.length, 9).setValues(mergedPays);
+      }
+    }
+  }
+
   // 5. Historical / notes
   var yearNum = Number(period.slice(0, 4));
   var monthNum = Number(period.slice(5, 7));

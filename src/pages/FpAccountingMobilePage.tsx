@@ -16,6 +16,8 @@ import {
   Receipt,
   Save,
   Trash2,
+  UserPlus,
+  Users,
   X,
   Zap,
 } from "lucide-react";
@@ -43,10 +45,13 @@ import {
   fetchEnergyBySeason,
   fetchSalariesByPeriod,
   fetchSeasonConfig,
+  fetchVillageStaff,
   saveSeasonConfig,
   upsertCostRecord,
   upsertDailyRecord,
   upsertEnergyReading,
+  upsertVillageSalaryEntry,
+  upsertVillageStaffMember,
 } from "../admin/accounting/lib/accounting-village/clientStore";
 import type {
   ActivitiesDaily,
@@ -55,15 +60,17 @@ import type {
   ExtraDaily,
   MarketDaily,
   RestaurantDaily,
+  StaffDepartment,
   VillageCostCode,
   VillageCostRecord,
   VillageDailyRecord,
   VillageEnabledModules,
   VillageSalaryEntry,
   VillageSeasonConfig,
+  VillageStaffMember,
 } from "../admin/accounting/lib/accounting-village/types";
 
-type TabId = "home" | "daily" | "costs" | "energy" | "summary";
+type TabId = "home" | "daily" | "costs" | "salaries" | "energy" | "summary";
 
 const OPERATIONAL_COST_CODES = VILLAGE_COST_CODES.filter(
   (c) => c.code !== "NOMINEE-FP" && c.code !== "PUBLIC-2"
@@ -165,10 +172,21 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const [costs, setCosts] = useState<VillageCostRecord[]>([]);
   const [energyList, setEnergyList] = useState<EnergyMetersReading[]>([]);
   const [salaries, setSalaries] = useState<VillageSalaryEntry[]>([]);
+  const [staffList, setStaffList] = useState<VillageStaffMember[]>([]);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Salaries editor state (Salary vs Advance)
+  const [payStaffId, setPayStaffId] = useState<string | null>(null);
+  const [payType, setPayType] = useState<"salary" | "advance">("advance");
+  const [payAmount, setPayAmount] = useState<string>("");
+  const [payNote, setPayNote] = useState<string>("");
+  const [showAddStaff, setShowAddStaff] = useState<boolean>(false);
+  const [newStaffName, setNewStaffName] = useState<string>("");
+  const [newStaffDept, setNewStaffDept] = useState<StaffDepartment>("FP");
+  const [newStaffRole, setNewStaffRole] = useState<string>("");
 
   // Daily editor draft
   const [dailyDraft, setDailyDraft] = useState<VillageDailyRecord>(() => createEmptyDaily(initialDate));
@@ -200,18 +218,20 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     setLoading(true);
     try {
       const targetSeason = getSeasonForPeriod(targetPeriod);
-      const [cfg, daily, costRows, energyRows, salRows] = await Promise.all([
+      const [cfg, daily, costRows, energyRows, salRows, staffRows] = await Promise.all([
         fetchSeasonConfig(targetSeason),
         fetchDailyByPeriod(targetPeriod),
         fetchCostsByPeriod(targetPeriod),
         fetchEnergyBySeason(targetSeason),
         fetchSalariesByPeriod(targetPeriod),
+        fetchVillageStaff(),
       ]);
       setConfig(cfg);
       setDailyList(daily);
       setCosts(costRows);
       setEnergyList(energyRows);
       setSalaries(salRows);
+      setStaffList(staffRows);
     } catch (err) {
       showToast(false, err instanceof Error ? err.message : "Failed loading Supabase data.");
     } finally {
@@ -291,6 +311,22 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     () => round2(costs.reduce((s, c) => s + (Number(c.amount) || 0), 0)),
     [costs]
   );
+
+  const activeStaff = useMemo(() => staffList.filter((s) => s.active), [staffList]);
+
+  const salarySplitTotals = useMemo(() => {
+    let salaryTotal = 0;
+    let advanceTotal = 0;
+    for (const s of salaries) {
+      salaryTotal += Number(s.amount) || 0;
+      advanceTotal += Number(s.loan) || 0;
+    }
+    return {
+      salaryTotal: round2(salaryTotal),
+      advanceTotal: round2(advanceTotal),
+      grandTotal: round2(salaryTotal + advanceTotal),
+    };
+  }, [salaries]);
 
   const filteredCosts = useMemo(
     () => (costFilter === "ALL" ? costs : costs.filter((c) => c.code === costFilter)),
@@ -421,7 +457,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         });
       }
       resetCostForm();
-      showToast(true, editingCostId ? "Expense updated." : "Expense saved.");
+      showToast(true, editingCostId ? "Cost updated." : "Cost saved.");
       if (!editingCostId) {
         void supabase.auth.getSession().then(({ data: s }) => {
           const tok = s.session?.access_token;
@@ -441,7 +477,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         });
       }
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error saving expense.");
+      showToast(false, err instanceof Error ? err.message : "Error saving cost.");
     } finally {
       setSaving(false);
     }
@@ -464,9 +500,79 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       setCosts((prev) => prev.filter((c) => c.id !== id));
       setConfirmDeleteId(null);
       if (editingCostId === id) resetCostForm();
-      showToast(true, "Expense deleted.");
+      showToast(true, "Cost deleted.");
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error deleting expense.");
+      showToast(false, err instanceof Error ? err.message : "Error deleting cost.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveSalaryEntry = async (member: VillageStaffMember) => {
+    const val = Number(payAmount.replace(",", "."));
+    if (!Number.isFinite(val) || val <= 0) {
+      showToast(false, "Enter a positive amount.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const existing = salaries.find((x) => x.staffId === member.id);
+      const nextSalary = payType === "salary" ? round2((existing?.amount || 0) + val) : round2(existing?.amount || 0);
+      const nextAdvance = payType === "advance" ? round2((existing?.loan || 0) + val) : round2(existing?.loan || 0);
+      const entry: VillageSalaryEntry = {
+        period,
+        season,
+        staffId: member.id,
+        staffName: member.name,
+        department: member.department,
+        amount: nextSalary,
+        loan: nextAdvance,
+        statusNote: payNote.trim() || existing?.statusNote || "",
+      };
+      const saved = await upsertVillageSalaryEntry(entry);
+      setSalaries((prev) => {
+        const exists = prev.some((x) => x.staffId === saved.staffId);
+        return exists
+          ? prev.map((x) => (x.staffId === saved.staffId ? saved : x))
+          : [...prev, saved];
+      });
+      setPayStaffId(null);
+      setPayAmount("");
+      setPayNote("");
+      showToast(true, `${payType === "salary" ? "Salary" : "Advance"} saved for ${member.name}.`);
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error saving salary.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddVillageStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newStaffName.trim().toUpperCase();
+    if (!cleanName) {
+      showToast(false, "Enter staff member name.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const member: VillageStaffMember = {
+        id: `vstf-${slug || "member"}-${Date.now().toString(36)}`,
+        name: cleanName,
+        department: newStaffDept,
+        role: newStaffRole.trim(),
+        active: true,
+        sortOrder: staffList.length,
+      };
+      const saved = await upsertVillageStaffMember(member);
+      setStaffList((prev) => [...prev, saved]);
+      setNewStaffName("");
+      setNewStaffRole("");
+      setShowAddStaff(false);
+      showToast(true, `Staff "${cleanName}" added.`);
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error adding staff.");
     } finally {
       setSaving(false);
     }
@@ -523,7 +629,8 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "home", label: "Home", icon: <Home className="h-5 w-5" /> },
     { id: "daily", label: "Daily", icon: <Calendar className="h-5 w-5" /> },
-    { id: "costs", label: "Expenses", icon: <Receipt className="h-5 w-5" /> },
+    { id: "costs", label: "Costs", icon: <Receipt className="h-5 w-5" /> },
+    { id: "salaries", label: "Salaries", icon: <Users className="h-5 w-5" /> },
     { id: "energy", label: "Energy", icon: <Zap className="h-5 w-5" /> },
     { id: "summary", label: "Summary", icon: <BarChart3 className="h-5 w-5" /> },
   ];
@@ -664,7 +771,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       <p className="text-[10px] text-slate-500">Services &amp; Extras</p>
                     </div>
                     <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Expenses</p>
+                      <p className="text-[10px] font-semibold text-slate-400">Costs</p>
                       <p className="mt-0.5 text-base font-black text-rose-400 tabular-nums">
                         {fmtBaht(totalCostsMonth)}
                       </p>
@@ -699,7 +806,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     className="rounded-2xl border border-amber-500/30 bg-amber-950/40 p-4 text-left hover:bg-amber-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
                     <Receipt className="h-5 w-5 text-amber-400" />
-                    <div className="mt-2 text-sm font-black text-white">+ New Expense</div>
+                    <div className="mt-2 text-sm font-black text-white">+ New Cost</div>
                     <div className="text-[10px] text-amber-300/80">18 codes, SHORTS &amp; KBank</div>
                   </button>
                   <button
@@ -724,13 +831,13 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   </button>
                 </section>
 
-                {/* Latest 5 Expenses (cloned from Pizza Home) */}
+                {/* Latest 5 Costs (cloned from Pizza Home) */}
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Latest Expenses
+                    Latest Costs
                   </h3>
                   {costs.length === 0 ? (
-                    <p className="text-xs text-slate-500">No expenses recorded yet.</p>
+                    <p className="text-xs text-slate-500">No costs recorded yet.</p>
                   ) : (
                     <div className="divide-y divide-slate-800">
                       {costs.slice(0, 5).map((c) => (
@@ -1021,7 +1128,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-black text-white flex items-center gap-1.5">
                       <Receipt className="h-4 w-4 text-amber-400" />
-                      {editingCostId ? "Edit Expense" : "New Expense"}
+                      {editingCostId ? "Edit Cost" : "New Cost"}
                     </h2>
                     {editingCostId && (
                       <button
@@ -1128,7 +1235,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     ) : (
                       <Plus className="h-4 w-4" />
                     )}
-                    <span>{editingCostId ? "Update Expense" : "Save Expense"}</span>
+                    <span>{editingCostId ? "Update Cost" : "Save Cost"}</span>
                   </button>
                 </form>
 
@@ -1137,7 +1244,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                        Recent Expenses ({filteredCosts.length})
+                        Recent Costs ({filteredCosts.length})
                       </h2>
                       <p className="text-xs font-black text-amber-300 tabular-nums">
                         {fmtBaht(filteredCostsTotal)}
@@ -1145,7 +1252,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     </div>
                     <select
                       id="fp-acc-cost-filter"
-                      aria-label="Filter expenses by code"
+                      aria-label="Filter costs by code"
                       value={costFilter}
                       onChange={(e) => setCostFilter(e.target.value)}
                       className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
@@ -1161,7 +1268,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                   {filteredCosts.length === 0 ? (
                     <p className="py-6 text-center text-xs text-slate-500">
-                      No expenses yet for {period}.
+                      No costs yet for {period}.
                     </p>
                   ) : (
                     <div className="divide-y divide-slate-800">
@@ -1203,7 +1310,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
-                                  aria-label="Edit expense"
+                                  aria-label="Edit cost"
                                   onClick={() => handleEditCost(c)}
                                   className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white cursor-pointer"
                                 >
@@ -1211,7 +1318,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                                 </button>
                                 <button
                                   type="button"
-                                  aria-label="Delete expense"
+                                  aria-label="Delete cost"
                                   onClick={() => setConfirmDeleteId(c.id)}
                                   className="rounded-lg bg-rose-950/70 p-1.5 text-rose-400 hover:text-rose-200 cursor-pointer"
                                 >
@@ -1223,6 +1330,232 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                         </div>
                       ))}
                     </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* ================= TAB: SALARIES (SALARY + ADVANCE) ================= */}
+            {tab === "salaries" && (
+              <div className="space-y-3">
+                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                      <Users className="h-4 w-4 text-sky-400" />
+                      Active Staff Salaries ({period})
+                    </h2>
+                    <span className="text-xs font-black text-sky-300 tabular-nums">
+                      {fmtBaht(salarySplitTotals.grandTotal)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-xl bg-slate-900/70 p-2.5 border border-slate-800">
+                      <p className="text-[10px] font-semibold text-slate-400">Salary (Month-end)</p>
+                      <p className="text-sm font-black text-emerald-400 tabular-nums">
+                        {fmtBaht(salarySplitTotals.salaryTotal)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-slate-900/70 p-2.5 border border-slate-800">
+                      <p className="text-[10px] font-semibold text-slate-400">Advance</p>
+                      <p className="text-sm font-black text-amber-300 tabular-nums">
+                        {fmtBaht(salarySplitTotals.advanceTotal)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {activeStaff.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">No active staff yet.</p>
+                    ) : (
+                      activeStaff.map((s) => {
+                        const entry = salaries.find((x) => x.staffId === s.id);
+                        const salVal = round2(entry?.amount || 0);
+                        const advVal = round2(entry?.loan || 0);
+                        const isAdding = payStaffId === s.id;
+                        return (
+                          <div
+                            key={s.id}
+                            className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-black text-white truncate">{s.name}</span>
+                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-slate-300">
+                                    {s.department}
+                                  </span>
+                                </div>
+                                {s.role && <div className="text-[10px] text-slate-400">{s.role}</div>}
+                              </div>
+                              <span className="text-xs font-black text-sky-300 tabular-nums shrink-0">
+                                Total: {fmtBaht(salVal + advVal)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-3 text-[10px]">
+                              <span className="text-emerald-400 font-bold tabular-nums">
+                                Salary: {fmtBaht(salVal)}
+                              </span>
+                              <span className="text-amber-300 font-bold tabular-nums">
+                                Advance: {fmtBaht(advVal)}
+                              </span>
+                            </div>
+
+                            {entry?.statusNote && (
+                              <div className="text-[10px] text-slate-400 truncate">
+                                Note: {entry.statusNote}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isAdding && payType === "advance") {
+                                    setPayStaffId(null);
+                                  } else {
+                                    setPayStaffId(s.id);
+                                    setPayType("advance");
+                                    setPayAmount("");
+                                    setPayNote("");
+                                  }
+                                }}
+                                className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                                  isAdding && payType === "advance"
+                                    ? "bg-amber-500 text-slate-950 border-amber-400"
+                                    : "bg-amber-950/40 text-amber-300 border-amber-500/40 hover:bg-amber-900/40"
+                                }`}
+                              >
+                                <Plus className="h-3 w-3" /> Advance
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isAdding && payType === "salary") {
+                                    setPayStaffId(null);
+                                  } else {
+                                    setPayStaffId(s.id);
+                                    setPayType("salary");
+                                    setPayAmount("");
+                                    setPayNote("");
+                                  }
+                                }}
+                                className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                                  isAdding && payType === "salary"
+                                    ? "bg-emerald-500 text-slate-950 border-emerald-400"
+                                    : "bg-emerald-950/40 text-emerald-300 border-emerald-500/40 hover:bg-emerald-900/40"
+                                }`}
+                              >
+                                <Plus className="h-3 w-3" /> Salary
+                              </button>
+                            </div>
+
+                            {isAdding && (
+                              <div className="space-y-2 border-t border-slate-800 pt-2">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  New {payType === "salary" ? "Salary (Month-end)" : "Advance"}
+                                </div>
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    inputMode="decimal"
+                                    placeholder="Amount (฿)"
+                                    value={payAmount}
+                                    onChange={(e) => setPayAmount(e.target.value)}
+                                    className={`w-32 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs font-black ${
+                                      payType === "salary" ? "text-emerald-300" : "text-amber-300"
+                                    }`}
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder={payType === "salary" ? "Note (e.g. Month-end)" : "Note (e.g. Advance)"}
+                                    value={payNote}
+                                    onChange={(e) => setPayNote(e.target.value)}
+                                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => void handleSaveSalaryEntry(s)}
+                                    className={`rounded-lg px-3 py-1.5 text-[11px] font-bold text-slate-950 cursor-pointer ${
+                                      payType === "salary"
+                                        ? "bg-emerald-500 hover:bg-emerald-400"
+                                        : "bg-amber-500 hover:bg-amber-400"
+                                    }`}
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+
+                {/* Add Staff Member */}
+                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddStaff((v) => !v)}
+                    className="w-full flex items-center justify-between text-xs font-black text-white cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <UserPlus className="h-4 w-4 text-emerald-400" />
+                      Add Staff Member
+                    </span>
+                    <span className="text-slate-400">{showAddStaff ? "−" : "+"}</span>
+                  </button>
+
+                  {showAddStaff && (
+                    <form onSubmit={(e) => void handleAddVillageStaff(e)} className="space-y-2.5 text-[11px] pt-1 border-t border-slate-800">
+                      <label className="block space-y-1">
+                        <span className="font-bold text-slate-400">Name</span>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. SOMCHAI"
+                          value={newStaffName}
+                          onChange={(e) => setNewStaffName(e.target.value)}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1">
+                          <span className="font-bold text-slate-400">Department</span>
+                          <select
+                            value={newStaffDept}
+                            onChange={(e) => setNewStaffDept(e.target.value as StaffDepartment)}
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                          >
+                            <option value="FP">FP</option>
+                            <option value="JV">JV (Wee)</option>
+                            <option value="SPA">SPA</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-slate-400">Role (optional)</span>
+                          <input
+                            type="text"
+                            placeholder="e.g. Garden"
+                            value={newStaffRole}
+                            onChange={(e) => setNewStaffRole(e.target.value)}
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                          />
+                        </label>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-black text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                      >
+                        Add Staff Member
+                      </button>
+                    </form>
                   )}
                 </section>
               </div>
@@ -1437,10 +1770,10 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                 {/* Costs Breakdown by Code */}
                 <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
-                  <h2 className="font-black text-white">🧾 Expenses by Code</h2>
+                  <h2 className="font-black text-white">🧾 Costs by Code</h2>
                   <div className="space-y-1.5">
                     {VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).length === 0 ? (
-                      <p className="text-slate-500">No expenses yet for {period}.</p>
+                      <p className="text-slate-500">No costs yet for {period}.</p>
                     ) : (
                       VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).map((c) => (
                         <div key={c.code} className="flex justify-between">
@@ -1450,7 +1783,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       ))
                     )}
                     <div className="flex justify-between border-t border-slate-800 pt-1.5 font-black text-rose-400">
-                      <span>Total Expenses</span>
+                      <span>Total Costs</span>
                       <span className="tabular-nums">{fmtBaht(totalCostsMonth)}</span>
                     </div>
                   </div>
@@ -1460,10 +1793,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                 <section className="rounded-2xl border border-emerald-500/30 bg-[#1e293b] p-4 space-y-2 text-xs">
                   <h2 className="font-black text-white">📊 Salaries &amp; Energy ({period})</h2>
                   <div className="space-y-1.5">
-                    <div className="flex justify-between"><span className="text-slate-400">Salaries FP</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.FP)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Salary (Month-end)</span><span className="font-bold text-emerald-300 tabular-nums">{fmtBaht(salarySplitTotals.salaryTotal)}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-400">Advance</span><span className="font-bold text-amber-300 tabular-nums">{fmtBaht(salarySplitTotals.advanceTotal)}</span></div>
+                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="text-slate-400">Salaries FP</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.FP)}</span></div>
                     <div className="flex justify-between"><span className="text-slate-400">Salaries JV (Wee)</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.JV)}</span></div>
                     <div className="flex justify-between"><span className="text-slate-400">Salaries SPA</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.SPA)}</span></div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Total Salaries</span><span className="font-black text-white tabular-nums">{fmtBaht(sectionTotals.salaryTotal)}</span></div>
+                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Total Salaries</span><span className="font-black text-white tabular-nums">{fmtBaht(salarySplitTotals.grandTotal)}</span></div>
                     <div className="flex justify-between pt-2"><span className="text-slate-400">JV Energy (kWh / ฿)</span><span className="font-bold text-sky-300 tabular-nums">{energyComputed.jvTotalUnits} kWh · {fmtBaht(energyComputed.jvTotalCost)}</span></div>
                     <div className="flex justify-between"><span className="text-slate-400">Real Solar (kWh)</span><span className="font-bold text-emerald-300 tabular-nums">{energyComputed.realSolarUnits} kWh</span></div>
                     <div className="flex justify-between"><span className="text-slate-400">Total PON Units</span><span className="font-bold text-amber-300 tabular-nums">{energyComputed.totalUnitsForPon} kWh</span></div>
@@ -1480,7 +1815,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         aria-label="FP Village Accounting navigation"
         className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 bg-[#0f172a]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="mx-auto max-w-lg grid grid-cols-5">
+        <div className="mx-auto max-w-lg grid grid-cols-6">
           {navItems.map((item) => {
             const active = tab === item.id;
             return (
