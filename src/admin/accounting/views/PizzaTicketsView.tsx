@@ -134,6 +134,9 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
   const [apiDati1Items, setApiDati1Items] = useState<PizzaItemLine[] | null>(null);
   const [apiDati2Headers, setApiDati2Headers] = useState<PizzaReceiptHeader[] | null>(null);
   const [loyverseApiLoading, setLoyverseApiLoading] = useState<boolean>(false);
+  const [kpsrGmailLoading, setKpsrGmailLoading] = useState<boolean>(false);
+  const [fastPreparing, setFastPreparing] = useState<boolean>(false);
+  const [fastPrepBanner, setFastPrepBanner] = useState<string>("");
   const [loyverseApiBanner, setLoyverseApiBanner] = useState<string>("");
   const [kpsrRaw, setKpsrRaw] = useState<string>("");
   const [parseError, setParseError] = useState<string>("");
@@ -323,6 +326,117 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
       setParseError(err instanceof Error ? err.message : "Errore connessione Loyverse API.");
     } finally {
       setLoyverseApiLoading(false);
+    }
+  };
+
+  const handleLoadKpsrFromGmail = async () => {
+    setParseError("");
+    setKpsrGmailLoading(true);
+    try {
+      const res = await fetch("/api/acc/gmail-bridge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "import-kshop", year: driveYear, month: driveMonth }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setParseError(data.error || "Errore lettura K-Shop da Gmail.");
+        return;
+      }
+      if (!data.result?.found || !data.result?.csvText) {
+        setParseError("Nessun CSV KPSR trovato in Gmail per questo mese.");
+        return;
+      }
+      setKpsrName(`Gmail (${data.result.csvFileName || "KPSR.csv"})`);
+      setKpsrRaw(data.result.csvText);
+      setLoyverseApiBanner(
+        `KPSR caricato da Gmail (${data.result.csvFileName})${data.result.pdfSavedPath ? " + PDF sbloccato (7820) salvato in Monthly Pon" : ""}.`
+      );
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : "Errore Gmail Bridge.");
+    } finally {
+      setKpsrGmailLoading(false);
+    }
+  };
+
+  const handleOneClickPrepareMonth = async () => {
+    setParseError("");
+    setFastPrepBanner("");
+    setLoyverseApiBanner("");
+    setFastPreparing(true);
+    try {
+      // Step A: Fetch live Loyverse receipts + items (+ KPSR from Drive if already saved)
+      const res = await fetch(
+        `/api/acc/loyverse?year=${driveYear}&month=${driveMonth}&action=tickets`,
+        { cache: "no-store" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Errore durante la lettura live da Loyverse API.");
+      }
+
+      const items: PizzaItemLine[] = data.dati1Items || [];
+      const headers: PizzaReceiptHeader[] = data.dati2Headers || [];
+      if (items.length === 0 || headers.length === 0) {
+        throw new Error("Loyverse API non ha restituito scontrini per il mese selezionato.");
+      }
+
+      setApiDati1Items(items);
+      setApiDati2Headers(headers);
+      setDati1Raw("");
+      setDati2Raw("");
+      setDati1Name(`Loyverse API (${data.period}) — ${data.lineCount} righe`);
+      setDati2Name(`Loyverse API (${data.period}) — ${data.receiptCount} scontrini`);
+
+      // Step B: Resolve KPSR (Drive -> current state -> Gmail Bridge)
+      let resolvedKpsrRaw = "";
+      if (data.kpsrRaw && data.kpsrName) {
+        resolvedKpsrRaw = data.kpsrRaw;
+        setKpsrName(`Drive (${data.period}) / ${data.kpsrName}`);
+        setKpsrRaw(data.kpsrRaw);
+      } else if (kpsrRaw) {
+        resolvedKpsrRaw = kpsrRaw;
+      } else {
+        try {
+          const gRes = await fetch("/api/acc/gmail-bridge", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "import-kshop", year: driveYear, month: driveMonth }),
+          });
+          if (gRes.ok) {
+            const gData = await gRes.json();
+            if (gData.result?.found && gData.result?.csvText) {
+              resolvedKpsrRaw = gData.result.csvText;
+              setKpsrName(`Gmail (${gData.result.csvFileName || "KPSR.csv"})`);
+              setKpsrRaw(gData.result.csvText);
+            }
+          }
+        } catch {
+          // Non-blocking fallback: stay on Step 1 and inform user
+        }
+      }
+
+      if (!resolvedKpsrRaw) {
+        setLoyverseApiBanner(
+          `Loyverse API pronto (${data.receiptCount} scontrini, ${data.lineCount} righe)! Manca solo KPSR_Check.csv: fai 1 tap su K-Shop per riceverlo in Gmail oppure caricalo qui sotto.`
+        );
+        return;
+      }
+
+      // Step C: Reconcile KPSR and jump straight to Step 3 (cut % & preview)
+      const kpsr = parseKpsrCheckCsv(resolvedKpsrRaw);
+      const initial = buildInitialReceipts(items, headers);
+      const { receipts, report } = reconcileKpsr(initial, kpsr);
+      setReconciledReceipts(receipts);
+      setKpsrReport(report);
+      setFastPrepBanner(
+        `Mese ${data.period} pronto! Loyverse (${data.receiptCount} scontrini) + KPSR riconciliati (${report.totTkPizzFinali} scontrini, ${report.totKpsrInseritiVerde} inseriti da KPSR, ${report.totKpsrErrECorr} corretti).`
+      );
+      setStep(3);
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : "Errore durante la preparazione rapida del mese.");
+    } finally {
+      setFastPreparing(false);
     }
   };
 
@@ -1178,6 +1292,17 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
                     Apri / Crea Cartella
                   </button>
                   <button
+                    id="pizza-one-click-prepare-btn"
+                    type="button"
+                    disabled={fastPreparing || loyverseApiLoading || driveLoading || kpsrGmailLoading}
+                    onClick={() => void handleOneClickPrepareMonth()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:from-emerald-700 hover:to-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    title="Scarica Loyverse API + KPSR (Drive o Gmail), esegue la riconciliazione e passa subito allo Step 3"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {fastPreparing ? "Preparazione mese..." : "Prepara Mese in 1 Clic"}
+                  </button>
+                  <button
                     id="pizza-load-loyverse-api-btn"
                     type="button"
                     disabled={loyverseApiLoading || driveLoading}
@@ -1187,6 +1312,17 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
                   >
                     <Zap className="h-4 w-4" />
                     {loyverseApiLoading ? "Lettura Loyverse..." : "Scarica Live da Loyverse API"}
+                  </button>
+                  <button
+                    id="pizza-load-kpsr-gmail-btn"
+                    type="button"
+                    disabled={kpsrGmailLoading || driveLoading}
+                    onClick={handleLoadKpsrFromGmail}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+                    title="Scarica KPSR CSV da Gmail e sblocca automaticamente il PDF (7820) per Monthly Pon"
+                  >
+                    <DownloadCloud className="h-4 w-4" />
+                    {kpsrGmailLoading ? "Lettura KPSR..." : "Scarica KPSR da Gmail"}
                   </button>
                   <button
                     id="pizza-load-drive-btn"
@@ -1513,6 +1649,25 @@ export function PizzaTicketsView({ onNavigate }: { onNavigate: (sub: AccountingS
         {/* STEP 3: Reduction % Cash/Card & Speciali */}
         {appMode === "monthly" && step === 3 && reductionResult && (
           <section className="space-y-6">
+            {kpsrReport && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-950">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <span className="font-semibold">
+                    {fastPrepBanner ||
+                      `Controllo KPSR completato: ${kpsrReport.totTkPizzFinali} scontrini finali · ${kpsrReport.totKpsrInseritiVerde} inseriti da KPSR · ${kpsrReport.totKpsrErrECorr} corretti · ${kpsrReport.totKpsrDoppi} doppi.`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-1 font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Ispeziona dettaglio KPSR (Step 2)
+                </button>
+              </div>
+            )}
+
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <h2 className="text-lg font-bold text-slate-900">
                 Valutazione &amp; Taglio Percentuale (Cash e Card)

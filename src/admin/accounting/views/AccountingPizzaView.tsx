@@ -268,6 +268,45 @@ export function AccountingPizzaView({ onNavigate }: { onNavigate: (sub: Accounti
     }
   }
 
+  async function handleImportAgenciesFromGmail() {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/acc/gmail-bridge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "import-agencies", year, month, force: true }),
+      });
+      const json = (await res.json()) as ApiPayload & {
+        error?: string;
+        result?: {
+          updatedLineman?: boolean;
+          updatedShopee?: boolean;
+          lineman?: { gross: number; net: number; mode: string } | null;
+          shopee?: { gross: number; net: number; orderCount: number } | null;
+        };
+      };
+      if (!res.ok) throw new Error(json.error || "Errore import agenzie da Gmail.");
+      const parts: string[] = [];
+      if (json.result?.lineman) {
+        parts.push(`LINE MAN ${fmtB(json.result.lineman.gross)} → netto ${fmtB(json.result.lineman.net)} (${json.result.lineman.mode})`);
+      }
+      if (json.result?.shopee) {
+        parts.push(`ShopeeFood ${fmtB(json.result.shopee.gross)} → netto ${fmtB(json.result.shopee.net)} (${json.result.shopee.orderCount} ordini)`);
+      }
+      applyPayload(
+        json,
+        parts.length > 0
+          ? `Importati da Gmail: ${parts.join(" · ")}`
+          : "Nessuna email LINE MAN / ShopeeFood trovata per questo mese."
+      );
+    } catch (err) {
+      setBanner({ type: "err", text: err instanceof Error ? err.message : "Errore Gmail Bridge." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleAddCost(e: React.FormEvent) {
     e.preventDefault();
     if (!data) return;
@@ -706,12 +745,26 @@ export function AccountingPizzaView({ onNavigate }: { onNavigate: (sub: Accounti
                         <input
                           id="cost-desc"
                           type="text"
-                          placeholder="Es. Makro, Gas, Elettricità, Ice..."
+                          list="pizza-cost-presets"
+                          placeholder="Es. Makro, Makro Invoice, Zaino, Gas, Ice..."
                           value={newCostDesc}
                           onChange={(e) => setNewCostDesc(e.target.value)}
                           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                           required
                         />
+                        <datalist id="pizza-cost-presets">
+                          <option value="Makro Invoice" />
+                          <option value="Zaino" />
+                          <option value="Makro" />
+                          <option value="Market" />
+                          <option value="Gasoline" />
+                          <option value="Public Water" />
+                          <option value="Egg" />
+                          <option value="Gas" />
+                          <option value="Ice" />
+                          <option value="PEA Electricity" />
+                          <option value="7-Eleven" />
+                        </datalist>
                       </div>
                       <div>
                         <label
@@ -1003,13 +1056,26 @@ export function AccountingPizzaView({ onNavigate }: { onNavigate: (sub: Accounti
 
                   {/* Agency Invoices (Pon) */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Fatture Agenzie Pon (LineMan &amp; Shopee)
-                    </h2>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Inserisci Lordo e Commissioni dall&apos;estratto conto di Pon. Il Netto entra
-                      nel bilancio senza duplicarsi con la cassa.
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-slate-900">
+                          Fatture Agenzie Pon (LineMan &amp; Shopee)
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Inserisci Lordo e Commissioni dall&apos;estratto conto oppure importali reali al centesimo da Gmail.
+                        </p>
+                      </div>
+                      <button
+                        id="btn-import-agencies-gmail"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleImportAgenciesFromGmail()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        Importa da Gmail
+                      </button>
+                    </div>
 
                     <div className="mt-4 space-y-4">
                       <div className="rounded-xl border border-slate-200 p-3">

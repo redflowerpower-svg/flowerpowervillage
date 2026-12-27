@@ -36,6 +36,7 @@ interface LocalStatus {
   sheetSyncEnabled?: boolean;
   supabaseConnected?: boolean;
   loyverseConfigured?: boolean;
+  gmailBridgeConfigured?: boolean;
   message?: string;
 }
 
@@ -212,6 +213,15 @@ export function AccountingDashboard({
               Loyverse API OK
             </span>
           )}
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+              status.gmailBridgeConfigured
+                ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-300"
+                : "border-stone-700 bg-stone-800 text-stone-400"
+            }`}
+          >
+            {status.gmailBridgeConfigured ? "Gmail Bridge OK" : "Gmail Bridge da attivare"}
+          </span>
         </div>
       </div>
 
@@ -221,6 +231,7 @@ export function AccountingDashboard({
           <AccountingHomeView
             onNavigate={handleNavigate}
             onOpenPayments={onOpenPayments}
+            gmailBridgeConfigured={Boolean(status.gmailBridgeConfigured)}
           />
         )}
         {activeSub === "village" && <VillageTicketsView onNavigate={handleNavigate} />}

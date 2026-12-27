@@ -6,6 +6,7 @@ import type { Plugin } from "vite";
 import * as XLSX from "xlsx";
 import { getAccountingEnv } from "./envLoader";
 import {
+  getSupabaseAdmin,
   getVillageMenuDishes,
   getVillageResiduals,
   isSupabaseConfigured,
@@ -31,7 +32,7 @@ import {
   scanPonMonthStatus,
   syncKsherToPon,
   syncTicketsToPon,
-  unlockExistingKpsrInPon,
+  unlockExistingPonPdf,
 } from "./pon/accountingPon";
 import { fetchLivePaymentsForMonth } from "./livePayments";
 import {
@@ -39,6 +40,14 @@ import {
   isLoyverseConfigured,
   verifyLoyverseToken,
 } from "./loyverse/loyverseApi";
+import {
+  importAgenciesFromGmail,
+  importKbankFromGmail,
+  importKshopFromGmail,
+  isGmailBridgeConfigured,
+  isKbankGmailBridgeConfigured,
+} from "./gmail/pizzeriaGmailBridge";
+import { runMonthlyAutopilot } from "./autopilot/monthlyAutopilot";
 import { parseCostsExcelBuffer } from "./accounting-pizza/parseCostsExcel";
 import {
   buildLoyverseImportSnapshot,
@@ -142,6 +151,18 @@ function dmyToIso(raw: string): string {
   const m = raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (!m) return raw.slice(0, 10);
   return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
+/**
+ * Matches ONLY invoiced Village suppliers entered in the Pizzeria Telegram Mini App:
+ * "Makro Invoice" (including macro/markro typos) and "Zaino".
+ * Plain "Makro" (without "Invoice") is intentionally excluded.
+ */
+function matchVillageInvoiceSupplier(description: string): "Makro Invoice" | "Zaino" | null {
+  const d = String(description || "").trim();
+  if (/\b(makro|macro|markro)\s+invoice\b/i.test(d)) return "Makro Invoice";
+  if (/\bzaino\b/i.test(d)) return "Zaino";
+  return null;
 }
 
 function resolveDriveAccountingRoot(): string {
@@ -316,6 +337,8 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         sheetSyncEnabled: isGoogleSheetSyncEnabled(),
         supabaseConnected: isSupabaseConfigured(),
         loyverseConfigured: isLoyverseConfigured(),
+        gmailBridgeConfigured: isGmailBridgeConfigured(),
+        kbankGmailBridgeConfigured: isKbankGmailBridgeConfigured(),
       });
       return true;
     }
@@ -361,6 +384,62 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         sendJson(res, 200, { ok: true, record });
         return true;
       }
+    }
+
+    // 2b. Village Suppliers (Makro Invoice & Zaino ONLY) auto-loaded from Telegram/Supabase costs
+    if (route === "village-suppliers" && method === "GET") {
+      const { year, month } = parseYearMonth(
+        url.searchParams.get("year"),
+        url.searchParams.get("month")
+      );
+      const period = `${year}-${String(month).padStart(2, "0")}`;
+      const syncSheet = url.searchParams.get("syncSheet") !== "0";
+      let sheetSynced = false;
+      if (syncSheet && isGoogleSheetSyncEnabled()) {
+        try {
+          const pullRes = await pullMonthFromSheet(year, month);
+          sheetSynced = pullRes.ok;
+        } catch {
+          sheetSynced = false;
+        }
+      }
+
+      const record = await getOrCreateMonthRecord(year, month);
+      const invoices = (record.costs || [])
+        .map((c) => {
+          const supplier = matchVillageInvoiceSupplier(String(c.description || ""));
+          if (!supplier) return null;
+          return {
+            id: c.id,
+            date: c.date,
+            supplier,
+            description: c.description,
+            amount: round2(Number(c.amount) || 0),
+            method: c.method || "CASH",
+            source: c.source || "telegram",
+            note: c.note || "",
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      const totalMakroInvoice = round2(
+        invoices.filter((i) => i.supplier === "Makro Invoice").reduce((s, i) => s + i.amount, 0)
+      );
+      const totalZaino = round2(
+        invoices.filter((i) => i.supplier === "Zaino").reduce((s, i) => s + i.amount, 0)
+      );
+      const totalAll = round2(totalMakroInvoice + totalZaino);
+
+      sendJson(res, 200, {
+        period,
+        sheetSynced,
+        invoices,
+        totalMakroInvoice,
+        totalZaino,
+        totalAll,
+      });
+      return true;
     }
 
     // 3. Village Ticket Generator
@@ -661,6 +740,204 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         dati2Headers: data.dati2Headers,
         kpsrName,
         kpsrRaw,
+      });
+      return true;
+    }
+
+    // 5d. Monthly Auto-Pilot Orchestrator (non-destructive by default; force=true refreshes all)
+    if (route === "autopilot" && method === "POST") {
+      const body = await readJsonBody<{ year?: number; month?: number; force?: boolean }>(req);
+      const { year, month } = parseYearMonth(
+        body.year ? String(body.year) : null,
+        body.month ? String(body.month) : null
+      );
+      const report = await runMonthlyAutopilot({
+        year,
+        month,
+        force: Boolean(body.force),
+      });
+      sendJson(res, 200, report);
+      return true;
+    }
+
+    // 5e. Pizzeria & KBank Gmail Bridge (K-Shop CSV+PDF 7820, LINE MAN, ShopeeFood, KBank FPP/FPV 09083)
+    if (route === "gmail-bridge" && method === "POST") {
+      const body = await readJsonBody<{
+        action: "import-kshop" | "import-agencies" | "import-kbank";
+        year?: number;
+        month?: number;
+        force?: boolean;
+        password?: string;
+        slot?: "fpp_bank" | "fpv_bank" | "both";
+      }>(req);
+      const { year, month } = parseYearMonth(
+        body.year ? String(body.year) : null,
+        body.month ? String(body.month) : null
+      );
+
+      if (body.action === "import-kbank") {
+        if (!isKbankGmailBridgeConfigured()) {
+          sendJson(res, 400, {
+            error:
+              "Gmail Bridge non configurato. Segui scripts/google-apps-script/pizzeria-gmail-bridge/README_SETUP.md e aggiungi PIZZERIA_GMAIL_BRIDGE_URL/SECRET (o KBANK_GMAIL_BRIDGE_URL/SECRET) in .env.local.",
+          });
+          return true;
+        }
+        const result = await importKbankFromGmail(year, month, {
+          slot: body.slot || "both",
+          password: body.password || "09083",
+        });
+        const ponStatus = await scanPonMonthStatus(year, month);
+        sendJson(res, 200, { ok: true, result, status: ponStatus });
+        return true;
+      }
+
+      if (!isGmailBridgeConfigured()) {
+        sendJson(res, 400, {
+          error:
+            "Pizzeria Gmail Bridge non configurato. Segui scripts/google-apps-script/pizzeria-gmail-bridge/README_SETUP.md e aggiungi PIZZERIA_GMAIL_BRIDGE_URL e PIZZERIA_GMAIL_BRIDGE_SECRET in .env.local.",
+        });
+        return true;
+      }
+
+      if (body.action === "import-kshop") {
+        const result = await importKshopFromGmail(year, month, {
+          password: body.password || "7820",
+        });
+        const ponStatus = await scanPonMonthStatus(year, month);
+        sendJson(res, 200, { ok: true, result, status: ponStatus });
+        return true;
+      }
+
+      if (body.action === "import-agencies") {
+        const result = await importAgenciesFromGmail(year, month, {
+          force: body.force !== false,
+        });
+        const payload = await buildAccountingPizzaPayload(year, month);
+        sendJson(res, 200, { ok: true, result, ...payload });
+        return true;
+      }
+
+      sendJson(res, 400, { error: "Azione gmail-bridge non valida." });
+      return true;
+    }
+
+    // 5f. Manual Monthly Telegram Reminder Checklist (local button in Auto-Pilot card)
+    if (route === "monthly-reminder" && method === "POST") {
+      const body = await readJsonBody<{ year?: number; month?: number }>(req);
+      const { year, month } = parseYearMonth(
+        body.year ? String(body.year) : null,
+        body.month ? String(body.month) : null
+      );
+      const period = `${year}-${String(month).padStart(2, "0")}`;
+      const monthsIt = [
+        "Gennaio",
+        "Febbraio",
+        "Marzo",
+        "Aprile",
+        "Maggio",
+        "Giugno",
+        "Luglio",
+        "Agosto",
+        "Settembre",
+        "Ottobre",
+        "Novembre",
+        "Dicembre",
+      ];
+      const monthLabel = `${monthsIt[month - 1]} ${year}`;
+      const prevYear = month === 1 ? year - 1 : year;
+      const prevMonth = month === 1 ? 12 : month - 1;
+      const prevPeriod = `${prevYear}-${String(prevMonth).padStart(2, "0")}`;
+
+      const record = await getOrCreateMonthRecord(year, month);
+      const suppliersCount = (record.costs || []).filter(
+        (c) => matchVillageInvoiceSupplier(String(c.description || "")) !== null
+      ).length;
+      const hasLoyverse = Boolean(record.loyverseImport && record.loyverseImport.dishes.length > 0);
+      const hasLineman = Number(record.lineman?.gross || 0) > 0;
+      const hasShopee = Number(record.shopee?.gross || 0) > 0;
+
+      const ponStatus = await scanPonMonthStatus(year, month);
+      const resLookup = await getVillageResiduals(prevPeriod);
+      const residualAmt = resLookup.record?.residualForNextMonth ?? null;
+
+      const readyLines = [
+        `• Loyverse API: ${hasLoyverse ? "già importato" : "pronto al download automatico"}`,
+        `• Pagamenti Ksher & Omise: live dal gestionale`,
+        `• Fatture Telegram Makro Invoice / Zaino: <b>${suppliersCount}</b> trovate per il Village`,
+        `• LINE MAN / Shopee: ${hasLineman && hasShopee ? "già compilati" : "recuperabili da Gmail Bridge"}`,
+        `• Cartella Monthly Pon: <b>${ponStatus.completedCount}/${ponStatus.totalCount}</b> documenti pronti`,
+      ];
+      if (residualAmt !== null) {
+        readyLines.push(
+          `• Residuo Village riportato: <b>${residualAmt.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} THB</b>`
+        );
+      }
+
+      const missingPonSlots = ponStatus.slots
+        .filter((s) => !s.ready)
+        .map((s) => s.label);
+
+      const message = [
+        `✅✅✅✅✅✅✅✅✅✅`,
+        `📅 <b>Checklist Chiusura Contabile — ${monthLabel} (${period})</b>`,
+        ``,
+        `<b>Stato attuale:</b>`,
+        ...readyLines,
+        ``,
+        missingPonSlots.length > 0
+          ? `<b>Da completare:</b>\n${missingPonSlots.map((s) => `• ${s}`).join("\n")}`
+          : `🎉 <b>Tutti i documenti Monthly Pon sono pronti!</b>`,
+        ``,
+        `Apri sul PC: <code>http://localhost:3000/admin?dept=accounting</code>`,
+      ].join("\n");
+
+      let botToken = getAccountingEnv("TELEGRAM_VILLAGE_BOT_TOKEN").trim();
+      let chatId = getAccountingEnv("TELEGRAM_VILLAGE_CHAT_ID").trim();
+      try {
+        const sb = getSupabaseAdmin();
+        const { data } = await sb
+          .from("telegram_config")
+          .select("bot_token, chat_id")
+          .eq("id", "village")
+          .maybeSingle();
+        if (data?.bot_token && data?.chat_id) {
+          botToken = String(data.bot_token);
+          chatId = String(data.chat_id);
+        }
+      } catch {
+        // fallback to env vars
+      }
+
+      if (!botToken || !chatId) {
+        sendJson(res, 400, {
+          ok: false,
+          error: "Credenziali Telegram Village non configurate.",
+          preview: message,
+        });
+        return true;
+      }
+
+      const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: message,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          message_thread_id: 9,
+        }),
+      });
+      const tgJson = (await tgRes.json()) as { ok?: boolean; description?: string };
+      sendJson(res, 200, {
+        ok: Boolean(tgJson.ok),
+        period,
+        telegramSent: Boolean(tgJson.ok),
+        error: tgJson.ok ? undefined : tgJson.description || "Errore invio Telegram.",
       });
       return true;
     }
@@ -1009,10 +1286,17 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         }
 
         const body = await readJsonBody<{
-          action: "sync-tickets" | "sync-ksher" | "unlock-kpsr" | "rename-existing" | "open-folder";
+          action:
+            | "sync-tickets"
+            | "sync-ksher"
+            | "unlock-kpsr"
+            | "unlock-pdf"
+            | "rename-existing"
+            | "open-folder";
           year?: number;
           month?: number;
           target?: "village" | "pizza" | "all";
+          slot?: PonUploadSlot;
           fileName?: string;
           password?: string;
         }>(req);
@@ -1040,12 +1324,15 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
           return true;
         }
 
-        if (body.action === "unlock-kpsr") {
-          const unlockResult = await unlockExistingKpsrInPon({
+        if (body.action === "unlock-kpsr" || body.action === "unlock-pdf") {
+          const slot: PonUploadSlot = body.slot || "kpsr";
+          const defaultPwd = slot === "kpsr" ? "7820" : "09083";
+          const unlockResult = await unlockExistingPonPdf({
             year,
             month,
+            slot,
             fileName: body.fileName,
-            password: body.password || "7820",
+            password: body.password || defaultPwd,
           });
           const status = await scanPonMonthStatus(year, month);
           sendJson(res, 200, { ok: true, unlockResult, status });

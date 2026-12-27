@@ -15,6 +15,9 @@ import {
   FileText,
   HardDriveUpload,
   FolderOpen,
+  DownloadCloud,
+  RotateCcw,
+  X,
 } from "lucide-react";
 import { calculateSuppliersTarget } from "../lib/accounting/suppliers";
 import {
@@ -95,6 +98,23 @@ function formatPeriodLabel(year: number, month: number): string {
   return `${MONTHS[month - 1]} ${year}`;
 }
 
+function formatIsoToDmy(iso: string): string {
+  const parts = String(iso || "").slice(0, 10).split("-");
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+interface TelegramSupplierInvoice {
+  id: string;
+  date: string;
+  supplier: "Makro Invoice" | "Zaino";
+  description: string;
+  amount: number;
+  method?: string;
+  source?: string;
+  note?: string;
+}
+
 export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: AccountingSubView) => void }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [year, setYear] = useState(2026);
@@ -104,7 +124,7 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
   // Step 1: Suppliers + Ksher PDF
   const [suppliers, setSuppliers] = useState<SupplierEntry[]>([
     { id: "sup-1", name: "Residual suppliers old months", amount: 0, taxable: true },
-    { id: "sup-2", name: "Makro", amount: 0, taxable: true },
+    { id: "sup-2", name: "Makro Invoice", amount: 0, taxable: true },
     { id: "sup-3", name: "Zaino", amount: 0, taxable: true },
     { id: "sup-4", name: "David Salumi", amount: 0, taxable: true },
     { id: "sup-5", name: "Cigarettes Shop", amount: 0, taxable: false },
@@ -133,11 +153,126 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
   const [savingResidual, setSavingResidual] = useState(false);
   const [residualSaveMessage, setResidualSaveMessage] = useState<string | null>(null);
 
+  // Telegram/Supabase auto-loaded Makro & Zaino invoices (with reversible X removal)
+  const [tgLoading, setTgLoading] = useState(false);
+  const [tgBanner, setTgBanner] = useState<string | null>(null);
+  const [excludedTgInvoices, setExcludedTgInvoices] = useState<SupplierEntry[]>([]);
+
+  async function loadTelegramSuppliers(
+    targetYear: number,
+    targetMonth: number,
+    opts?: { syncSheet?: boolean; forceReplace?: boolean }
+  ) {
+    setTgLoading(true);
+    if (opts?.forceReplace) setTgBanner(null);
+    try {
+      const syncFlag = opts?.syncSheet !== false ? "1" : "0";
+      const res = await fetch(
+        `/api/acc/village-suppliers?year=${targetYear}&month=${targetMonth}&syncSheet=${syncFlag}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        if (opts?.forceReplace) {
+          setTgBanner("Errore durante il caricamento delle fatture Makro Invoice / Zaino da Telegram.");
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        invoices?: TelegramSupplierInvoice[];
+        totalAll?: number;
+      };
+      const invoices = Array.isArray(data.invoices) ? data.invoices : [];
+      const mapped: SupplierEntry[] = invoices.map((inv) => {
+        const suffixNote = inv.note ? ` — ${inv.note}` : "";
+        const methodTag = inv.method ? ` (${inv.method})` : "";
+        return {
+          id: `tg-inv-${inv.id}`,
+          name: `${inv.supplier} · ${formatIsoToDmy(inv.date)}${methodTag}${suffixNote}`,
+          amount: inv.amount,
+          taxable: true,
+        };
+      });
+
+      const force = Boolean(opts?.forceReplace);
+      if (mapped.length === 0) {
+        if (force) {
+          setExcludedTgInvoices([]);
+          setSuppliers((prev) => prev.filter((s) => !s.id.startsWith("tg-inv-")));
+        }
+        setTgBanner(
+          `Nessuna fattura "Makro Invoice" o "Zaino" trovata su Telegram per ${formatPeriodLabel(targetYear, targetMonth)} (le voci "Makro" semplici vengono escluse automaticamente).`
+        );
+        return;
+      }
+
+      setSuppliers((prev) => {
+        const hasTgRows = prev.some((s) => s.id.startsWith("tg-inv-"));
+        const sup2 = prev.find((s) => s.id === "sup-2");
+        const sup3 = prev.find((s) => s.id === "sup-3");
+        const placeholdersUntouched =
+          (!sup2 || sup2.amount === 0) && (!sup3 || sup3.amount === 0);
+
+        if (!force && (hasTgRows || !placeholdersUntouched)) {
+          return prev;
+        }
+
+        const cleaned = prev.filter((s) => {
+          if (s.id.startsWith("tg-inv-")) return false;
+          if ((s.id === "sup-2" || s.id === "sup-3") && s.amount === 0) return false;
+          return true;
+        });
+
+        const sup1Idx = cleaned.findIndex((s) => s.id === "sup-1");
+        if (sup1Idx >= 0) {
+          return [
+            ...cleaned.slice(0, sup1Idx + 1),
+            ...mapped,
+            ...cleaned.slice(sup1Idx + 1),
+          ];
+        }
+        return [...mapped, ...cleaned];
+      });
+
+      if (force) setExcludedTgInvoices([]);
+      const total = data.totalAll ?? mapped.reduce((acc, r) => acc + r.amount, 0);
+      setTgBanner(
+        `Caricate ${mapped.length} fatture Makro Invoice / Zaino da Telegram (Totale ${formatBaht(total)}) — le voci "Makro" semplici sono già escluse; usa X per scartare eventuali altre righe.`
+      );
+    } catch {
+      if (opts?.forceReplace) {
+        setTgBanner("Impossibile contattare il server locale per le fatture Telegram.");
+      }
+    } finally {
+      setTgLoading(false);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     const prev = getPreviousPeriod(year, month);
     const prevKey = formatPeriod(prev.year, prev.month);
     const currKey = formatPeriod(year, month);
+
+    setExcludedTgInvoices([]);
+    setTgBanner(null);
+    setSuppliers((prevSuppliers) => {
+      const withoutTg = prevSuppliers.filter((s) => !s.id.startsWith("tg-inv-"));
+      const hasSup2 = withoutTg.some((s) => s.id === "sup-2");
+      const hasSup3 = withoutTg.some((s) => s.id === "sup-3");
+      const sup1Idx = withoutTg.findIndex((s) => s.id === "sup-1");
+      const placeholders: SupplierEntry[] = [];
+      if (!hasSup2) placeholders.push({ id: "sup-2", name: "Makro Invoice", amount: 0, taxable: true });
+      if (!hasSup3) placeholders.push({ id: "sup-3", name: "Zaino", amount: 0, taxable: true });
+      if (placeholders.length === 0) return withoutTg;
+      if (sup1Idx >= 0) {
+        return [
+          ...withoutTg.slice(0, sup1Idx + 1),
+          ...placeholders,
+          ...withoutTg.slice(sup1Idx + 1),
+        ];
+      }
+      return [...placeholders, ...withoutTg];
+    });
 
     async function loadResidualsForPeriod() {
       try {
@@ -166,10 +301,12 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
       }
     }
 
-    loadResidualsForPeriod();
+    void loadResidualsForPeriod();
+    void loadTelegramSuppliers(year, month, { syncSheet: true, forceReplace: false });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [year, month]);
 
   const supplierCalc = useMemo(
@@ -218,7 +355,27 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
   }
 
   function removeSupplier(id: string) {
-    setSuppliers((prev) => prev.filter((s) => s.id !== id));
+    setSuppliers((prev) => {
+      const target = prev.find((s) => s.id === id);
+      if (target && target.id.startsWith("tg-inv-")) {
+        setExcludedTgInvoices((exPrev) =>
+          exPrev.some((e) => e.id === target.id) ? exPrev : [...exPrev, target]
+        );
+      }
+      return prev.filter((s) => s.id !== id);
+    });
+  }
+
+  function restoreExcludedInvoice(entry: SupplierEntry) {
+    setExcludedTgInvoices((prev) => prev.filter((e) => e.id !== entry.id));
+    setSuppliers((prev) => {
+      if (prev.some((s) => s.id === entry.id)) return prev;
+      const sup1Idx = prev.findIndex((s) => s.id === "sup-1");
+      if (sup1Idx >= 0) {
+        return [...prev.slice(0, sup1Idx + 1), entry, ...prev.slice(sup1Idx + 1)];
+      }
+      return [entry, ...prev];
+    });
   }
 
   async function runGeneration(nextSeedOffset = seedOffset) {
@@ -552,15 +709,41 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
                     Inserisci i costi dei fornitori per calcolare l&apos;obiettivo di incasso mensile con ricarico.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={addSupplier}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Aggiungi fornitore
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    id="village-sync-telegram-suppliers-btn"
+                    type="button"
+                    disabled={tgLoading}
+                    onClick={() =>
+                      void loadTelegramSuppliers(year, month, {
+                        syncSheet: true,
+                        forceReplace: true,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    <DownloadCloud className="h-3.5 w-3.5" />
+                    {tgLoading ? "Caricamento..." : "Carica Makro Invoice & Zaino da Telegram"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addSupplier}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Aggiungi fornitore
+                  </button>
+                </div>
               </div>
+
+              {tgBanner && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-900">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-indigo-600" />
+                    <span>{tgBanner}</span>
+                  </div>
+                </div>
+              )}
 
               {prevResidualRecord && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
@@ -603,12 +786,19 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
                           />
                         </td>
                         <td className="py-2 pr-2">
-                          <input
-                            type="text"
-                            value={s.name}
-                            onChange={(e) => updateSupplier(s.id, { name: e.target.value })}
-                            className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm"
-                          />
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={s.name}
+                              onChange={(e) => updateSupplier(s.id, { name: e.target.value })}
+                              className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm"
+                            />
+                            {s.id.startsWith("tg-inv-") && (
+                              <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                Telegram
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2 pr-2">
                           <input
@@ -622,19 +812,58 @@ export function VillageTicketsView({ onNavigate }: { onNavigate: (sub: Accountin
                           />
                         </td>
                         <td className="py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => removeSupplier(s.id)}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {s.id.startsWith("tg-inv-") ? (
+                            <button
+                              type="button"
+                              onClick={() => removeSupplier(s.id)}
+                              aria-label="Rimuovi fattura dal ricarico"
+                              title="Escludi questa fattura (es. cibo staff — non applica ricarico)"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => removeSupplier(s.id)}
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+
+              {excludedTgInvoices.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950 space-y-1.5">
+                  <div className="font-semibold">
+                    Fatture Telegram escluse (es. cibo staff — nessun ricarico):
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {excludedTgInvoices.map((ex) => (
+                      <span
+                        key={ex.id}
+                        className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700"
+                      >
+                        <span className="truncate max-w-[260px]">{ex.name}</span>
+                        <span className="font-bold text-slate-900">{formatBaht(ex.amount)}</span>
+                        <button
+                          type="button"
+                          onClick={() => restoreExcludedInvoice(ex)}
+                          className="inline-flex items-center gap-0.5 font-bold text-emerald-700 hover:underline"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Ripristina
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid gap-4 rounded-xl bg-slate-50 p-4 sm:grid-cols-4 border border-slate-200">
                 <div>
