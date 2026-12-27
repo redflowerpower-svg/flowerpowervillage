@@ -2063,6 +2063,190 @@ async function buildVillageAccountingPayload(
   };
 }
 
+    // 6. Local Dev parity for /fp-accounting Pizza Mobile API (/api/acc/mobile-pizza)
+    if (route === "mobile-pizza" || route === "acc-mobile-pizza") {
+      const targetPeriodRaw =
+        method === "GET"
+          ? url.searchParams.get("period")
+          : null;
+      const body =
+        method === "POST"
+          ? await readJsonBody<{
+              action?: string;
+              period?: string;
+              cost?: {
+                id?: string;
+                date?: string;
+                description?: string;
+                amount?: number;
+                method?: string;
+                note?: string;
+              };
+              id?: string;
+              income?: {
+                date?: string;
+                cash?: number;
+                scan?: number;
+                card?: number;
+                lineman?: number;
+                shopee?: number;
+                note?: string;
+              };
+              salaries?: Array<{ staffId: string; staffName: string; amount: number; note?: string }>;
+            }>(req)
+          : {};
+
+      if (method === "POST" && body.action === "notify-village") {
+        sendJson(res, 200, { ok: true, telegramSent: false, localMode: true });
+        return true;
+      }
+
+      const periodStr = String(targetPeriodRaw || body.period || "").trim();
+      const now = new Date();
+      const pm = periodStr.match(/^(\d{4})-(\d{2})$/);
+      const year = pm ? Number.parseInt(pm[1], 10) : now.getFullYear();
+      const month = pm ? Number.parseInt(pm[2], 10) : now.getMonth() + 1;
+      const period = `${year}-${String(month).padStart(2, "0")}`;
+
+      if (isGoogleSheetSyncEnabled()) {
+        try {
+          await pullMonthFromSheet(year, month);
+        } catch {
+          // Use Supabase cache if offline
+        }
+      }
+
+      const record = await getOrCreateMonthRecord(year, month);
+      const staff = await getStaffRoster();
+
+      const buildResp = (rec: typeof record, sheetSynced: boolean) => {
+        const bd = rec.dailyBreakdown || {};
+        let cash = 0;
+        let scan = 0;
+        let card = 0;
+        let lineman = 0;
+        let shopee = 0;
+        let registerTotal = 0;
+        let daysCount = 0;
+        for (let d = 1; d <= 31; d++) {
+          const key = String(d);
+          const det = bd[key];
+          const hs = Number(rec.dailyHotSpring?.[key]) || 0;
+          if (det) {
+            cash += Number(det.cash) || 0;
+            scan += Number(det.scan) || 0;
+            card += Number(det.card) || 0;
+            lineman += Number(det.lineman) || 0;
+            shopee += Number(det.shopee) || 0;
+            registerTotal += Number(det.registerTotal) || (Number(det.cash) || 0) + (Number(det.scan) || 0) + (Number(det.card) || 0);
+            if ((Number(det.registerTotal) || 0) > 0 || (Number(det.lineman) || 0) > 0 || (Number(det.shopee) || 0) > 0) daysCount += 1;
+          } else if (hs > 0) {
+            registerTotal += hs;
+            daysCount += 1;
+          }
+        }
+        return {
+          ok: true,
+          period,
+          year,
+          month,
+          costs: rec.costs || [],
+          dailyHotSpring: rec.dailyHotSpring || {},
+          dailyBreakdown: bd,
+          lineman: rec.lineman,
+          shopee: rec.shopee,
+          salaries: rec.salaries || [],
+          notes: rec.notes || "",
+          dailySummary: {
+            daysCount,
+            cash: round2(cash),
+            scan: round2(scan),
+            card: round2(card),
+            registerTotal: round2(registerTotal),
+            lineman: round2(lineman),
+            shopee: round2(shopee),
+          },
+          staff,
+          sheetSynced,
+        };
+      };
+
+      if (method === "GET") {
+        sendJson(res, 200, buildResp(record, isGoogleSheetSyncEnabled()));
+        return true;
+      }
+
+      if (method === "POST") {
+        if (body.action === "upsert-cost" && body.cost) {
+          const c = body.cost;
+          const id = c.id || `pwa-${c.date}-${Date.now().toString(36)}`;
+          const entry = {
+            id,
+            date: String(c.date || "").slice(0, 10),
+            description: String(c.description || "").trim(),
+            amount: round2(Number(c.amount) || 0),
+            method: (c.method || "CASH") as CostEntry["method"],
+            source: "mobile_pwa" as const,
+            note: String(c.note || "").trim(),
+          };
+          const exists = (record.costs || []).some((x) => x.id === id);
+          record.costs = exists
+            ? (record.costs || []).map((x) => (x.id === id ? entry : x))
+            : [...(record.costs || []), entry];
+          record.costs.sort((a, b) => a.date.localeCompare(b.date));
+          const saved = await saveMonthRecord(record);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
+          sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+        if (body.action === "delete-cost" && body.id) {
+          record.costs = (record.costs || []).filter((x) => x.id !== body.id);
+          const saved = await saveMonthRecord(record);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
+          sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+        if (body.action === "save-daily-income" && body.income) {
+          const inc = body.income;
+          const date = String(inc.date || "").slice(0, 10);
+          const dayNum = String(Number.parseInt(date.slice(8, 10), 10));
+          const cash = round2(Number(inc.cash) || 0);
+          const scan = round2(Number(inc.scan) || 0);
+          const card = round2(Number(inc.card) || 0);
+          const lineman = round2(Number(inc.lineman) || 0);
+          const shopee = round2(Number(inc.shopee) || 0);
+          const registerTotal = round2(cash + scan + card);
+          record.dailyBreakdown = {
+            ...(record.dailyBreakdown || {}),
+            [dayNum]: {
+              registerTotal,
+              cash,
+              scan,
+              card,
+              lineman,
+              shopee,
+              note: String(inc.note || "").trim(),
+              updatedAt: new Date().toISOString(),
+            },
+          };
+          record.dailyHotSpring = { ...(record.dailyHotSpring || {}), [dayNum]: registerTotal };
+          const saved = await saveMonthRecord(record);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
+          sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+        if (body.action === "save-salaries" && Array.isArray(body.salaries)) {
+          record.salaries = body.salaries;
+          const saved = await saveMonthRecord(record);
+          const pushed = isGoogleSheetSyncEnabled() ? (await pushMonthToSheet(saved)).ok : false;
+          sendJson(res, 200, buildResp(saved, pushed));
+          return true;
+        }
+      }
+      sendJson(res, 400, { ok: false, error: "Invalid mobile-pizza request." });
+      return true;
+    }
+
     // 7. Accounting Flower Power Village (Supabase acc_village_* + Octorate + KBank FPV + Partner PDFs)
     if (route === "village-accounting/upload-bookings" && method === "POST") {
       const formData = await readFormData(req);
