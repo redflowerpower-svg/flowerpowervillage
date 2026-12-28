@@ -220,9 +220,36 @@ export function classifyVillageSlip(
     }
   }
 
-  // 3. Domain keywords
+  // 3. Domain keywords (exact Excel category mapping)
   if (/P\.?\s*J\.?\s*POWER|พีเจ\s*เพาเวอร์/i.test(combinedUpper)) {
     return { code: "ENERGY-FP", description: "Energy (select meter)", matchedRule: "Electricity: PJ Power" };
+  }
+  if (/ENERGY\s*(JUNGLE|JV)|ELECTRICITY\s*(JUNGLE|JV)/i.test(combinedUpper)) {
+    return { code: "ENERGY-JV", description: caption.trim() || "Energy Jungle Villa", matchedRule: "Auto: ENERGY-JV" };
+  }
+  if (/\b(ELECTRICITY|ENERGY\s+FLOWER\s+POWER|ENERGY\s+SAUNA|ENERGY\s+GUEST\s*HOUSE|ENERGY\s+LODGES|PEA\b)/i.test(combinedUpper)) {
+    return { code: "ENERGY-FP", description: caption.trim() || "Energy", matchedRule: "Auto: ENERGY-FP" };
+  }
+  if (/PUBLIC\s*WATER|\bWATER\b|ประปา/i.test(combinedUpper)) {
+    return {
+      code: "WATER",
+      description: caption.trim() || "Public Water",
+      matchedRule: "Auto: WATER",
+    };
+  }
+  if (/\b(ACCOUNTING|ACCOUNTANT|TAX|VAT|SSO|SOCIAL\s*SECURITY|DBD)\b|บัญชี|ภาษี|ประกันสังคม/i.test(combinedUpper)) {
+    return {
+      code: "ACCOUNT",
+      description: caption.trim() || "Accounting",
+      matchedRule: "Auto: ACCOUNT",
+    };
+  }
+  if (/\bDIESEL\b|ดีเซล/i.test(combinedUpper)) {
+    return {
+      code: "DIESEL",
+      description: caption.trim() || "Diesel",
+      matchedRule: "Auto: DIESEL",
+    };
   }
   if (combinedUpper.includes("WEE") || combinedUpper.includes("JUNGLE VILLA")) {
     return {
@@ -236,13 +263,6 @@ export function classifyVillageSlip(
       code: "TRSFR-OUT-SPA",
       description: caption.trim() || "Transfer OUT SPA",
       matchedRule: "Partner: SPA",
-    };
-  }
-  if (combinedUpper.includes("WATER") || combinedUpper.includes("ประปา")) {
-    return {
-      code: "WATER",
-      description: caption.trim() || "Public Water",
-      matchedRule: "Keyword: WATER",
     };
   }
 
@@ -712,7 +732,7 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
         ? `🏷️ Code: <b>Out Cost Restaurant</b> <i>(added to daily closing)</i>`
         : isElec
         ? `🏷️ Code: <b>${escHtml(draft.villageCode)}</b> <i>(Electricity)</i>`
-        : `🏷️ Code: <b>ORDINARY</b>`
+        : `🏷️ Code: <b>${escHtml(draft.villageCode)}</b>`
       : `💳 Method: <b>${escHtml(draft.pizzaMethod)}</b>`,
     `📝 Description: <b>${escHtml(isVillage ? draft.villageDescription : draft.pizzaDescription)}</b>`,
   ];
@@ -1554,10 +1574,35 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         if (matched) {
           if (matched.branch === "village") {
             matched.villageDescription = rawText;
+            const reClass = classifyVillageSlip(
+              {
+                isPaymentSlip: true,
+                dateIso: matched.dateIso,
+                amountThb: matched.amountThb,
+                bankName: matched.bankName,
+                senderAccountLast4: matched.senderAccountLast4,
+                senderName: matched.senderName,
+                recipientName: matched.recipientName,
+                referenceId: matched.referenceId,
+                memo: matched.memo,
+                suggestedDescription: rawText,
+              },
+              rawText,
+              []
+            );
+            if (reClass.code !== "ORDINARY" && matched.villageTarget !== "rest_out_cost") {
+              matched.villageCode = reClass.code;
+              if (reClass.code === "ENERGY-FP" && /P\.?\s*J\.?\s*POWER|พีเจ\s*เพาเวอร์/i.test(rawText)) {
+                matched.isElectricity = true;
+              }
+              matched.matchedRule = `Manual + ${reClass.matchedRule}`;
+            } else {
+              matched.matchedRule = "Manual description";
+            }
           } else {
             matched.pizzaDescription = rawText;
+            matched.matchedRule = "Manual description";
           }
-          matched.matchedRule = "Manual description";
           matched.awaitingDescription = false;
           const promptMsgId = matched.replyPromptMsgId;
           matched.replyPromptMsgId = undefined;
@@ -1671,14 +1716,14 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       referenceId: parsed.referenceId,
       memo: parsed.memo,
       caption,
-      villageCode: isPjPower ? "ENERGY-FP" : "ORDINARY",
+      villageCode: isPjPower ? "ENERGY-FP" : vClass.code,
       villageTarget: "cost",
       villageDescription: isPjPower ? "Energy (select meter)" : vClass.description,
       isElectricity: isPjPower,
       appliedRestOutCostAmount: 0,
       pizzaMethod: pClass.method,
       pizzaDescription: pClass.description,
-      matchedRule: branch === "village" ? (isPjPower ? "Electricity: PJ Power (select meter)" : "Default: ORDINARY") : pClass.matchedRule,
+      matchedRule: branch === "village" ? (isPjPower ? "Electricity: PJ Power (select meter)" : vClass.matchedRule) : pClass.matchedRule,
       duplicateWarning: "",
       createdAt: new Date().toISOString(),
     };

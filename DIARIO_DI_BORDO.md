@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🏷️ [28/12/2026 - ORE 20:03] · ASSOCIAZIONE AUTOMATICA CATEGORIE EXCEL (TELEGRAM + APP VILLAGE)
+- Aggiornati [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) e [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx): associazione immediata per `WATER` (`Public Water`/TH), `ACCOUNT` (`Accounting`/`Tax`/`VAT`/`SSO`/`DBD`/TH), `DIESEL`, `ENERGY-JV` (`Energy Jungle Villa`/`JV`), `ENERGY-FP` (`PJ Power`/TH/`PEA`), `TRSFR-OUT-WEE` e `TRSFR-OUT-SPA`. Funziona anche al salvataggio della descrizione manuale (`✏️ Description`).
+- Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### ⚡ [28/12/2026 - ORE 19:51] · SELETTORE CONTATORE `PJ POWER` (ELETTRICITÀ) & RINOMINA `Lodges` → `GuestHouse`
 - Rinominato `Energy Lodges` → **`Energy GuestHouse`** in [constants.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/constants.ts) e live su Supabase (`acc_village_config` per `2025-26` e `2026-27`).
 - Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts): riconoscimento automatico di `P.J.POWER CO.,LTD.` (anche senza spazio e in Thai) come elettricità con 4 pulsanti contatore (`Flower Power`, `Sauna`, `Jungle Villa` → `ENERGY-JV`, `GuestHouse`) più `ORDINARY` / `OUT COST REST.` di riserva.
