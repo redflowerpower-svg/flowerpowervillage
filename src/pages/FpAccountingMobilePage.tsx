@@ -1127,7 +1127,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                         <option value="">— Select quick item —</option>
                         {config.costShortcuts.map((sc, idx) => (
                           <option key={`${sc.code}-${sc.description}-${idx}`} value={String(idx)}>
-                            {sc.code} · {sc.description}
+                            {sc.description}
                             {sc.defaultAmount ? ` (${sc.defaultAmount})` : ""}
                           </option>
                         ))}
