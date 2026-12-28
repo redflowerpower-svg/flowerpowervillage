@@ -432,3 +432,68 @@ export async function fetchVillageStatsData(
     .filter((b) => b.totalIncomes > 0 || b.totalCosts > 0 || b.totalSalary > 0)
     .sort((a, b) => b.period.localeCompare(a.period));
 }
+
+export interface StaffDayOffItem {
+  id: string;
+  date: string;
+  fraction: 0.5 | 1;
+  note?: string;
+}
+
+export async function fetchVillageDaysOff(
+  period: string
+): Promise<Record<string, StaffDayOffItem[]>> {
+  const { data, error } = await supabase
+    .from("acc_village_history")
+    .select("payload")
+    .eq("id", `days_off_${period}`)
+    .maybeSingle();
+  if (error) return {};
+  const payload = (data?.payload as Record<string, StaffDayOffItem[]>) || {};
+  return payload && typeof payload === "object" ? payload : {};
+}
+
+export async function saveVillageDaysOffMap(
+  period: string,
+  season: string,
+  map: Record<string, StaffDayOffItem[]>
+): Promise<void> {
+  const { error } = await supabase.from("acc_village_history").upsert(
+    {
+      id: `days_off_${period}`,
+      dataset: "staff_days_off",
+      season,
+      period,
+      payload: map,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+  if (error) throw new Error(`Error saving days off: ${error.message}`);
+}
+
+export async function fetchVillageBaseSalaries(): Promise<Record<string, number>> {
+  const { data, error } = await supabase
+    .from("acc_village_history")
+    .select("payload")
+    .eq("id", "staff_base_salaries")
+    .maybeSingle();
+  if (error) return {};
+  const payload = (data?.payload as Record<string, number>) || {};
+  return payload && typeof payload === "object" ? payload : {};
+}
+
+export async function saveVillageBaseSalaries(map: Record<string, number>): Promise<void> {
+  const { error } = await supabase.from("acc_village_history").upsert(
+    {
+      id: "staff_base_salaries",
+      dataset: "staff_base_salaries",
+      season: "global",
+      period: "all",
+      payload: map,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+  if (error) throw new Error(`Error saving base salaries: ${error.message}`);
+}

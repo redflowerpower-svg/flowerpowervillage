@@ -678,17 +678,26 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       req.method === "GET" ? req.query?.period : body.period
     );
 
-    const [{ data: localRow }, { data: staffRows }, sheetPull] = await Promise.all([
+    const [{ data: localRow }, { data: staffRows }, { data: baseSalRow }, sheetPull] = await Promise.all([
       sb.from("acc_pizza_months").select("*").eq("period", period).maybeSingle(),
       sb
         .from("acc_pizza_staff")
         .select("*")
         .order("sort_order", { ascending: true })
         .order("id", { ascending: true }),
+      sb
+        .from("acc_village_history")
+        .select("payload")
+        .eq("id", "pizza_staff_base_salaries")
+        .maybeSingle(),
       req.method === "GET"
         ? pullFreshPizzaMonthFromSheet(period)
         : Promise.resolve({ month: null, staff: null, ok: false }),
     ]);
+    const baseSalaries: Record<string, number> =
+      baseSalRow?.payload && typeof baseSalRow.payload === "object"
+        ? (baseSalRow.payload as Record<string, number>)
+        : {};
 
     const merged = mergeMonth(
       period,
@@ -785,6 +794,7 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         historical,
         dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
         staff,
+        baseSalaries,
         sheetSynced: sheetPull.ok,
       });
     }
@@ -1064,6 +1074,97 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
         staff,
         sheetSynced,
+      });
+    }
+
+    if (action === "add-day-off") {
+      const staffId = String(body.staffId || "").trim();
+      const staffName = String(body.staffName || "").trim();
+      const date = String(body.date || "").slice(0, 10) || `${period}-01`;
+      const fraction: 0.5 | 1 = Number(body.fraction) === 0.5 ? 0.5 : 1;
+      if (!staffId) {
+        return res.status(400).json({ ok: false, error: "staffId is required." });
+      }
+      const offItem = {
+        id: `off-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        date,
+        fraction,
+      };
+      const idx = merged.salaries.findIndex((s: any) => String(s.staffId) === staffId);
+      if (idx >= 0) {
+        const cur = merged.salaries[idx] as any;
+        const prevOff = Array.isArray(cur.daysOff) ? [...cur.daysOff] : [];
+        merged.salaries[idx] = { ...cur, daysOff: [...prevOff, offItem] };
+      } else {
+        merged.salaries.push({
+          staffId,
+          staffName,
+          amount: 0,
+          note: "",
+          payments: [],
+          daysOff: [offItem],
+        } as any);
+      }
+      const { sheetSynced } = await saveMergedPizzaMonth(sb, merged, localRow as any);
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff,
+        sheetSynced,
+      });
+    }
+
+    if (action === "delete-day-off") {
+      const staffId = String(body.staffId || "").trim();
+      const dayOffId = String(body.dayOffId || "").trim();
+      if (!staffId || !dayOffId) {
+        return res.status(400).json({ ok: false, error: "staffId and dayOffId are required." });
+      }
+      const idx = merged.salaries.findIndex((s: any) => String(s.staffId) === staffId);
+      if (idx >= 0) {
+        const cur = merged.salaries[idx] as any;
+        const prevOff = Array.isArray(cur.daysOff) ? cur.daysOff : [];
+        merged.salaries[idx] = {
+          ...cur,
+          daysOff: prevOff.filter((x: any) => String(x.id) !== dayOffId),
+        };
+      }
+      const { sheetSynced } = await saveMergedPizzaMonth(sb, merged, localRow as any);
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff,
+        sheetSynced,
+      });
+    }
+
+    if (action === "set-staff-base-salary") {
+      const staffId = String(body.staffId || "").trim();
+      const amount = round2(Math.max(0, Number(body.amount) || 0));
+      if (!staffId) {
+        return res.status(400).json({ ok: false, error: "staffId is required." });
+      }
+      const nextBase = { ...baseSalaries, [staffId]: amount };
+      await sb.from("acc_village_history").upsert(
+        {
+          id: "pizza_staff_base_salaries",
+          dataset: "pizza_staff_base_salaries",
+          season: "global",
+          period: "all",
+          payload: nextBase,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "id" }
+      );
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff,
+        baseSalaries: nextBase,
+        sheetSynced: false,
       });
     }
 
