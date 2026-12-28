@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔁 [28/12/2026 - ORE 19:03] · RETRY AUTOMATICO `fetch failed` + TRACCIAMENTO STEP SU WEBHOOK RICEVUTE
+- Dopo lo screenshot `Receipt read error: fetch failed` (non proveniente da Gemini ma da reset di rete verso Telegram/download immagine su Vercel serverless), aggiunto `fetchWithRetry` (2 tentativi + timeout) su `tgCall` e `downloadTelegramFile` in [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) e tracciamento dello step esatto (`send_status`, `download_file`, `gemini_ocr`, `check_duplicate`, `save_draft`, `send_card`).
+- Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🧾 [28/12/2026 - ORE 19:00] · FIX FALLBACK GEMINI OCR RICEVUTE BANCARIE TELEGRAM
 - Dai log Vercel rilevato fallimento simultaneo sulla ricevuta di Simona nel topic Village (`gemini-3.6-flash:HTTP503`, `gemini-flash-latest:HTTP503`, `gemini-2.5-flash:HTTP404`, `gemini-1.5-flash:HTTP404`).
 - Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) con catena di 6 modelli attivi e indipendenti (`gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.7-flash`, `gemini-flash-lite-latest`, `gemini-3.5-flash-lite`, `gemini-flash-latest`), timeout di `9s` per richiesta e `try/catch` per errori di rete.

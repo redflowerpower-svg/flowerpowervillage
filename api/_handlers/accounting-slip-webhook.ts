@@ -324,12 +324,45 @@ function fmtThb(n: number): string {
   return `${Number(n || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ฿`;
 }
 
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit | undefined,
+  stepLabel: string,
+  retries = 2,
+  timeoutMs = 10000
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * attempt));
+        continue;
+      }
+    }
+  }
+  const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+  throw new Error(`[${stepLabel}] ${msg}`);
+}
+
 async function tgCall(botToken: string, method: string, payload: Record<string, unknown>) {
-  const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  const res = await fetchWithRetry(
+    `https://api.telegram.org/bot${botToken}/${method}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    `tg_${method}`,
+    2,
+    8000
+  );
   return (await res.json()) as { ok?: boolean; result?: any; description?: string };
 }
 
@@ -339,7 +372,13 @@ async function downloadTelegramFile(botToken: string, fileId: string): Promise<{
   if (!info?.ok || !filePath) {
     throw new Error(`Telegram getFile fallito: ${info?.description || "file_path mancante"}`);
   }
-  const fileRes = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`);
+  const fileRes = await fetchWithRetry(
+    `https://api.telegram.org/file/bot${botToken}/${filePath}`,
+    undefined,
+    "tg_download",
+    2,
+    10000
+  );
   if (!fileRes.ok) throw new Error(`Download file Telegram fallito (HTTP ${fileRes.status})`);
   const arr = await fileRes.arrayBuffer();
   const ext = String(filePath).toLowerCase();
@@ -877,6 +916,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
   }
 
   const update = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) || {};
+  let step = "init";
 
   try {
     // 1. Callback query (confirmation / edit buttons)
@@ -1151,6 +1191,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       return res.status(200).json({ ok: true });
     }
 
+    step = "send_status";
     const statusMsg = await tgCall(cfg.botToken, "sendMessage", {
       chat_id: chatIdStr,
       ...(threadId ? { message_thread_id: threadId } : {}),
@@ -1159,7 +1200,9 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
     });
     const statusMsgId = statusMsg?.result?.message_id;
 
+    step = "download_file";
     const { buffer, mimeType } = await downloadTelegramFile(cfg.botToken, fileId);
+    step = "gemini_ocr";
     const parsed = await parseSlipWithGemini(cfg.geminiKey, buffer, mimeType);
 
     if (!parsed.isPaymentSlip || parsed.amountThb <= 0) {
@@ -1216,6 +1259,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       createdAt: new Date().toISOString(),
     };
 
+    step = "check_duplicate";
     const dupCheck = await checkDuplicateDetailed(sb, draft);
     if (dupCheck.kind === "exact") {
       const branchLabel =
@@ -1256,8 +1300,10 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
     }
 
     draft.duplicateWarning = dupCheck.warning;
+    step = "save_draft";
     await saveDraft(sb, draft);
 
+    step = "send_card";
     const card = renderDraftCard(draft);
     if (statusMsgId) {
       await editDraftCardSafe(cfg.botToken, chatIdStr, statusMsgId, draft, card);
@@ -1274,7 +1320,8 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
     return res.status(200).json({ ok: true, draftId });
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const errMsg = rawMsg.startsWith("[") ? rawMsg : `[${step}] ${rawMsg}`;
     console.error("[accounting-slip-webhook]", errMsg);
     try {
       const msgObj = update?.message;
