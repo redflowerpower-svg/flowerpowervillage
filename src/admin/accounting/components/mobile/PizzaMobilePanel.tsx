@@ -907,19 +907,23 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
               onChange={(e) => setCostDate(e.target.value)}
             />
 
-            <label className="fp-label">Quick Items</label>
-            <div className="fp-chips" id="quickItemsGrid">
+            <label className="fp-label" htmlFor="quickItemsSelect">Quick Items</label>
+            <select
+              id="quickItemsSelect"
+              className="fp-select"
+              value=""
+              onChange={(e) => {
+                const name = e.target.value;
+                if (name) handleQuickItem(name);
+              }}
+            >
+              <option value="">— Select quick item —</option>
               {sortedQuickItems.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  className="fp-chip"
-                  onClick={() => handleQuickItem(name)}
-                >
+                <option key={name} value={name}>
                   {name}
-                </button>
+                </option>
               ))}
-            </div>
+            </select>
 
             <label className="fp-label" htmlFor="costDesc">Description</label>
             <input
