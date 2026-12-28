@@ -192,7 +192,7 @@ export function matchVillageRestOutCost(
   text: string
 ): { label: string } | null {
   const s = String(text || "");
-  if (/\b(CP\s*AXTRA|CP\s*ASTRA|CPIASTRA|MAKRO|MACRO|MARKRO)\b|แม็คโคร/i.test(s)) {
+  if (/\b(CP[_\s-]*AXTRA(?:[_\s-]*PUBLIC)?|CP[_\s-]*ASTRA(?:[_\s-]*PUBLIC)?|CPIASTRA|MAKRO|MACRO|MARKRO)\b|แม็คโคร/i.test(s)) {
     return { label: "Makro" };
   }
   if (/\bZAINO\b/i.test(s)) {

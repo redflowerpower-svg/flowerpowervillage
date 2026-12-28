@@ -52,6 +52,7 @@ import type {
   VillageStaffMember,
 } from "../admin/accounting/lib/accounting-village/types";
 import "../admin/accounting/components/mobile/accountingMobileTheme.css";
+import { MathNumberInput, evalMathExpr } from "../admin/accounting/components/mobile/MathNumberInput";
 
 type TabId = "home" | "daily" | "costs" | "salaries" | "energy" | "summary";
 type SummaryMode = "month" | "season" | "all";
@@ -123,21 +124,36 @@ interface NumberFieldProps {
   step?: string;
 }
 
-function NumberField({ id, label, value, onChange, hint, step = "any" }: NumberFieldProps) {
+function NumberField({ id, label, value, onChange, hint }: NumberFieldProps) {
+  const [draft, setDraft] = useState<string>(numVal(value));
+
+  useEffect(() => {
+    const ext = numVal(value);
+    const currEval = evalMathExpr(draft);
+    if (ext === "" && (currEval === null || currEval === 0)) return;
+    if (currEval !== null && Math.abs(currEval - (value ?? 0)) < 0.001) return;
+    setDraft(ext);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
   return (
     <div>
       <label htmlFor={id} className="fp-label" style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
         <span>{label}</span>
         {hint && <span style={{ color: "#34d399", fontSize: 10 }}>{hint}</span>}
       </label>
-      <input
+      <MathNumberInput
         id={id}
-        type="number"
-        inputMode="decimal"
-        step={step}
         placeholder="0"
-        value={numVal(value)}
-        onChange={(e) => onChange(numOrUndef(e.target.value))}
+        value={draft}
+        onChangeText={(txt) => {
+          setDraft(txt);
+          const evaluated = evalMathExpr(txt);
+          onChange(txt.trim() === "" ? undefined : evaluated ?? undefined);
+        }}
+        onCommitNumber={(n) => {
+          onChange(n === null ? undefined : n);
+        }}
         className="fp-input"
       />
     </div>
@@ -284,21 +300,33 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     };
   }, [summaryMode, season]);
 
-  // Sync dailyDraft with selectedDate
+  // Sync dailyDraft with selectedDate (default N° Food Staff = active staff + 2 for new/unset days)
   useEffect(() => {
+    const activeCount = staffList.filter((s) => s.active).length;
+    const defaultFoodStaff = activeCount > 0 ? activeCount + 2 : undefined;
     const found = dailyList.find((d) => d.entryDate === selectedDate);
     if (found) {
       setDailyDraft({
         ...found,
-        restaurant: { ...found.restaurant },
+        restaurant: {
+          ...found.restaurant,
+          nFoodStaff:
+            found.restaurant?.nFoodStaff !== undefined && found.restaurant?.nFoodStaff !== null
+              ? found.restaurant.nFoodStaff
+              : defaultFoodStaff,
+        },
         extra: { ...found.extra },
         activities: { ...found.activities },
         market: { ...found.market },
       });
     } else {
-      setDailyDraft(createEmptyDaily(selectedDate));
+      const empty = createEmptyDaily(selectedDate);
+      if (defaultFoodStaff !== undefined) {
+        empty.restaurant.nFoodStaff = defaultFoodStaff;
+      }
+      setDailyDraft(empty);
     }
-  }, [selectedDate, dailyList]);
+  }, [selectedDate, dailyList, staffList]);
 
   useEffect(() => {
     if (!editingCostId && !costDate.startsWith(period)) {
@@ -535,8 +563,8 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
   const handleSaveCost = async (e: React.FormEvent) => {
     e.preventDefault();
-    const amountNum = Number(costAmount.replace(",", "."));
-    if (!Number.isFinite(amountNum) || amountNum === 0) {
+    const amountNum = evalMathExpr(costAmount);
+    if (amountNum === null || !Number.isFinite(amountNum) || amountNum === 0) {
       showToast(false, "Please enter a valid amount.");
       return;
     }
@@ -544,6 +572,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       showToast(false, "Please select a date.");
       return;
     }
+    const qtyNum = costQty.trim() !== "" ? evalMathExpr(costQty) : null;
     setSaving(true);
     try {
       const costPeriod = costDate.slice(0, 7);
@@ -556,7 +585,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         code: costCode,
         description: costDesc.trim() || VILLAGE_COST_CODE_MAP[costCode].label,
         amount: round2(amountNum),
-        quantity: costQty.trim() !== "" ? Number(costQty.replace(",", ".")) : null,
+        quantity: qtyNum,
         partnerTag: VILLAGE_COST_CODE_MAP[costCode].partnerTag,
         source: "mobile_pwa",
       };
@@ -620,9 +649,9 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   };
 
   const handleSaveSalary = async (member: VillageStaffMember, payType: "advance" | "salary") => {
-    const raw = (salInputs[member.id] || "").replace(",", ".");
-    const val = Number(raw);
-    if (!raw || !Number.isFinite(val) || val <= 0) {
+    const raw = salInputs[member.id] || "";
+    const val = evalMathExpr(raw);
+    if (!raw.trim() || val === null || !Number.isFinite(val) || val <= 0) {
       showToast(false, "Please enter an amount greater than 0.");
       return;
     }
@@ -994,7 +1023,13 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       label="N° Food Staff"
                       value={dailyDraft.restaurant.nFoodStaff}
                       onChange={(v) => setRestField("nFoodStaff", v)}
-                      hint={dailyDraft.restaurant.nFoodStaff ? `= ${fmtB((dailyDraft.restaurant.nFoodStaff || 0) * config.foodStaffRate)}` : undefined}
+                      hint={
+                        activeStaff.length > 0
+                          ? `def ${activeStaff.length}+2${dailyDraft.restaurant.nFoodStaff ? ` · ${fmtB((dailyDraft.restaurant.nFoodStaff || 0) * config.foodStaffRate)}` : ""}`
+                          : dailyDraft.restaurant.nFoodStaff
+                          ? `= ${fmtB((dailyDraft.restaurant.nFoodStaff || 0) * config.foodStaffRate)}`
+                          : undefined
+                      }
                       step="1"
                     />
                     <NumberField id="d-rest-cash" label="Cash (฿)" value={dailyDraft.restaurant.cash} onChange={(v) => setRestField("cash", v)} />
@@ -1173,14 +1208,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   <div className={costCode === "DIESEL" || costCode === "WATER" ? "fp-grid2" : ""}>
                     <div>
                       <label className="fp-label" htmlFor="c-amount">Amount (฿)</label>
-                      <input
+                      <MathNumberInput
                         id="c-amount"
-                        type="number"
-                        inputMode="decimal"
-                        step="any"
-                        placeholder="0.00"
+                        placeholder="0.00 (or 500+300)"
                         value={costAmount}
-                        onChange={(e) => setCostAmount(e.target.value)}
+                        onChangeText={setCostAmount}
                         className="fp-input"
                       />
                     </div>
@@ -1189,14 +1221,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                         <label className="fp-label" htmlFor="c-qty">
                           {costCode === "DIESEL" ? "Quantity (cans)" : "Water units"}
                         </label>
-                        <input
+                        <MathNumberInput
                           id="c-qty"
-                          type="number"
-                          inputMode="decimal"
-                          step="any"
                           placeholder={costCode === "DIESEL" ? String(config.dieselTanicheDefault) : "0"}
                           value={costQty}
-                          onChange={(e) => setCostQty(e.target.value)}
+                          onChangeText={setCostQty}
                           className="fp-input"
                         />
                       </div>
@@ -1346,16 +1375,13 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                           </div>
 
                           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                            <input
-                              type="number"
-                              step="0.01"
-                              inputMode="decimal"
+                            <MathNumberInput
                               id={`v-sal-${member.id}`}
                               className="fp-input"
                               placeholder={`Amount (${period})`}
                               value={salInputs[member.id] || ""}
-                              onChange={(e) =>
-                                setSalInputs((prev) => ({ ...prev, [member.id]: e.target.value }))
+                              onChangeText={(txt) =>
+                                setSalInputs((prev) => ({ ...prev, [member.id]: txt }))
                               }
                               style={{ flex: 1, marginBottom: 0, padding: 7 }}
                             />
@@ -1596,16 +1622,16 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                             >
                               New ({period})
                             </div>
-                            <input
+                            <MathNumberInput
                               id={`m-${m.key}`}
-                              type="number"
-                              inputMode="decimal"
-                              step="any"
                               placeholder="0"
                               value={currVal === 0 ? "" : String(currVal)}
-                              onChange={(e) => {
-                                const v = numOrUndef(e.target.value) ?? 0;
+                              onChangeText={(txt) => {
+                                const v = evalMathExpr(txt) ?? 0;
                                 setEnergyDraft((d) => ({ ...d, [m.key]: v }));
+                              }}
+                              onCommitNumber={(n) => {
+                                setEnergyDraft((d) => ({ ...d, [m.key]: n ?? 0 }));
                               }}
                               className={`fp-input ${hasDrop ? "fp-input-err" : ""}`}
                               style={{ marginBottom: 0, fontWeight: 800 }}

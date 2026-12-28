@@ -10,6 +10,7 @@ import {
   round2,
 } from "../../lib/accounting-pizza/types";
 import "./accountingMobileTheme.css";
+import { MathNumberInput, evalMathExpr } from "./MathNumberInput";
 
 type PizzaTab = "home" | "income" | "costs" | "salaries" | "summary";
 type SummaryMode = "month" | "last12" | "year" | "all";
@@ -369,10 +370,10 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
 
   // Live Cash Check (exact MiniApp.html formula)
   const cashCheck = useMemo(() => {
-    const reg = round2(Number(incRegister.replace(",", ".")) || 0);
-    const cash = round2(Number(incCash.replace(",", ".")) || 0);
-    const scan = round2(Number(incScan.replace(",", ".")) || 0);
-    const card = round2(Number(incCard.replace(",", ".")) || 0);
+    const reg = round2(evalMathExpr(incRegister) ?? 0);
+    const cash = round2(evalMathExpr(incCash) ?? 0);
+    const scan = round2(evalMathExpr(incScan) ?? 0);
+    const card = round2(evalMathExpr(incCard) ?? 0);
     const counted = round2(cash + scan + card);
     const target = reg > 0 ? reg : counted;
     const diff = round2(counted - target);
@@ -409,8 +410,8 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
           cash: cashCheck.cash,
           scan: cashCheck.scan,
           card: cashCheck.card,
-          lineman: Number(incLineman.replace(",", ".")) || 0,
-          shopee: Number(incShopee.replace(",", ".")) || 0,
+          lineman: evalMathExpr(incLineman) ?? 0,
+          shopee: evalMathExpr(incShopee) ?? 0,
           note: noteVal,
         },
       },
@@ -485,12 +486,12 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
 
   const handleSaveCost = async (e: React.FormEvent) => {
     e.preventDefault();
-    const amt = Number(costAmount.replace(",", "."));
+    const amt = evalMathExpr(costAmount);
     if (!costDesc.trim()) {
       onToast(false, "Please enter a cost description.");
       return;
     }
-    if (!Number.isFinite(amt) || amt === 0) {
+    if (amt === null || !Number.isFinite(amt) || amt === 0) {
       onToast(false, "Please enter a valid amount.");
       return;
     }
@@ -514,9 +515,9 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
 
   // Salaries & Staff helpers
   const handleSaveSalary = async (member: ExtendedStaffMember, payType: "advance" | "salary") => {
-    const raw = (salInputs[member.id] || "").replace(",", ".");
-    const amt = Number(raw);
-    if (!raw || !Number.isFinite(amt) || amt <= 0) {
+    const raw = salInputs[member.id] || "";
+    const amt = evalMathExpr(raw);
+    if (!raw.trim() || amt === null || !Number.isFinite(amt) || amt <= 0) {
       onToast(false, "Please enter an amount greater than 0.");
       return;
     }
@@ -772,56 +773,44 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
           <label className="fp-label" htmlFor="incRegister">
             Register Total (POS / HotSpring) (฿)
           </label>
-          <input
+          <MathNumberInput
             id="incRegister"
-            type="number"
-            step="0.01"
-            inputMode="decimal"
             className="fp-input"
             placeholder="e.g. 5400"
             value={incRegister}
-            onChange={(e) => setIncRegister(e.target.value)}
+            onChangeText={setIncRegister}
           />
 
           <div className="fp-grid2">
             <div>
               <label className="fp-label" htmlFor="incCash">Cash (Manual Count) (฿)</label>
-              <input
+              <MathNumberInput
                 id="incCash"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
                 className="fp-input"
                 placeholder="0"
                 value={incCash}
-                onChange={(e) => setIncCash(e.target.value)}
+                onChangeText={setIncCash}
               />
             </div>
             <div>
               <label className="fp-label" htmlFor="incScan">Scan (QR Payments) (฿)</label>
-              <input
+              <MathNumberInput
                 id="incScan"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
                 className="fp-input"
                 placeholder="0"
                 value={incScan}
-                onChange={(e) => setIncScan(e.target.value)}
+                onChangeText={setIncScan}
               />
             </div>
           </div>
 
           <label className="fp-label" htmlFor="incCard">Card (if any) (฿)</label>
-          <input
+          <MathNumberInput
             id="incCard"
-            type="number"
-            step="0.01"
-            inputMode="decimal"
             className="fp-input"
             placeholder="0"
             value={incCard}
-            onChange={(e) => setIncCard(e.target.value)}
+            onChangeText={setIncCard}
           />
 
           <div
@@ -838,28 +827,22 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
           <div className="fp-grid2">
             <div>
               <label className="fp-label" htmlFor="incLineman">Lineman (Today) (฿)</label>
-              <input
+              <MathNumberInput
                 id="incLineman"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
                 className="fp-input"
                 placeholder="0"
                 value={incLineman}
-                onChange={(e) => setIncLineman(e.target.value)}
+                onChangeText={setIncLineman}
               />
             </div>
             <div>
               <label className="fp-label" htmlFor="incShopee">Shopee (Today) (฿)</label>
-              <input
+              <MathNumberInput
                 id="incShopee"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
                 className="fp-input"
                 placeholder="0"
                 value={incShopee}
-                onChange={(e) => setIncShopee(e.target.value)}
+                onChangeText={setIncShopee}
               />
             </div>
           </div>
@@ -937,15 +920,12 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
             />
 
             <label className="fp-label" htmlFor="costAmount">Amount (฿)</label>
-            <input
+            <MathNumberInput
               id="costAmount"
-              type="number"
-              step="0.01"
-              inputMode="decimal"
               className="fp-input"
-              placeholder="e.g. 1470"
+              placeholder="e.g. 1470 or 1000+470"
               value={costAmount}
-              onChange={(e) => setCostAmount(e.target.value)}
+              onChangeText={setCostAmount}
             />
 
             <label className="fp-label">Payment Method</label>
@@ -1100,16 +1080,13 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                       {!isFormer && (
                         <>
                           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                            <input
-                              type="number"
-                              step="0.01"
-                              inputMode="decimal"
+                            <MathNumberInput
                               id={`sal-${member.id}`}
                               className="fp-input"
                               placeholder={`Amount (${period})`}
                               value={salInputs[member.id] || ""}
-                              onChange={(e) =>
-                                setSalInputs((prev) => ({ ...prev, [member.id]: e.target.value }))
+                              onChangeText={(txt) =>
+                                setSalInputs((prev) => ({ ...prev, [member.id]: txt }))
                               }
                               style={{ flex: 1, marginBottom: 0, padding: 7 }}
                             />
