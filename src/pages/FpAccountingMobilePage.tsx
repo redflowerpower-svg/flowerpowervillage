@@ -65,7 +65,7 @@ import {
 } from "../admin/accounting/lib/baseSalaryHistory";
 
 type TabId = "home" | "daily" | "costs" | "salaries" | "energy" | "summary";
-type SummaryMode = "month" | "season" | "all";
+type SummaryMode = "month" | "season" | "all" | "custom";
 
 const OPERATIONAL_COST_CODES = VILLAGE_COST_CODES.filter(
   (c) => c.code !== "NOMINEE-FP" && c.code !== "PUBLIC-2"
@@ -247,6 +247,8 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
   // Summary multi-month stats
   const [summaryMode, setSummaryMode] = useState<SummaryMode>("month");
+  const [customFrom, setCustomFrom] = useState<string>(() => `${period.slice(0, 4)}-01`);
+  const [customTo, setCustomTo] = useState<string>(() => period);
   const [statsLoading, setStatsLoading] = useState<boolean>(false);
   const [statsRows, setStatsRows] = useState<VillagePeriodSummaryStats[]>([]);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -457,7 +459,14 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     let bestMonth: VillagePeriodSummaryStats | null = null;
     let worstMonth: VillagePeriodSummaryStats | null = null;
 
-    for (const m of statsRows) {
+    const startP = customFrom <= customTo ? customFrom : customTo;
+    const endP = customFrom <= customTo ? customTo : customFrom;
+    const rowsToAggregate =
+      summaryMode === "custom"
+        ? statsRows.filter((m) => m.period >= startP && m.period <= endP)
+        : statsRows;
+
+    for (const m of rowsToAggregate) {
       totalIncomes = round2(totalIncomes + m.totalIncomes);
       totalCosts = round2(totalCosts + m.totalCosts);
       totalSalary = round2(totalSalary + m.totalSalary);
@@ -471,10 +480,10 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       if (!bestMonth || m.net > bestMonth.net) bestMonth = m;
       if (!worstMonth || m.net < worstMonth.net) worstMonth = m;
     }
-    const cnt = statsRows.length || 1;
+    const cnt = rowsToAggregate.length || 1;
     const marginPct = totalIncomes > 0 ? round2((net / totalIncomes) * 100) : 0;
     return {
-      activeMonths: statsRows.length,
+      activeMonths: rowsToAggregate.length,
       totalIncomes,
       totalCosts,
       totalSalary,
@@ -486,12 +495,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       costsByCode,
       bestMonth,
       worstMonth,
-      avgIncomes: statsRows.length ? round2(totalIncomes / cnt) : 0,
-      avgCosts: statsRows.length ? round2(totalCosts / cnt) : 0,
-      avgSalaries: statsRows.length ? round2(totalSalary / cnt) : 0,
-      avgNet: statsRows.length ? round2(net / cnt) : 0,
+      avgIncomes: rowsToAggregate.length ? round2(totalIncomes / cnt) : 0,
+      avgCosts: rowsToAggregate.length ? round2(totalCosts / cnt) : 0,
+      avgSalaries: rowsToAggregate.length ? round2(totalSalary / cnt) : 0,
+      avgNet: rowsToAggregate.length ? round2(net / cnt) : 0,
     };
-  }, [statsRows]);
+  }, [statsRows, summaryMode, customFrom, customTo]);
 
   const activeStaff = useMemo(() => staffList.filter((s) => s.active), [staffList]);
   const inactiveStaff = useMemo(() => staffList.filter((s) => !s.active), [staffList]);
@@ -1930,7 +1939,50 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     >
                       All Time
                     </button>
+                    <button
+                      type="button"
+                      className={`fp-chip ${summaryMode === "custom" ? "active" : ""}`}
+                      onClick={() => setSummaryMode("custom")}
+                    >
+                      📅 From–To
+                    </button>
                   </div>
+                  {summaryMode === "custom" && (
+                    <div className="fp-grid2" style={{ marginTop: 8, gap: 6 }}>
+                      <div>
+                        <label className="fp-label" htmlFor="v-stats-from" style={{ fontSize: 10 }}>
+                          From
+                        </label>
+                        <input
+                          id="v-stats-from"
+                          type="month"
+                          className="fp-input"
+                          value={customFrom}
+                          onClick={(e) => openPicker(e.currentTarget)}
+                          onChange={(e) => {
+                            if (e.target.value) setCustomFrom(e.target.value);
+                          }}
+                          style={{ marginBottom: 0, padding: "6px 8px", fontSize: 12 }}
+                        />
+                      </div>
+                      <div>
+                        <label className="fp-label" htmlFor="v-stats-to" style={{ fontSize: 10 }}>
+                          To
+                        </label>
+                        <input
+                          id="v-stats-to"
+                          type="month"
+                          className="fp-input"
+                          value={customTo}
+                          onClick={(e) => openPicker(e.currentTarget)}
+                          onChange={(e) => {
+                            if (e.target.value) setCustomTo(e.target.value);
+                          }}
+                          style={{ marginBottom: 0, padding: "6px 8px", fontSize: 12 }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {summaryMode === "month" ? (
@@ -2174,33 +2226,41 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                         <div style={{ fontWeight: 800 }}>🗓️ Month-by-Month Trend</div>
                         <div className="fp-sub">Tap to open</div>
                       </div>
-                      {statsRows.length === 0 ? (
-                        <div className="fp-sub">No data found for this period.</div>
-                      ) : (
-                        statsRows.map((m) => (
-                          <div
-                            key={m.period}
-                            className="fp-row"
-                            style={{ cursor: "pointer" }}
-                            onClick={() => {
-                              setSummaryMode("month");
-                              setPeriod(m.period);
-                              if (!selectedDate.startsWith(m.period)) setSelectedDate(`${m.period}-01`);
-                            }}
-                          >
-                            <div>
-                              <strong>{m.period}</strong>
-                              <div className="fp-sub">
-                                In: {fmtB(m.totalIncomes)} · Out: {fmtB(m.totalCosts + m.totalSalary)}
+                      {(() => {
+                        const startP = customFrom <= customTo ? customFrom : customTo;
+                        const endP = customFrom <= customTo ? customTo : customFrom;
+                        const trendRows =
+                          summaryMode === "custom"
+                            ? statsRows.filter((m) => m.period >= startP && m.period <= endP)
+                            : statsRows;
+                        return trendRows.length === 0 ? (
+                          <div className="fp-sub">No data found for this period.</div>
+                        ) : (
+                          trendRows.map((m) => (
+                            <div
+                              key={m.period}
+                              className="fp-row"
+                              style={{ cursor: "pointer" }}
+                              onClick={() => {
+                                setSummaryMode("month");
+                                setPeriod(m.period);
+                                if (!selectedDate.startsWith(m.period)) setSelectedDate(`${m.period}-01`);
+                              }}
+                            >
+                              <div>
+                                <strong>{m.period}</strong>
+                                <div className="fp-sub">
+                                  In: {fmtB(m.totalIncomes)} · Out: {fmtB(m.totalCosts + m.totalSalary)}
+                                </div>
                               </div>
+                              <strong className="fp-num" style={{ color: m.net >= 0 ? "#4ade80" : "#f87171" }}>
+                                {m.net > 0 ? "+" : ""}
+                                {fmtB(m.net)}
+                              </strong>
                             </div>
-                            <strong className="fp-num" style={{ color: m.net >= 0 ? "#4ade80" : "#f87171" }}>
-                              {m.net > 0 ? "+" : ""}
-                              {fmtB(m.net)}
-                            </strong>
-                          </div>
-                        ))
-                      )}
+                          ))
+                        );
+                      })()}
                     </div>
                   </div>
                 )}

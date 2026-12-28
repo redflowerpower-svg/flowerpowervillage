@@ -3,6 +3,14 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🗓️ [28/12/2026 - ORE 23:01] · FILTRO `📅 From–To` CON CALENDARIO A TENDINA NEI SUMMARY (VILLAGE & PIZZA)
+- Aggiunta la modalità **`custom`** (`📅 From–To`) con due selettori mese `<input type="month">` cliccabili (`showPicker()`) su [PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx), [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts) e [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx).
+- Tutti i KPI, medie, ripartizioni costi e lista mensile si ricalcolano sull'intervallo scelto.
+- Verifica: `npx tsc --noEmit` (**0 errori**), `api:check` (**OK**), `vite build` (**OK** in `8.79s`).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 📅 [28/12/2026 - ORE 22:56] · STORICO STIPENDI MENSILI CON DECORRENZA (`fromPeriod`) SU VILLAGE & PIZZA
 - Creato [baseSalaryHistory.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/baseSalaryHistory.ts) e integrato in [clientStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/clientStore.ts), [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx), [PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx) e [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts).
 - Ogni variazione di **`Mo:`** si applica **solo dal mese selezionato in avanti**: i mesi precedenti e archiviati restano congelati e intoccati. 100% retrocompatibile coi valori già inseriti, zero migrazioni SQL.

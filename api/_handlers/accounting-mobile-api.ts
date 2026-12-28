@@ -169,7 +169,9 @@ function buildHistoricalPayload(
 async function computePizzaStats(
   sb: ReturnType<typeof getSupabaseAdmin>,
   modeRaw: string,
-  refRaw: string
+  refRaw: string,
+  fromRaw?: string,
+  toRaw?: string
 ) {
   const { period: ref } = parsePeriod(refRaw);
   const refYear = Number.parseInt(ref.slice(0, 4), 10);
@@ -242,10 +244,18 @@ async function computePizzaStats(
       };
     });
 
-  const targetMode = modeRaw === "year" || modeRaw === "all" ? modeRaw : "last12";
+  const targetMode =
+    modeRaw === "year" || modeRaw === "all" || modeRaw === "custom" ? modeRaw : "last12";
   let label = "";
   let filtered = finalized;
-  if (targetMode === "year") {
+  if (targetMode === "custom" && fromRaw && toRaw) {
+    const a = String(fromRaw).slice(0, 7);
+    const b = String(toRaw).slice(0, 7);
+    const startP = a <= b ? a : b;
+    const endP = a <= b ? b : a;
+    label = `Custom Range (${startP} → ${endP})`;
+    filtered = finalized.filter((m) => m.period >= startP && m.period <= endP);
+  } else if (targetMode === "year") {
     const yrStr = String(refYear);
     label = `Full Year ${yrStr}`;
     filtered = finalized.filter((m) => m.period.slice(0, 4) === yrStr);
@@ -649,11 +659,13 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       return res.status(200).json({ ok: true, telegramSent: false });
     }
 
-    // Stats endpoint (Month / Last 12M / Full Year / All Time) — mirrors miniAppGetStats
+    // Stats endpoint (Month / Last 12M / Full Year / All Time / Custom From-To)
     if (req.method === "GET" && String(req.query?.action || "") === "stats") {
       const modeRaw = String(req.query?.mode || "last12");
       const refRaw = String(req.query?.ref || req.query?.period || "");
-      const stats = await computePizzaStats(sb, modeRaw, refRaw);
+      const fromRaw = String(req.query?.from || "");
+      const toRaw = String(req.query?.to || "");
+      const stats = await computePizzaStats(sb, modeRaw, refRaw, fromRaw, toRaw);
       return res.status(200).json(stats);
     }
 
