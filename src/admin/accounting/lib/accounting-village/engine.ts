@@ -4,6 +4,7 @@ import {
   VILLAGE_COST_CODES,
   formatInvoiceNumber,
   getBuddhistYear,
+  getMonthAbbr,
   getSeasonForDate,
   getSeasonMonths,
 } from "./constants";
@@ -19,6 +20,9 @@ import type {
   MarketTotals,
   MonthlySectionTotals,
   ParsedRoomInfo,
+  PartnerCostLineItem,
+  PartnerTransferLineItem,
+  PonInvoiceAdjustments,
   PonInvoiceCalc,
   RestaurantTotals,
   RoomMonthlyKpi,
@@ -34,6 +38,7 @@ import type {
   VillageSeasonConfig,
   VillageStructure,
   WeeBookingDetailRow,
+  WeeInvoiceAdjustments,
   WeeInvoiceCalc,
 } from "./types";
 
@@ -931,19 +936,46 @@ export function computePonInvoice(params: {
   energy: EnergyMonthlyComputed;
   config: VillageSeasonConfig;
   activeDevInvestments?: DevInvestmentRecord[];
+  adjustments?: PonInvoiceAdjustments;
 }): PonInvoiceCalc {
-  const { period, season, sectionTotals: t, fpRoomNetGain, energy, config, activeDevInvestments = [] } = params;
+  const {
+    period,
+    season,
+    sectionTotals: t,
+    fpRoomNetGain,
+    energy,
+    config,
+    activeDevInvestments = [],
+    adjustments,
+  } = params;
   const rules = config.partnerRules;
 
   // FIXED BUG: legacy Excel summed col F (Tickets) TWICE and skipped col G (Ganja)!
   const incomeExtra = round2(
     t.extra.laundry + t.extra.motorbike + t.extra.tukTuk + t.extra.tickets + t.extra.ganjaGain
   );
-  const incomes = {
+  const rawIncomes = {
     bungalowsFp: round2(fpRoomNetGain),
     restaurant: t.restaurant.incomeForPon,
     market: t.market.gain,
     extra: incomeExtra,
+    total: 0,
+  };
+  rawIncomes.total = round2(
+    rawIncomes.bungalowsFp + rawIncomes.restaurant + rawIncomes.market + rawIncomes.extra
+  );
+
+  const cut = (val: number, pct?: number) => {
+    const p = Number(pct) || 0;
+    if (p === 0) return round2(val);
+    return round2(val * (1 - p / 100));
+  };
+
+  const incomes = {
+    bungalowsFp: cut(rawIncomes.bungalowsFp, adjustments?.bungalowsCutPct),
+    restaurant: cut(rawIncomes.restaurant, adjustments?.restaurantCutPct),
+    market: cut(rawIncomes.market, adjustments?.marketCutPct),
+    extra: cut(rawIncomes.extra, adjustments?.extraCutPct),
     total: 0,
   };
   incomes.total = round2(incomes.bungalowsFp + incomes.restaurant + incomes.market + incomes.extra);
@@ -952,7 +984,8 @@ export function computePonInvoice(params: {
   const electricityCost = round2(energy.totalUnitsForPon * config.energyCostPerKwh);
   const ordinaryCosts = t.costsByCode.ORDINARY;
   const foodStaff = t.restaurant.foodStaffBaht;
-  const ordinaryPlusFoodStaff = round2(ordinaryCosts + foodStaff);
+  const extraCost = round2(Math.max(0, Number(adjustments?.extraCostAmount) || 0));
+  const ordinaryPlusFoodStaff = round2(ordinaryCosts + foodStaff + extraCost);
   const maintenanceFp = t.costsByCode["MAINT-FP"];
   const accountingCosts = t.costsByCode.ACCOUNT; // Excluded self NOMINEE-FP to avoid circular reference
 
@@ -991,12 +1024,21 @@ export function computePonInvoice(params: {
     invoiceNumber: formatInvoiceNumber(period),
     buddhistYear: getBuddhistYear(period),
     incomes,
+    rawIncomes,
+    adjustments,
     costs,
     exemptDevAmount,
     netVillageIncome,
     commissionPct: rules.ponCommissionPct,
     commissionAmount,
   };
+}
+
+function formatDmy(iso: string): string {
+  const clean = String(iso || "").slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return clean;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 export function computeWeeInvoice(params: {
@@ -1008,11 +1050,30 @@ export function computeWeeInvoice(params: {
   config: VillageSeasonConfig;
   openingCashBalance: number;
   modeOverride?: "checkin_month" | "prorata";
+  monthlyCosts?: VillageCostRecord[];
+  monthlySalaries?: VillageSalaryEntry[];
+  adjustments?: WeeInvoiceAdjustments;
 }): WeeInvoiceCalc {
-  const { period, season, bookings, sectionTotals: t, energy, config, openingCashBalance, modeOverride } = params;
+  const {
+    period,
+    season,
+    bookings,
+    sectionTotals: t,
+    energy,
+    config,
+    openingCashBalance,
+    modeOverride,
+    monthlyCosts = [],
+    monthlySalaries = [],
+    adjustments,
+  } = params;
   const rules = config.partnerRules;
   const mode = modeOverride || rules.weeBookingMode;
-  const discountFactor = (100 - (Number(rules.weeInvoiceDiscountPct) || 0)) / 100;
+  const effectiveDiscountPct =
+    adjustments?.roomsDiscountPct !== undefined
+      ? Number(adjustments.roomsDiscountPct) || 0
+      : Number(rules.weeInvoiceDiscountPct) || 0;
+  const discountFactor = (100 - effectiveDiscountPct) / 100;
 
   const details: WeeBookingDetailRow[] = [];
 
@@ -1092,6 +1153,40 @@ export function computeWeeInvoice(params: {
   const transfersNet = round2(transfersIn - transfersOut);
   const closingCashBalance = round2(openingCashBalance + totalNetGain - transfersOut + transfersIn);
 
+  const monthAbbr = getMonthAbbr(period);
+  const costItems: PartnerCostLineItem[] = [
+    ...monthlyCosts
+      .filter((c) => c.period === period && (c.code === "COSTS-JV" || c.code === "DEV-JV"))
+      .sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+      .map((c) => ({
+        date: formatDmy(c.entryDate),
+        description: c.description,
+        amount: round2(c.amount),
+      })),
+    ...monthlySalaries
+      .filter((s) => s.period === period && s.department === "JV")
+      .sort((a, b) => a.staffName.localeCompare(b.staffName))
+      .map((s) => ({
+        date: `Month: ${monthAbbr}`,
+        description: `Salary 100% ${s.staffName.toUpperCase()}`,
+        amount: round2(s.amount),
+      })),
+  ];
+
+  const transferItems: PartnerTransferLineItem[] = monthlyCosts
+    .filter((c) => c.period === period && (c.code === "TRSFR-OUT-WEE" || c.code === "TRSFR-IN-WEE"))
+    .sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+    .map((c) => {
+      const direction: "in" | "out" = c.code === "TRSFR-IN-WEE" ? "in" : "out";
+      const amt = Math.abs(round2(c.amount));
+      return {
+        date: formatDmy(c.entryDate),
+        description: c.description,
+        amount: direction === "out" ? -amt : amt,
+        direction,
+      };
+    });
+
   return {
     partner: "WEE",
     period,
@@ -1099,7 +1194,7 @@ export function computeWeeInvoice(params: {
     invoiceNumber: formatInvoiceNumber(period),
     buddhistYear: getBuddhistYear(period),
     mode,
-    invoiceDiscountPct: rules.weeInvoiceDiscountPct,
+    invoiceDiscountPct: effectiveDiscountPct,
     details,
     roomsRentalFull,
     roomsRentalShare,
@@ -1125,6 +1220,9 @@ export function computeWeeInvoice(params: {
     transfersNet,
     openingCashBalance: round2(openingCashBalance),
     closingCashBalance,
+    costItems,
+    transferItems,
+    adjustments,
   };
 }
 
@@ -1135,11 +1233,31 @@ export function computeSpaInvoice(params: {
   energy: EnergyMonthlyComputed;
   config: VillageSeasonConfig;
   openingCashBalance: number;
+  monthlyCosts?: VillageCostRecord[];
+  monthlySalaries?: VillageSalaryEntry[];
 }): SpaInvoiceCalc {
-  const { period, season, sectionTotals: t, energy, config, openingCashBalance } = params;
+  const {
+    period,
+    season,
+    sectionTotals: t,
+    energy,
+    config,
+    openingCashBalance,
+    monthlyCosts = [],
+    monthlySalaries = [],
+  } = params;
   const rules = config.partnerRules;
   const kwhCost = config.energyCostPerKwh;
   const waterCostPerUnit = config.waterCostPerUnit > 0 ? config.waterCostPerUnit : 20;
+  const includeLegacy = Boolean(rules.spaIncludeLegacyItems || config.enabledModules?.spaLegacy);
+
+  const incomes = {
+    activities: includeLegacy ? round2(t.activities.total) : 0,
+    retreats: 0,
+    tukTuk50: includeLegacy ? round2(t.extra.tukTuk * 0.5) : 0,
+    total: 0,
+  };
+  incomes.total = round2(incomes.activities + incomes.retreats + incomes.tukTuk50);
 
   const salaryFull = t.salaryByDept.SPA;
   const salaryShare = round2(salaryFull * (rules.spaSalarySharePct / 100));
@@ -1148,6 +1266,10 @@ export function computeSpaInvoice(params: {
   const waterUnitsFull = round2(t.costsByCode.WATER / waterCostPerUnit);
   const waterUnitsShare = round2(waterUnitsFull * (rules.spaWaterSharePct / 100));
   const waterCost = round2(waterUnitsShare * waterCostPerUnit);
+
+  const yogaSaunaUnitsFull = includeLegacy ? round2(energy.yogaUnits + energy.saunaUnits) : 0;
+  const yogaSaunaUnitsShare = round2(yogaSaunaUnitsFull * 0.5);
+  const yogaSaunaCost50 = round2(yogaSaunaUnitsShare * kwhCost);
 
   const iceUnitsFull = energy.iceUnits;
   const iceUnitsShare = round2(iceUnitsFull * (rules.spaIceSharePct / 100));
@@ -1166,18 +1288,72 @@ export function computeSpaInvoice(params: {
   const ordinaryFull = t.costsByCode["COSTS-SPA"];
   const ordinaryShare = round2(ordinaryFull * (rules.spaOrdinarySharePct / 100));
 
+  const constructionFull = includeLegacy ? t.costsByCode["DEV-SPA"] : 0;
+  const constructionShare = round2(constructionFull * 0.5);
+
   const foodFull = t.restaurant.foodShop;
   const foodShare = round2(foodFull * (rules.spaFoodSharePct / 100));
 
-  // Matches INVOICE SPA R29: E20 + E21 + E24 + E25 + E26 + E28 (iceCost50 already subtracted in E25)
-  const totalCosts = round2(salaryShare + waterCost + shopCost50 + fridgeNetCost + ordinaryShare + foodShare);
+  // Matches INVOICE SPA R29: includes optional legacy Yoga/Sauna & Construction when enabled
+  const totalCosts = round2(
+    salaryShare +
+      waterCost +
+      yogaSaunaCost50 +
+      shopCost50 +
+      fridgeNetCost +
+      ordinaryShare +
+      constructionShare +
+      foodShare
+  );
   const totalWithoutUtilities = round2(-(salaryShare + waterCost + ordinaryShare));
-  const totalNetGain = round2(-totalCosts);
+  const gainWithoutConstructions = round2(incomes.total - (totalCosts - constructionShare));
+  const totalNetGain = round2(incomes.total - totalCosts);
 
   const transfersIn = t.costsByCode["TRSFR-IN-SPA"];
   const transfersOut = t.costsByCode["TRSFR-OUT-SPA"];
   const transfersNet = round2(transfersIn - transfersOut);
   const closingCashBalance = round2(openingCashBalance + totalNetGain + transfersNet);
+
+  const monthAbbr = getMonthAbbr(period);
+  const costItems: PartnerCostLineItem[] = [
+    ...monthlyCosts
+      .filter((c) => c.period === period && (c.code === "COSTS-SPA" || c.code === "DEV-SPA"))
+      .sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+      .map((c) => ({
+        date: formatDmy(c.entryDate),
+        description: c.description,
+        amount: round2(c.amount),
+      })),
+    ...monthlySalaries
+      .filter((s) => s.period === period && s.department === "SPA")
+      .sort((a, b) => a.staffName.localeCompare(b.staffName))
+      .map((s) => ({
+        date: `Month: ${monthAbbr}`,
+        description: `Salary ${s.staffName.toUpperCase()}`,
+        amount: round2(s.amount),
+      })),
+  ];
+  if (energy.iceUnits > 0) {
+    costItems.push({
+      date: `Month: ${monthAbbr}`,
+      description: "ENERGY ICE 50%",
+      amount: round2(energy.iceUnits * 0.5),
+    });
+  }
+
+  const transferItems: PartnerTransferLineItem[] = monthlyCosts
+    .filter((c) => c.period === period && (c.code === "TRSFR-OUT-SPA" || c.code === "TRSFR-IN-SPA"))
+    .sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+    .map((c) => {
+      const direction: "in" | "out" = c.code === "TRSFR-IN-SPA" ? "in" : "out";
+      const amt = Math.abs(round2(c.amount));
+      return {
+        date: formatDmy(c.entryDate),
+        description: c.description,
+        amount: direction === "out" ? -amt : amt,
+        direction,
+      };
+    });
 
   return {
     partner: "SPA",
@@ -1185,12 +1361,16 @@ export function computeSpaInvoice(params: {
     season,
     invoiceNumber: formatInvoiceNumber(period),
     buddhistYear: getBuddhistYear(period),
+    incomes,
     costs: {
       salaryFull,
       salaryShare,
       waterUnitsFull,
       waterUnitsShare,
       waterCost,
+      yogaSaunaUnitsFull,
+      yogaSaunaUnitsShare,
+      yogaSaunaCost50,
       iceUnitsFull,
       iceUnitsShare,
       iceCost50,
@@ -1203,16 +1383,21 @@ export function computeSpaInvoice(params: {
       fridgeNetCost,
       ordinaryFull,
       ordinaryShare,
+      constructionFull,
+      constructionShare,
       foodFull,
       foodShare,
       total: totalCosts,
     },
     totalWithoutUtilities,
+    gainWithoutConstructions,
     totalNetGain,
     transfersIn,
     transfersOut,
     transfersNet,
     openingCashBalance: round2(openingCashBalance),
     closingCashBalance,
+    costItems,
+    transferItems,
   };
 }

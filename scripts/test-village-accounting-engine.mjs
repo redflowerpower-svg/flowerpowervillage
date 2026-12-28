@@ -318,7 +318,7 @@ test("PON, WEE, SPA invoices and SeasonBalance fix all legacy bugs", () => {
     { id: "c3", season: "2025-26", period: "2025-11", entryDate: "2025-11-05", code: "COSTS-SPA", description: "SPA fix", amount: 1000 },
     { id: "c4", season: "2025-26", period: "2025-11", entryDate: "2025-11-05", code: "WATER", description: "Public Water", amount: 2000 }, // 100 units @ 20
     { id: "c5", season: "2025-26", period: "2025-11", entryDate: "2025-11-05", code: "TRSFR-OUT-WEE", description: "Bank", amount: 1000 },
-    { id: "c6", season: "2025-26", period: "2025-11", entryDate: "2025-11-05", code: "TRSFR-IN-SPA", description: "Valerio", amount: 3000 },
+    { id: "c6", season: "2025-26", period: "2025-11", entryDate: "2025-11-05", code: "TRSFR-IN-SPA", description: "SPA", amount: 3000 },
   ];
   const salaries = [
     { period: "2025-11", staffId: "s1", season: "2025-26", staffName: "A", department: "FP", amount: 10000, loan: 0, statusNote: "" },
@@ -401,6 +401,89 @@ test("PON, WEE, SPA invoices and SeasonBalance fix all legacy bugs", () => {
   assert.equal(bal.year.costs.costsJvHalf, 1000);
   assert.equal(bal.year.accommodations.fp, 10000);
   assert.equal(bal.year.accommodations.jvHalf, 12500); // (20000+5000)/2
+
+  // Sheet b detail lists (costItems & transferItems) + SPA legacy items mode
+  const weeWithDetail = engine.computeWeeInvoice({
+    period: "2025-11",
+    season: "2025-26",
+    bookings,
+    sectionTotals: novTotals,
+    energy: fakeEnergy,
+    config,
+    openingCashBalance: -10000,
+    monthlyCosts: costs,
+    monthlySalaries: salaries,
+  });
+  assert.equal(weeWithDetail.costItems.length, 2); // COSTS-JV + salary YANPHAY
+  assert.equal(weeWithDetail.costItems[0].date, "05/11/2025");
+  assert.equal(weeWithDetail.costItems[1].description, "Salary 100% YANPHAY");
+  assert.equal(weeWithDetail.transferItems.length, 1);
+  assert.equal(weeWithDetail.transferItems[0].direction, "out");
+  assert.equal(weeWithDetail.transferItems[0].amount, -1000);
+
+  const legacyConfig = {
+    ...config,
+    partnerRules: { ...config.partnerRules, spaIncludeLegacyItems: true },
+  };
+  const legacyEnergy = { ...fakeEnergy, yogaUnits: 20, saunaUnits: 10 };
+  const legacyCosts = [
+    ...costs,
+    { id: "c7", season: "2025-26", period: "2025-11", entryDate: "2025-11-12", code: "DEV-SPA", description: "Deck repair", amount: 2000 },
+  ];
+  const legacyTotals = engine.computeMonthlySectionTotals("2025-11", daily, legacyCosts, salaries, legacyConfig);
+  const spaLegacy = engine.computeSpaInvoice({
+    period: "2025-11",
+    season: "2025-26",
+    sectionTotals: legacyTotals,
+    energy: legacyEnergy,
+    config: legacyConfig,
+    openingCashBalance: -5000,
+    monthlyCosts: legacyCosts,
+    monthlySalaries: salaries,
+  });
+  assert.equal(spaLegacy.incomes.activities, 2000);
+  assert.equal(spaLegacy.incomes.total, 2000);
+  assert.equal(spaLegacy.costs.yogaSaunaUnitsShare, 15); // (20+10)*0.5
+  assert.equal(spaLegacy.costs.yogaSaunaCost50, 321); // 15 * 21.4
+  assert.equal(spaLegacy.costs.constructionShare, 1000); // 2000 * 0.5
+  assert.equal(spaLegacy.gainWithoutConstructions, engine.round2(spaLegacy.totalNetGain + 1000));
+  assert.equal(spaLegacy.costItems.length, 4); // COSTS-SPA + DEV-SPA + Salary VAL + ENERGY ICE 50%
+  assert.equal(spaLegacy.transferItems.length, 1);
+  assert.equal(spaLegacy.transferItems[0].direction, "in");
+  assert.equal(spaLegacy.transferItems[0].amount, 3000);
+
+  // Red-cells monthly adjustments (PON & WEE)
+  const ponAdj = engine.computePonInvoice({
+    period: "2025-11",
+    season: "2025-26",
+    sectionTotals: novTotals,
+    fpRoomNetGain: 10000,
+    energy: fakeEnergy,
+    config,
+    adjustments: {
+      bungalowsCutPct: 50,
+      restaurantCutPct: 20,
+      extraCostAmount: 1000,
+    },
+  });
+  assert.equal(ponAdj.rawIncomes.bungalowsFp, 10000);
+  assert.equal(ponAdj.incomes.bungalowsFp, 5000);
+  assert.equal(ponAdj.incomes.restaurant, 5600); // 7000 * 0.8
+  assert.equal(ponAdj.costs.ordinaryPlusFoodStaff, 2000); // 500 + 500 + 1000
+
+  const weeAdj = engine.computeWeeInvoice({
+    period: "2025-11",
+    season: "2025-26",
+    bookings,
+    sectionTotals: novTotals,
+    energy: fakeEnergy,
+    config,
+    openingCashBalance: 0,
+    adjustments: { roomsDiscountPct: 25 },
+  });
+  assert.equal(weeAdj.invoiceDiscountPct, 25);
+  assert.equal(weeAdj.roomsRentalFull, 15000); // 20000 * 0.75
+  assert.equal(weeAdj.roomsRentalShare, 7500);
 });
 
 console.log(`\nALL ${passed} TESTS PASSED.`);

@@ -70,6 +70,12 @@ export interface VillagePartnerRules {
   spaOrdinarySharePct: number;
   spaFoodSharePct: number;
   spaIncludeLegacyItems: boolean;
+  ponPaymentFooterEn?: string;
+  ponPaymentFooterTh?: string;
+  weePaymentFooterEn?: string;
+  weePaymentFooterTh?: string;
+  spaPaymentFooterEn?: string;
+  spaPaymentFooterTh?: string;
 }
 
 export interface VillageEnabledModules {
@@ -503,6 +509,19 @@ export interface SeasonBalanceReport {
   year: SeasonBalanceHalf;
 }
 
+export interface PonInvoiceAdjustments {
+  bungalowsCutPct?: number; // 0..100 (legacy F14)
+  restaurantCutPct?: number; // 0..100 (legacy F16)
+  marketCutPct?: number; // 0..100 (legacy F18)
+  extraCutPct?: number; // 0..100 (legacy F19)
+  extraCostAmount?: number; // invoice-only extra cost (legacy "Lazada Various Stuff")
+  extraCostLabel?: string;
+}
+
+export interface WeeInvoiceAdjustments {
+  roomsDiscountPct?: number; // 0..100 per-month override for weeInvoiceDiscountPct
+}
+
 export interface PonInvoiceCalc {
   partner: "PON";
   period: string;
@@ -516,6 +535,14 @@ export interface PonInvoiceCalc {
     extra: number;
     total: number;
   };
+  rawIncomes?: {
+    bungalowsFp: number;
+    restaurant: number;
+    market: number;
+    extra: number;
+    total: number;
+  };
+  adjustments?: PonInvoiceAdjustments;
   costs: {
     salaryRaw: number;
     salaryMultiplier: number;
@@ -547,6 +574,19 @@ export interface WeeBookingDetailRow {
   days: number;
   dailyGross: number;
   netGain: number;
+}
+
+export interface PartnerCostLineItem {
+  date: string; // e.g. "25/05/2024" or "Month: MAY"
+  description: string;
+  amount: number; // 100% amount in THB
+}
+
+export interface PartnerTransferLineItem {
+  date: string; // DD/MM/YYYY
+  description: string;
+  amount: number; // signed: negative for OUT, positive for IN
+  direction: "in" | "out";
 }
 
 export interface WeeInvoiceCalc {
@@ -582,6 +622,9 @@ export interface WeeInvoiceCalc {
   transfersNet: number;
   openingCashBalance: number;
   closingCashBalance: number;
+  costItems?: PartnerCostLineItem[];
+  transferItems?: PartnerTransferLineItem[];
+  adjustments?: WeeInvoiceAdjustments;
 }
 
 export interface SpaInvoiceCalc {
@@ -590,12 +633,21 @@ export interface SpaInvoiceCalc {
   season: string;
   invoiceNumber: string;
   buddhistYear: number;
+  incomes: {
+    activities: number;
+    retreats: number;
+    tukTuk50: number;
+    total: number;
+  };
   costs: {
     salaryFull: number;
     salaryShare: number;
     waterUnitsFull: number;
     waterUnitsShare: number;
     waterCost: number;
+    yogaSaunaUnitsFull: number;
+    yogaSaunaUnitsShare: number;
+    yogaSaunaCost50: number;
     iceUnitsFull: number;
     iceUnitsShare: number;
     iceCost50: number;
@@ -608,15 +660,20 @@ export interface SpaInvoiceCalc {
     fridgeNetCost: number;
     ordinaryFull: number;
     ordinaryShare: number;
+    constructionFull: number;
+    constructionShare: number;
     foodFull: number;
     foodShare: number;
     total: number;
   };
   totalWithoutUtilities: number;
+  gainWithoutConstructions: number;
   totalNetGain: number;
   transfersIn: number;
   transfersOut: number;
   transfersNet: number;
   openingCashBalance: number;
   closingCashBalance: number;
+  costItems?: PartnerCostLineItem[];
+  transferItems?: PartnerTransferLineItem[];
 }

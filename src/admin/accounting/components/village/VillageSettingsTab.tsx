@@ -219,6 +219,61 @@ export function VillageSettingsTab({ data, busy, onAction }: Props) {
           </div>
         </section>
       </div>
+
+      {/* PDF Payment Footers (stored safely in Supabase, never hardcoded in Git) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3 text-xs">
+        <div>
+          <h4 className="font-black uppercase text-slate-700">Footer Pagamento Fatture PDF (EN / TH)</h4>
+          <p className="text-[11px] text-slate-500">
+            Righe bancarie stampate in calce ai PDF <code className="rounded bg-slate-100 px-1">InvoicePon</code>,{" "}
+            <code className="rounded bg-slate-100 px-1">InvoiceWee a</code> e{" "}
+            <code className="rounded bg-slate-100 px-1">InvoiceSpa a</code>. Salvate solo su Supabase.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {(
+            [
+              ["PON", "ponPaymentFooterEn", "ponPaymentFooterTh"],
+              ["WEE", "weePaymentFooterEn", "weePaymentFooterTh"],
+              ["SPA", "spaPaymentFooterEn", "spaPaymentFooterTh"],
+            ] as const
+          ).map(([label, enKey, thKey]) => (
+            <div key={label} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="font-black text-slate-800">{label}</div>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-600">Riga Inglese</span>
+                <input
+                  type="text"
+                  placeholder="Payed to ... by ... Account n° ..."
+                  value={cfg.partnerRules[enKey] || ""}
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      partnerRules: { ...cfg.partnerRules, [enKey]: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px]"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-600">Riga Thai</span>
+                <input
+                  type="text"
+                  placeholder="ชำระเงินให้..."
+                  value={cfg.partnerRules[thKey] || ""}
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      partnerRules: { ...cfg.partnerRules, [thKey]: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px]"
+                />
+              </label>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

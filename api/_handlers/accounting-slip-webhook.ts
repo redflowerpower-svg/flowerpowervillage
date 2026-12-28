@@ -224,11 +224,11 @@ export function classifyVillageSlip(
       matchedRule: "Partner: WEE / JUNGLE",
     };
   }
-  if (combinedUpper.includes("VALERIO") || /\bSPA\b/.test(combinedUpper)) {
+  if (/\bSPA\b/.test(combinedUpper)) {
     return {
       code: "TRSFR-OUT-SPA",
       description: caption.trim() || "Transfer OUT SPA",
-      matchedRule: "Partner: SPA / VALERIO",
+      matchedRule: "Partner: SPA",
     };
   }
   if (combinedUpper.includes("WATER") || combinedUpper.includes("ประปา")) {

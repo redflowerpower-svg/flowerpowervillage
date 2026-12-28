@@ -129,11 +129,11 @@ function classifyTransaction(
     };
   }
 
-  if (lineUpper.includes("VALERIO") || /\bSPA\b/.test(lineUpper)) {
+  if (/\bSPA\b/.test(lineUpper)) {
     return {
       code: direction === "in" ? "TRSFR-IN-SPA" : "TRSFR-OUT-SPA",
       label: direction === "in" ? "Transfer IN SPA" : "Transfer OUT SPA",
-      rule: "Partner: SPA / VALERIO",
+      rule: "Partner: SPA",
     };
   }
 

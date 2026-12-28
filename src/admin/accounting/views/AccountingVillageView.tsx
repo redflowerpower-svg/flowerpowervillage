@@ -174,11 +174,20 @@ export function AccountingVillageView({
             partner,
           }),
         });
-        const json = (await res.json()) as { fileName?: string; filePath?: string; error?: string };
+        const json = (await res.json()) as {
+          fileName?: string;
+          filePath?: string;
+          files?: Array<{ fileName: string; filePath: string }>;
+          error?: string;
+        };
         if (!res.ok) throw new Error(json.error || "Errore esportazione PDF.");
+        const names =
+          json.files && json.files.length > 0
+            ? json.files.map((f) => f.fileName).join(" + ")
+            : json.fileName;
         setBanner({
           type: "ok",
-          text: `PDF ${partner} salvato su Google Drive: ${json.fileName}`,
+          text: `PDF ${partner} salvati su Google Drive: ${names}`,
         });
         void loadData(season, period, weeMode);
       } catch (err) {
@@ -191,6 +200,114 @@ export function AccountingVillageView({
       }
     },
     [season, period, weeMode, loadData]
+  );
+
+  const handleExportAllPdfs = useCallback(async () => {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/acc/village-accounting", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "export-all-partner-pdfs",
+          season,
+          period,
+          weeMode,
+        }),
+      });
+      const json = (await res.json()) as {
+        files?: Array<{ fileName: string; filePath: string }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || "Errore esportazione batch PDF.");
+      const names = (json.files || []).map((f) => f.fileName).join(", ");
+      setBanner({
+        type: "ok",
+        text: `Esportati tutti i ${json.files?.length ?? 5} PDF su Google Drive: ${names}`,
+      });
+      void loadData(season, period, weeMode);
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Errore esportazione batch PDF.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [season, period, weeMode, loadData]);
+
+  const handlePreviewPdf = useCallback(
+    async (partner: PartnerCode) => {
+      setBusy(true);
+      setBanner(null);
+      try {
+        const res = await fetch("/api/acc/village-accounting", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "preview-partner-pdf-html",
+            season,
+            period,
+            weeMode,
+            partner,
+          }),
+        });
+        const json = (await res.json()) as { html?: string; error?: string };
+        if (!res.ok || !json.html) throw new Error(json.error || "Errore anteprima PDF.");
+        const win = window.open("", "_blank");
+        if (!win) {
+          throw new Error("Popup bloccato dal browser: consenti i popup per aprire l'anteprima.");
+        }
+        win.document.open();
+        win.document.write(json.html);
+        win.document.close();
+      } catch (err) {
+        setBanner({
+          type: "err",
+          text: err instanceof Error ? err.message : "Errore anteprima PDF.",
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [season, period, weeMode]
+  );
+
+  const handlePreviewSavedInvoice = useCallback(
+    async (inv: { partner: PartnerCode; period: string; season: string }) => {
+      setBusy(true);
+      setBanner(null);
+      try {
+        const res = await fetch("/api/acc/village-accounting", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "preview-saved-invoice-html",
+            season: inv.season,
+            period: inv.period,
+            partner: inv.partner,
+          }),
+        });
+        const json = (await res.json()) as { html?: string; error?: string };
+        if (!res.ok || !json.html) throw new Error(json.error || "Errore anteprima fattura archiviata.");
+        const win = window.open("", "_blank");
+        if (!win) {
+          throw new Error("Popup bloccato dal browser: consenti i popup per aprire l'anteprima.");
+        }
+        win.document.open();
+        win.document.write(json.html);
+        win.document.close();
+      } catch (err) {
+        setBanner({
+          type: "err",
+          text: err instanceof Error ? err.message : "Errore anteprima archivio.",
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    []
   );
 
   const tabs: Array<{ id: TabId; label: string; icon: JSX.Element }> = [
@@ -409,6 +526,9 @@ export function AccountingVillageView({
               }}
               onAction={handleAction}
               onExportPdf={handleExportPdf}
+              onExportAllPdfs={handleExportAllPdfs}
+              onPreviewPdf={handlePreviewPdf}
+              onPreviewSavedInvoice={handlePreviewSavedInvoice}
             />
           )}
           {activeTab === "settings" && (

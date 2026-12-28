@@ -69,7 +69,7 @@ try {
   assert.deepEqual(classifyVillageSlip(baseSlip, "", suppliers).description, "Cigarettes Ranong");
   assert.deepEqual(classifyVillageSlip({ ...baseSlip, recipientName: "P.J. POWER CO., LTD." }, "", suppliers).code, "ENERGY-FP");
   assert.deepEqual(classifyVillageSlip({ ...baseSlip, recipientName: "MR WEE" }, "", suppliers).code, "TRSFR-OUT-WEE");
-  assert.deepEqual(classifyVillageSlip({ ...baseSlip, recipientName: "VALERIO" }, "", suppliers).code, "TRSFR-OUT-SPA");
+  assert.deepEqual(classifyVillageSlip({ ...baseSlip, recipientName: "SPA" }, "", suppliers).code, "TRSFR-OUT-SPA");
   assert.deepEqual(classifyVillageSlip({ ...baseSlip, recipientName: "SHOP ABC" }, "DEV-FP solar panel", suppliers).code, "DEV-FP");
   console.log("PASS: Village supplier, partner & caption-code classification");
 
