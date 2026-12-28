@@ -307,3 +307,128 @@ export async function upsertVillageStaffMember(member: VillageStaffMember): Prom
   if (error) throw new Error(`Error saving staff member: ${error.message}`);
   return member;
 }
+
+export async function deleteVillageStaffMember(id: string): Promise<void> {
+  const { error } = await supabase.from("acc_village_staff").delete().eq("id", id);
+  if (error) throw new Error(`Error deleting staff member: ${error.message}`);
+}
+
+export interface VillagePeriodSummaryStats {
+  period: string;
+  season: string;
+  restaurantIncome: number;
+  extraIncome: number;
+  activitiesIncome: number;
+  totalIncomes: number;
+  totalCosts: number;
+  totalSalary: number;
+  net: number;
+  costsByCode: Record<string, number>;
+}
+
+export async function fetchVillageStatsData(
+  seasonFilter?: string
+): Promise<VillagePeriodSummaryStats[]> {
+  let dailyQ = supabase.from("acc_village_daily").select("period, season, restaurant, extra, activities");
+  let costsQ = supabase.from("acc_village_costs").select("period, season, code, amount");
+  let salQ = supabase.from("acc_village_salaries").select("period, season, amount, loan");
+  if (seasonFilter) {
+    dailyQ = dailyQ.eq("season", seasonFilter);
+    costsQ = costsQ.eq("season", seasonFilter);
+    salQ = salQ.eq("season", seasonFilter);
+  }
+  const [dailyRes, costsRes, salRes] = await Promise.all([dailyQ, costsQ, salQ]);
+  if (dailyRes.error) throw new Error(`Error loading daily stats: ${dailyRes.error.message}`);
+  if (costsRes.error) throw new Error(`Error loading costs stats: ${costsRes.error.message}`);
+  if (salRes.error) throw new Error(`Error loading salary stats: ${salRes.error.message}`);
+
+  const map = new Map<string, VillagePeriodSummaryStats>();
+  const ensure = (p: string, s: string) => {
+    let item = map.get(p);
+    if (!item) {
+      item = {
+        period: p,
+        season: s,
+        restaurantIncome: 0,
+        extraIncome: 0,
+        activitiesIncome: 0,
+        totalIncomes: 0,
+        totalCosts: 0,
+        totalSalary: 0,
+        net: 0,
+        costsByCode: {},
+      };
+      map.set(p, item);
+    }
+    return item;
+  };
+
+  for (const r of dailyRes.data || []) {
+    const p = String((r as any).period || "");
+    if (!/^\d{4}-\d{2}$/.test(p)) continue;
+    const b = ensure(p, String((r as any).season || ""));
+    const rest = ((r as any).restaurant as Record<string, unknown>) || {};
+    const ext = ((r as any).extra as Record<string, unknown>) || {};
+    const act = ((r as any).activities as Record<string, unknown>) || {};
+    b.restaurantIncome += Number(rest.incomeFp) || 0;
+    const ganjaGain = (Number(ext.ganjaIn) || 0) - (Number(ext.ganjaOut) || 0);
+    b.extraIncome +=
+      (Number(ext.ac) || 0) +
+      (Number(ext.laundry) || 0) +
+      (Number(ext.motorbike) || 0) +
+      (Number(ext.tickets) || 0) +
+      ganjaGain +
+      (Number(ext.tukTuk) || 0);
+    b.activitiesIncome +=
+      (Number(act.massage) || 0) +
+      (Number(act.sauna) || 0) +
+      (Number(act.iceBath) || 0) +
+      (Number(act.gym) || 0) +
+      (Number(act.yoga) || 0) +
+      (Number(act.pilates) || 0) +
+      (Number(act.qiGong) || 0) +
+      (Number(act.x1) || 0) +
+      (Number(act.x2) || 0) +
+      (Number(act.x3) || 0);
+  }
+
+  for (const c of costsRes.data || []) {
+    const p = String((c as any).period || "");
+    if (!/^\d{4}-\d{2}$/.test(p)) continue;
+    const b = ensure(p, String((c as any).season || ""));
+    const amt = Number((c as any).amount) || 0;
+    const code = String((c as any).code || "ORDINARY");
+    b.totalCosts += amt;
+    b.costsByCode[code] = (b.costsByCode[code] || 0) + amt;
+  }
+
+  for (const s of salRes.data || []) {
+    const p = String((s as any).period || "");
+    if (!/^\d{4}-\d{2}$/.test(p)) continue;
+    const b = ensure(p, String((s as any).season || ""));
+    b.totalSalary += (Number((s as any).amount) || 0) + (Number((s as any).loan) || 0);
+  }
+
+  return Array.from(map.values())
+    .map((b) => {
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      const totalIncomes = r2(b.restaurantIncome + b.extraIncome + b.activitiesIncome);
+      const totalCosts = r2(b.totalCosts);
+      const totalSalary = r2(b.totalSalary);
+      const costsByCode: Record<string, number> = {};
+      for (const [k, v] of Object.entries(b.costsByCode)) costsByCode[k] = r2(v);
+      return {
+        ...b,
+        restaurantIncome: r2(b.restaurantIncome),
+        extraIncome: r2(b.extraIncome),
+        activitiesIncome: r2(b.activitiesIncome),
+        totalIncomes,
+        totalCosts,
+        totalSalary,
+        net: r2(totalIncomes - totalCosts - totalSalary),
+        costsByCode,
+      };
+    })
+    .filter((b) => b.totalIncomes > 0 || b.totalCosts > 0 || b.totalSalary > 0)
+    .sort((a, b) => b.period.localeCompare(a.period));
+}

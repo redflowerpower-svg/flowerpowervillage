@@ -107,6 +107,9 @@ function resolveAgency(
   };
 }
 
+const ACTIVE_COST_METHODS = ["CASH", "BANK KIT", "BANK BSS", "RED", "SIMO", "PON"] as const;
+const ALL_COST_METHODS = ["CASH", "BANK KIT", "BANK BSS", "RED", "SIMO", "PON", "BANK K"] as const;
+
 interface RemotePizzaMonth {
   costs?: Array<Record<string, unknown>>;
   dailyHotSpring?: Record<string, number>;
@@ -117,7 +120,217 @@ interface RemotePizzaMonth {
   salaryPayments?: Array<Record<string, unknown>>;
   historical?: {
     isSeededHistorical?: boolean;
+    historicalWalkingStreetTotal?: number;
+    historicalSalaryTotal?: number;
+    historicalCostsCash?: number;
     notes?: string;
+  };
+}
+
+function buildHistoricalPayload(
+  localRow: Record<string, any> | null,
+  remote: RemotePizzaMonth | null,
+  notes: string
+) {
+  const remoteHist = remote?.historical || null;
+  const localWs =
+    localRow?.historical_walking_street_total != null
+      ? round2(Number(localRow.historical_walking_street_total) || 0)
+      : 0;
+  const localSal =
+    localRow?.historical_salary_total != null
+      ? round2(Number(localRow.historical_salary_total))
+      : undefined;
+  const localCash =
+    (localRow?.historical_costs_by_method as Record<string, unknown> | undefined)?.CASH != null
+      ? round2(Number((localRow?.historical_costs_by_method as Record<string, unknown>).CASH))
+      : undefined;
+  const isSeeded = Boolean(
+    remoteHist?.isSeededHistorical ??
+      (localWs > 0 || localSal !== undefined || localCash !== undefined)
+  );
+  return {
+    isSeededHistorical: isSeeded,
+    historicalWalkingStreetTotal: round2(
+      Number(remoteHist?.historicalWalkingStreetTotal ?? localWs) || 0
+    ),
+    historicalSalaryTotal:
+      remoteHist?.historicalSalaryTotal !== undefined
+        ? round2(Number(remoteHist.historicalSalaryTotal))
+        : localSal,
+    historicalCostsCash:
+      remoteHist?.historicalCostsCash !== undefined
+        ? round2(Number(remoteHist.historicalCostsCash))
+        : localCash,
+    notes,
+  };
+}
+
+async function computePizzaStats(
+  sb: ReturnType<typeof getSupabaseAdmin>,
+  modeRaw: string,
+  refRaw: string
+) {
+  const { period: ref } = parsePeriod(refRaw);
+  const refYear = Number.parseInt(ref.slice(0, 4), 10);
+  const refMonth = Number.parseInt(ref.slice(5, 7), 10);
+
+  const { data: rows, error } = await sb
+    .from("acc_pizza_months")
+    .select(
+      "period, year, month, costs, daily_hot_spring, daily_breakdown, lineman, shopee, salaries, historical_costs_by_method, historical_walking_street_total, historical_salary_total"
+    )
+    .order("period", { ascending: true });
+  if (error) throw new Error(`Failed loading pizza stats: ${error.message}`);
+
+  const finalized = (Array.isArray(rows) ? rows : [])
+    .filter((r: any) => /^\d{4}-\d{2}$/.test(String(r.period || "")))
+    .map((r: any) => {
+      const p = String(r.period);
+      const costsList = Array.isArray(r.costs) ? r.costs : [];
+      const hasCostRows = costsList.length > 0;
+      const cbm: Record<string, number> = {};
+      for (const m of ALL_COST_METHODS) cbm[m] = 0;
+
+      let totalCosts = 0;
+      if (hasCostRows) {
+        for (const c of costsList) {
+          const amt = Number(c?.amount) || 0;
+          const rawMethod = String(c?.method || "CASH").trim();
+          const mKey = (ALL_COST_METHODS as readonly string[]).includes(rawMethod)
+            ? rawMethod
+            : "CASH";
+          cbm[mKey] = round2((cbm[mKey] || 0) + amt);
+          totalCosts = round2(totalCosts + amt);
+        }
+      } else {
+        const histCash = Number((r.historical_costs_by_method as any)?.CASH) || 0;
+        if (histCash > 0) {
+          cbm.CASH = round2(histCash);
+          totalCosts = round2(histCash);
+        }
+      }
+
+      const dhs = (r.daily_hot_spring as Record<string, number>) || {};
+      let hsTotal = 0;
+      for (let d = 1; d <= 31; d++) {
+        hsTotal = round2(hsTotal + (Number(dhs[String(d)]) || 0));
+      }
+      const wsTotal = round2(Number(r.historical_walking_street_total) || 0);
+      const lm = resolveAgency(r.lineman as any, LINEMAN_DEFAULT_COMMISSION_RATE);
+      const sp = resolveAgency(r.shopee as any, SHOPEE_DEFAULT_COMMISSION_RATE);
+
+      const salList = Array.isArray(r.salaries) ? r.salaries : [];
+      const salSum = round2(salList.reduce((acc: number, s: any) => acc + (Number(s?.amount) || 0), 0));
+      const histSal = r.historical_salary_total != null ? round2(Number(r.historical_salary_total) || 0) : 0;
+      const totalSalary = salSum > 0 ? salSum : histSal;
+
+      const totalIncomes = round2(hsTotal + wsTotal + lm.net + sp.net);
+      const gain = round2(totalIncomes - totalCosts - totalSalary);
+
+      return {
+        period: p,
+        hsTotal,
+        wsTotal,
+        linemanNet: lm.net,
+        shopeeNet: sp.net,
+        totalIncomes,
+        totalCosts: round2(totalCosts),
+        totalSalary: round2(totalSalary),
+        gain,
+        costsByMethod: cbm,
+      };
+    });
+
+  const targetMode = modeRaw === "year" || modeRaw === "all" ? modeRaw : "last12";
+  let label = "";
+  let filtered = finalized;
+  if (targetMode === "year") {
+    const yrStr = String(refYear);
+    label = `Full Year ${yrStr}`;
+    filtered = finalized.filter((m) => m.period.slice(0, 4) === yrStr);
+  } else if (targetMode === "last12") {
+    const allowed = new Set<string>();
+    let startLabel = "";
+    for (let i = 11; i >= 0; i--) {
+      const dt = new Date(Date.UTC(refYear, refMonth - 1 - i, 1));
+      const key = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+      allowed.add(key);
+      if (i === 11) startLabel = key;
+    }
+    label = `Last 12 Months (${startLabel} → ${ref})`;
+    filtered = finalized.filter((m) => allowed.has(m.period));
+  } else {
+    label = "All Recorded Months";
+  }
+
+  const activeMonths = filtered.filter(
+    (m) => m.totalIncomes > 0 || m.totalCosts > 0 || m.totalSalary > 0
+  );
+
+  const costsByMethod: Record<string, number> = {};
+  for (const m of ALL_COST_METHODS) costsByMethod[m] = 0;
+
+  let hsTotal = 0;
+  let wsTotal = 0;
+  let linemanNet = 0;
+  let shopeeNet = 0;
+  let totalIncomes = 0;
+  let totalCosts = 0;
+  let totalSalary = 0;
+  let gain = 0;
+  let bestMonth: (typeof activeMonths)[number] | null = null;
+  let worstMonth: (typeof activeMonths)[number] | null = null;
+
+  for (const m of activeMonths) {
+    hsTotal = round2(hsTotal + m.hsTotal);
+    wsTotal = round2(wsTotal + m.wsTotal);
+    linemanNet = round2(linemanNet + m.linemanNet);
+    shopeeNet = round2(shopeeNet + m.shopeeNet);
+    totalIncomes = round2(totalIncomes + m.totalIncomes);
+    totalCosts = round2(totalCosts + m.totalCosts);
+    totalSalary = round2(totalSalary + m.totalSalary);
+    gain = round2(gain + m.gain);
+    for (const cm of ALL_COST_METHODS) {
+      costsByMethod[cm] = round2((costsByMethod[cm] || 0) + (Number(m.costsByMethod[cm]) || 0));
+    }
+    if (!bestMonth || m.gain > bestMonth.gain) bestMonth = m;
+    if (!worstMonth || m.gain < worstMonth.gain) worstMonth = m;
+  }
+
+  const marginPct = totalIncomes > 0 ? round2((gain / totalIncomes) * 100) : 0;
+  const cnt = activeMonths.length || 1;
+  const yearsSet = new Set(finalized.map((m) => m.period.slice(0, 4)));
+
+  return {
+    ok: true,
+    mode: targetMode,
+    refPeriod: ref,
+    label,
+    totals: {
+      hsTotal,
+      wsTotal,
+      linemanNet,
+      shopeeNet,
+      totalIncomes,
+      totalCosts,
+      totalSalary,
+      gain,
+      marginPct,
+      costsByMethod,
+    },
+    averages: {
+      activeMonths: activeMonths.length,
+      incomes: activeMonths.length > 0 ? round2(totalIncomes / cnt) : 0,
+      costs: activeMonths.length > 0 ? round2(totalCosts / cnt) : 0,
+      salaries: activeMonths.length > 0 ? round2(totalSalary / cnt) : 0,
+      gain: activeMonths.length > 0 ? round2(gain / cnt) : 0,
+    },
+    bestMonth,
+    worstMonth,
+    months: [...activeMonths].reverse(),
+    availableYears: Array.from(yearsSet).sort().reverse(),
+    methods: [...ACTIVE_COST_METHODS],
   };
 }
 
@@ -375,6 +588,7 @@ async function saveMergedPizzaMonth(
     }
   }
 
+  const historical = buildHistoricalPayload(existingRow, null, merged.notes);
   const sheetSynced = await pushPizzaMonthToSheet({
     year: merged.year,
     month: merged.month,
@@ -386,6 +600,10 @@ async function saveMergedPizzaMonth(
     shopee: merged.shopee,
     salaries: merged.salaries,
     salaryPayments: flatSalaryPayments,
+    isSeededHistorical: historical.isSeededHistorical,
+    historicalWalkingStreetTotal: historical.historicalWalkingStreetTotal,
+    historicalSalaryTotal: historical.historicalSalaryTotal,
+    historicalCostsByMethod: existingRow?.historical_costs_by_method || undefined,
     notes: merged.notes,
   });
 
@@ -442,6 +660,14 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       return res.status(200).json({ ok: true, telegramSent: false });
     }
 
+    // Stats endpoint (Month / Last 12M / Full Year / All Time) — mirrors miniAppGetStats
+    if (req.method === "GET" && String(req.query?.action || "") === "stats") {
+      const modeRaw = String(req.query?.mode || "last12");
+      const refRaw = String(req.query?.ref || req.query?.period || "");
+      const stats = await computePizzaStats(sb, modeRaw, refRaw);
+      return res.status(200).json(stats);
+    }
+
     const { period, year, month } = parsePeriod(
       req.method === "GET" ? req.query?.period : body.period
     );
@@ -463,15 +689,63 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       (localRow as Record<string, any>) || null,
       sheetPull.month
     );
+    const historical = buildHistoricalPayload(
+      (localRow as Record<string, any>) || null,
+      sheetPull.month,
+      merged.notes
+    );
 
-    const staff = (Array.isArray(staffRows) ? staffRows : []).map((s: any) => ({
+    let staff = (Array.isArray(staffRows) ? staffRows : []).map((s: any) => ({
       id: String(s.id),
       name: String(s.name),
       role: s.role ? String(s.role) : "",
       active: Boolean(s.active),
+      joinedDate: s.joined_date ? String(s.joined_date) : "",
       joinedPeriod: s.joined_period ? String(s.joined_period) : "",
+      exitedDate: s.exited_date ? String(s.exited_date) : "",
       exitedPeriod: s.exited_period ? String(s.exited_period) : "",
     }));
+
+    // Best-effort sync of new staff added from the old Google Sheet Mini App
+    if (sheetPull.ok && Array.isArray(sheetPull.staff) && sheetPull.staff.length > 0) {
+      const existingIds = new Set(staff.map((s) => s.id));
+      const newFromSheet = sheetPull.staff.filter((rs: any) => {
+        const rid = String(rs?.id || "").trim();
+        return rid && !existingIds.has(rid);
+      });
+      if (newFromSheet.length > 0) {
+        const upsertRows = newFromSheet.map((rs: any, idx: number) => ({
+          id: String(rs.id),
+          name: String(rs.name || rs.id).toUpperCase(),
+          role: String(rs.role || ""),
+          active: rs.active !== false && String(rs.active).toLowerCase() !== "false",
+          joined_date: String(rs.joinedDate || ""),
+          joined_period: String(rs.joinedPeriod || ""),
+          exited_date: String(rs.exitedDate || ""),
+          exited_period: String(rs.exitedPeriod || ""),
+          sort_order: staff.length + idx,
+          updated_at: new Date().toISOString(),
+        }));
+        const { error: staffSyncErr } = await sb
+          .from("acc_pizza_staff")
+          .upsert(upsertRows, { onConflict: "id" });
+        if (!staffSyncErr) {
+          staff = [
+            ...staff,
+            ...upsertRows.map((s) => ({
+              id: s.id,
+              name: s.name,
+              role: s.role,
+              active: s.active,
+              joinedDate: s.joined_date,
+              joinedPeriod: s.joined_period,
+              exitedDate: s.exited_date,
+              exitedPeriod: s.exited_period,
+            })),
+          ];
+        }
+      }
+    }
 
     if (req.method === "GET") {
       // Keep Supabase updated if Sheet had newer entries
@@ -500,6 +774,7 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       return res.status(200).json({
         ok: true,
         ...merged,
+        historical,
         dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
         staff,
         sheetSynced: sheetPull.ok,
@@ -589,12 +864,15 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         return res.status(400).json({ ok: false, error: "Invalid date for selected period." });
       }
       const dayNum = String(Number.parseInt(date.slice(8, 10), 10));
+      const rawReg = round2(Number(inc.registerTotal) || 0);
       const cash = round2(Number(inc.cash) || 0);
       const scan = round2(Number(inc.scan) || 0);
       const card = round2(Number(inc.card) || 0);
       const lineman = round2(Number(inc.lineman) || 0);
       const shopee = round2(Number(inc.shopee) || 0);
-      const registerTotal = round2(cash + scan + card);
+      const counted = round2(cash + scan + card);
+      const registerTotal = rawReg > 0 ? rawReg : counted;
+      const diff = rawReg > 0 && counted > 0 ? round2(counted - rawReg) : 0;
       const note = String(inc.note || "").trim();
 
       merged.dailyBreakdown[dayNum] = {
@@ -615,10 +893,13 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       await notifyAccountingTelegram(
         "pizza",
         [
-          `💰 <b>Daily Income</b>`,
+          `💰 <b>Evening Closing</b>`,
           `📅 Date: <b>${escHtml(date)}</b>`,
-          `🏪 Shop (Cash+Scan+Card): <b>${escHtml(fmtThb(registerTotal))}</b>`,
+          `🏪 Register Total: <b>${escHtml(fmtThb(registerTotal))}</b>`,
           `💵 Cash: ${escHtml(fmtThb(cash))} · QR: ${escHtml(fmtThb(scan))} · Card: ${escHtml(fmtThb(card))}`,
+          Math.abs(diff) >= 0.01
+            ? `⚖️ Diff: <b>${diff > 0 ? "+" : ""}${escHtml(fmtThb(diff))}</b>`
+            : "",
           lineman > 0 || shopee > 0
             ? `🛵 LINE MAN: ${escHtml(fmtThb(lineman))} · Shopee: ${escHtml(fmtThb(shopee))}`
             : "",
@@ -632,6 +913,7 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       return res.status(200).json({
         ok: true,
         ...merged,
+        historical,
         dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
         staff,
         sheetSynced,
@@ -805,7 +1087,9 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
           name: newMember.name,
           role: newMember.role,
           active: true,
+          joinedDate: newMember.joined_date,
           joinedPeriod: newMember.joined_period,
+          exitedDate: "",
           exitedPeriod: "",
         },
       ];
@@ -829,9 +1113,109 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         }
       }
 
+      await notifyAccountingTelegram(
+        "pizza",
+        `🆕 <b>New Staff Added</b>\n👤 Name: <b>${escHtml(newMember.name)}</b>${
+          newMember.role ? ` (${escHtml(newMember.role)})` : ""
+        }\n📅 Start Date: <code>${escHtml(joinedDate)}</code>\n👤 By: ${escHtml(actorName)}`
+      );
+
       return res.status(200).json({
         ok: true,
         ...merged,
+        historical,
+        dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
+        staff: nextStaff,
+        sheetSynced,
+      });
+    }
+
+    if (action === "update-staff-status") {
+      const staffId = String(body.staffId || "").trim();
+      const subAction = String(body.subAction || "").trim(); // "end" | "reactivate" | "delete"
+      const exitedDate = String(body.exitedDate || "").slice(0, 10);
+      if (!staffId || !["end", "reactivate", "delete"].includes(subAction)) {
+        return res.status(400).json({ ok: false, error: "Invalid staffId or subAction." });
+      }
+      const target = staff.find((s) => s.id === staffId);
+      const staffName = target?.name || staffId;
+      let nextStaff = [...staff];
+
+      if (subAction === "delete") {
+        const { error: delErr } = await sb.from("acc_pizza_staff").delete().eq("id", staffId);
+        if (delErr) throw new Error(`Failed deleting staff: ${delErr.message}`);
+        nextStaff = staff.filter((s) => s.id !== staffId);
+        await notifyAccountingTelegram(
+          "pizza",
+          `🗑️ <b>Staff Removed</b>\n👤 Name: <b>${escHtml(staffName)}</b>\n👤 By: ${escHtml(actorName)}`
+        );
+      } else if (subAction === "end") {
+        const finalExitDate = /^\d{4}-\d{2}-\d{2}$/.test(exitedDate)
+          ? exitedDate
+          : `${period}-01`;
+        const finalExitPeriod = finalExitDate.slice(0, 7);
+        const { error: endErr } = await sb
+          .from("acc_pizza_staff")
+          .update({
+            active: false,
+            exited_date: finalExitDate,
+            exited_period: finalExitPeriod,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", staffId);
+        if (endErr) throw new Error(`Failed ending staff: ${endErr.message}`);
+        nextStaff = staff.map((s) =>
+          s.id === staffId
+            ? { ...s, active: false, exitedDate: finalExitDate, exitedPeriod: finalExitPeriod }
+            : s
+        );
+        await notifyAccountingTelegram(
+          "pizza",
+          `👋 <b>Staff Ended</b>\n👤 Name: <b>${escHtml(staffName)}</b>\n📅 End Date: <code>${escHtml(finalExitDate)}</code>\n👤 By: ${escHtml(actorName)}`
+        );
+      } else {
+        const { error: actErr } = await sb
+          .from("acc_pizza_staff")
+          .update({
+            active: true,
+            exited_date: "",
+            exited_period: "",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", staffId);
+        if (actErr) throw new Error(`Failed restoring staff: ${actErr.message}`);
+        nextStaff = staff.map((s) =>
+          s.id === staffId ? { ...s, active: true, exitedDate: "", exitedPeriod: "" } : s
+        );
+        await notifyAccountingTelegram(
+          "pizza",
+          `🔄 <b>Staff Restored</b>\n👤 Name: <b>${escHtml(staffName)}</b>\n👤 By: ${escHtml(actorName)}`
+        );
+      }
+
+      let sheetSynced = false;
+      const sheetCfg = getSheetConfig();
+      if (sheetCfg) {
+        try {
+          const pushRes = await fetch(sheetCfg.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "push_staff",
+              secret: sheetCfg.secret,
+              staff: nextStaff,
+            }),
+          });
+          sheetSynced = pushRes.ok;
+        } catch {
+          sheetSynced = false;
+        }
+      }
+
+      return res.status(200).json({
+        ok: true,
+        ...merged,
+        historical,
         dailySummary: computeSumFromDailyBreakdown(merged.dailyBreakdown, merged.dailyHotSpring),
         staff: nextStaff,
         sheetSynced,
