@@ -1430,7 +1430,8 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
                       const baseSal = round2(Number(baseSalaries[member.id]) || 0);
                       const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
-                      const netProposed = baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal)) : 0;
+                      const netProposed =
+                        baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal - salVal)) : 0;
                       const endKey = `v-end-staff-${member.id}`;
                       return (
                         <div key={member.id} className="fp-row fp-row-col">
@@ -1503,9 +1504,14 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                               }}
                             >
                               <span style={{ fontSize: 11 }}>
-                                Final: <b style={{ color: "#4ade80" }}>{fmtB(netProposed)}</b>
+                                Final:{" "}
+                                <b style={{ color: "#4ade80" }}>
+                                  {fmtB(netProposed)}
+                                  {netProposed === 0 ? " (Paid ✓)" : ""}
+                                </b>
                                 {offTotal > 0 ? ` (−${fmtB(offDeduction)} off)` : ""}
                                 {advVal > 0 ? ` (−${fmtB(advVal)} adv)` : ""}
+                                {salVal > 0 ? ` (−${fmtB(salVal)} sal)` : ""}
                               </span>
                               <button
                                 type="button"
