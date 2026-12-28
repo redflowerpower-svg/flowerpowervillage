@@ -1113,20 +1113,25 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
                   {config.costShortcuts.length > 0 && (
                     <>
-                      <label className="fp-label">Quick Items (SHORTS)</label>
-                      <div className="fp-chips">
+                      <label className="fp-label" htmlFor="fp-acc-quick-items-select">Quick Items (SHORTS)</label>
+                      <select
+                        id="fp-acc-quick-items-select"
+                        className="fp-select"
+                        value=""
+                        onChange={(e) => {
+                          const idx = Number(e.target.value);
+                          const sc = Number.isInteger(idx) ? config.costShortcuts[idx] : undefined;
+                          if (sc) handleApplyShortcut(sc.code, sc.description, sc.defaultAmount);
+                        }}
+                      >
+                        <option value="">— Select quick item —</option>
                         {config.costShortcuts.map((sc, idx) => (
-                          <button
-                            key={`${sc.code}-${sc.description}-${idx}`}
-                            type="button"
-                            className="fp-chip"
-                            onClick={() => handleApplyShortcut(sc.code, sc.description, sc.defaultAmount)}
-                          >
+                          <option key={`${sc.code}-${sc.description}-${idx}`} value={String(idx)}>
                             {sc.code} · {sc.description}
                             {sc.defaultAmount ? ` (${sc.defaultAmount})` : ""}
-                          </button>
+                          </option>
                         ))}
-                      </div>
+                      </select>
                     </>
                   )}
 
