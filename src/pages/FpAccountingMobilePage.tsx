@@ -58,6 +58,11 @@ import type {
 } from "../admin/accounting/lib/accounting-village/types";
 import "../admin/accounting/components/mobile/accountingMobileTheme.css";
 import { MathNumberInput, evalMathExpr } from "../admin/accounting/components/mobile/MathNumberInput";
+import {
+  type BaseSalaryMap,
+  resolveBaseSalaryForPeriod,
+  setBaseSalaryFromPeriod,
+} from "../admin/accounting/lib/baseSalaryHistory";
 
 type TabId = "home" | "daily" | "costs" | "salaries" | "energy" | "summary";
 type SummaryMode = "month" | "season" | "all";
@@ -180,7 +185,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const [salaries, setSalaries] = useState<VillageSalaryEntry[]>([]);
   const [staffList, setStaffList] = useState<VillageStaffMember[]>([]);
   const [daysOffMap, setDaysOffMap] = useState<Record<string, StaffDayOffItem[]>>({});
-  const [baseSalaries, setBaseSalaries] = useState<Record<string, number>>({});
+  const [baseSalaries, setBaseSalaries] = useState<BaseSalaryMap>({});
   const [baseSalInputs, setBaseSalInputs] = useState<Record<string, string>>({});
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -281,8 +286,9 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         setBaseSalInputs(
           Object.fromEntries(
             Object.entries(baseRows)
-              .filter(([, v]) => Number(v) > 0)
-              .map(([k, v]) => [k, String(v)])
+              .map(([k, v]) => [k, resolveBaseSalaryForPeriod(v, targetPeriod)] as const)
+              .filter(([, amt]) => amt > 0)
+              .map(([k, amt]) => [k, String(amt)])
           )
         );
       } catch (err) {
@@ -495,7 +501,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     let totalExpected = 0;
     let hasAnyBase = false;
     for (const member of activeStaff) {
-      const baseSal = round2(Number(baseSalaries[member.id]) || 0);
+      const baseSal = round2(resolveBaseSalaryForPeriod(baseSalaries[member.id], period));
       if (baseSal <= 0) continue;
       hasAnyBase = true;
       const offItems = Array.isArray(daysOffMap[member.id]) ? daysOffMap[member.id] : [];
@@ -504,7 +510,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       totalExpected = round2(totalExpected + Math.max(0, baseSal - offDeduction));
     }
     return hasAnyBase ? totalExpected : salarySplitTotals.grandTotal;
-  }, [activeStaff, baseSalaries, daysOffMap, salarySplitTotals.grandTotal]);
+  }, [activeStaff, baseSalaries, daysOffMap, period, salarySplitTotals.grandTotal]);
 
   const homeNetProfit = useMemo(
     () => round2(totalIncomesMonth - totalCostsMonth - homeSalariesTotal),
@@ -806,13 +812,14 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const handleSaveBaseSalary = async (member: VillageStaffMember, rawVal: string) => {
     const parsed = evalMathExpr(rawVal);
     const amount = parsed !== null && parsed > 0 ? round2(parsed) : 0;
-    if (amount === (Number(baseSalaries[member.id]) || 0)) return;
+    if (amount === resolveBaseSalaryForPeriod(baseSalaries[member.id], period)) return;
     try {
-      const nextMap = { ...baseSalaries, [member.id]: amount };
+      const nextHistory = setBaseSalaryFromPeriod(baseSalaries[member.id], period, amount);
+      const nextMap: BaseSalaryMap = { ...baseSalaries, [member.id]: nextHistory };
       await saveVillageBaseSalaries(nextMap);
       setBaseSalaries(nextMap);
       setBaseSalInputs((prev) => ({ ...prev, [member.id]: amount > 0 ? String(amount) : "" }));
-      showToast(true, `Base salary updated for ${member.name}!`);
+      showToast(true, `Base salary updated for ${member.name} (from ${period})!`);
     } catch (err) {
       showToast(false, err instanceof Error ? err.message : "Error saving base salary.", true);
     }
@@ -1464,7 +1471,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       const advVal = round2(entry?.loan || 0);
                       const offItems = Array.isArray(daysOffMap[member.id]) ? daysOffMap[member.id] : [];
                       const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
-                      const baseSal = round2(Number(baseSalaries[member.id]) || 0);
+                      const baseSal = round2(resolveBaseSalaryForPeriod(baseSalaries[member.id], period));
                       const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
                       const netProposed =
                         baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal - salVal)) : 0;

@@ -11,6 +11,10 @@ import {
 } from "../../lib/accounting-pizza/types";
 import "./accountingMobileTheme.css";
 import { MathNumberInput, evalMathExpr } from "./MathNumberInput";
+import {
+  type BaseSalaryMap,
+  resolveBaseSalaryForPeriod,
+} from "../../lib/baseSalaryHistory";
 
 type PizzaTab = "home" | "income" | "costs" | "salaries" | "summary";
 type SummaryMode = "month" | "last12" | "year" | "all";
@@ -77,7 +81,7 @@ interface PizzaMobilePayload {
   shopee: { gross: number; commission: number; net: number };
   salaries: ExtendedSalaryEntry[];
   staff: ExtendedStaffMember[];
-  baseSalaries?: Record<string, number>;
+  baseSalaries?: BaseSalaryMap;
   historical?: HistoricalMeta | null;
   dailySummary: {
     daysCount: number;
@@ -573,16 +577,17 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
     setBaseSalInputs(
       Object.fromEntries(
         Object.entries(map)
-          .filter(([, v]) => Number(v) > 0)
-          .map(([k, v]) => [k, String(v)])
+          .map(([k, v]) => [k, resolveBaseSalaryForPeriod(v, period)] as const)
+          .filter(([, amt]) => amt > 0)
+          .map(([k, amt]) => [k, String(amt)])
       )
     );
-  }, [data?.baseSalaries]);
+  }, [data?.baseSalaries, period]);
 
   const handleSaveBaseSalary = async (member: ExtendedStaffMember, rawVal: string) => {
     const parsed = evalMathExpr(rawVal);
     const amount = parsed !== null && parsed > 0 ? round2(parsed) : 0;
-    const prev = Number(data?.baseSalaries?.[member.id] || 0);
+    const prev = resolveBaseSalaryForPeriod(data?.baseSalaries?.[member.id], period);
     if (amount === prev) return;
     await postAction(
       {
@@ -590,7 +595,7 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
         staffId: member.id,
         amount,
       },
-      `Base salary updated for ${member.name}!`
+      `Base salary updated for ${member.name} (from ${period})!`
     );
   };
 
@@ -765,7 +770,7 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
     let totalExpected = 0;
     let hasAnyBase = false;
     for (const member of staffGroups.activeStaff) {
-      const baseSal = round2(Number(baseMap[member.id]) || 0);
+      const baseSal = round2(resolveBaseSalaryForPeriod(baseMap[member.id], period));
       if (baseSal <= 0) continue;
       hasAnyBase = true;
       const salEntry = staffGroups.salMap.get(member.id);
@@ -1174,7 +1179,7 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                   advVal = round2(advVal);
                   const offItems = Array.isArray(salEntry?.daysOff) ? salEntry.daysOff : [];
                   const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
-                  const baseSal = round2(Number(data?.baseSalaries?.[member.id]) || 0);
+                  const baseSal = round2(resolveBaseSalaryForPeriod(data?.baseSalaries?.[member.id], period));
                   const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
                   const joinDay =
                     member.joinedDate && member.joinedDate.startsWith(`${period}-`)
