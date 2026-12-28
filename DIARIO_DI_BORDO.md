@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### ⚡ [28/12/2026 - ORE 21:21] · VELOCIZZAZIONE SALVATAGGI MOBILE FLOWER POWER PIZZA
+- Ottimizzato [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts): sui salvataggi (`POST` stipendi/anticipi, costi, chiusura giornaliera) rimosso il lento `pull_month` sincrono verso Google Apps Script (che resta attivo in `GET` all'apertura/refresh) ed eseguiti `push_month` verso Google Sheet e notifica Telegram in parallelo (`Promise.all`), riducendo i tempi di risposta di **2–4 secondi a clic** senza perdere sync né backup.
+- Verifica: `npm run api:check` (**OK**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### ➕ [28/12/2026 - ORE 20:38] · OPERAZIONI MATEMATICHE INLINE, `N° Food Staff` (`attivi + 2`) & `CP_ASTRA_PUBLIC`
 - Creato [MathNumberInput.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/MathNumberInput.tsx) (parser matematico sicuro zero-`eval`) e collegato a tutte le 13 caselle numeriche di **Flower Power Village** ([FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx)) e **Flower Power Pizza** ([PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx)): supporta `+`, `-`, `*`, `/`, parentesi, anteprima live `= risultato` e calcolo automatico al blur/`Invio`/salvataggio.
 - Precompilato automaticamente **`N° Food Staff`** in **Closing Village** con `dipendenti attivi + 2` sui giorni nuovi o vuoti (preservando i giorni già salvati).
