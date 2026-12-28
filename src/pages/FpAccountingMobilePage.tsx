@@ -1155,7 +1155,18 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     type="text"
                     placeholder="e.g. Parcels, PJ Power, Materials..."
                     value={costDesc}
-                    onChange={(e) => setCostDesc(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCostDesc(val);
+                      if (!editingCostId) {
+                        const up = val.toUpperCase();
+                        if (/PUBLIC\s*WATER|\bWATER\b|ประปา/.test(up)) setCostCode("WATER");
+                        else if (/\b(ACCOUNTING|ACCOUNTANT|TAX|VAT|SSO|SOCIAL\s*SECURITY|DBD)\b/.test(up)) setCostCode("ACCOUNT");
+                        else if (/\bDIESEL\b|ดีเซล/.test(up)) setCostCode("DIESEL");
+                        else if (/ENERGY\s*(JUNGLE|JV)|ELECTRICITY\s*(JUNGLE|JV)/.test(up)) setCostCode("ENERGY-JV");
+                        else if (/P\.?\s*J\.?\s*POWER|ENERGY\s+(FLOWER|SAUNA|GUEST\s*HOUSE|LODGES)|\bELECTRICITY\b/.test(up)) setCostCode("ENERGY-FP");
+                      }
+                    }}
                     className="fp-input"
                   />
 
