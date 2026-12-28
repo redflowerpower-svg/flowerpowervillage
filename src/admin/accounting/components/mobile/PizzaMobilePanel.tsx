@@ -1160,82 +1160,86 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                         </strong>
                       </div>
 
-                      <div className="fp-sub fp-num" style={{ marginTop: 2 }}>
-                        Salary: <b style={{ color: "#4ade80" }}>{fmtB(salVal)}</b> · Advance:{" "}
-                        <b style={{ color: "#fbbf24" }}>{fmtB(advVal)}</b>
-                        {offTotal > 0 && (
-                          <>
-                            {" "}· Off: <b style={{ color: "#38bdf8" }}>{offTotal} d</b>
-                          </>
-                        )}
-                      </div>
-
-                      {!isFormer && (
-                        <>
-                          <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
-                            <span className="fp-sub" style={{ whiteSpace: "nowrap", fontSize: 11, fontWeight: 700 }}>
-                              Monthly (฿):
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                          marginTop: 3,
+                        }}
+                      >
+                        <div className="fp-sub fp-num" style={{ fontSize: 11, minWidth: 0 }}>
+                          Sal: <b style={{ color: "#4ade80" }}>{fmtB(salVal)}</b> · Adv:{" "}
+                          <b style={{ color: "#fbbf24" }}>{fmtB(advVal)}</b>
+                          {offTotal > 0 && (
+                            <>
+                              {" "}· Off: <b style={{ color: "#38bdf8" }}>{offTotal}d</b>
+                            </>
+                          )}
+                        </div>
+                        {!isFormer && (
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                            <span className="fp-sub" style={{ fontSize: 10, fontWeight: 700 }}>
+                              Mo:
                             </span>
                             <MathNumberInput
                               id={`p-base-${member.id}`}
                               className="fp-input"
-                              placeholder="Monthly salary"
+                              placeholder="Base"
                               value={baseSalInputs[member.id] ?? ""}
                               onChangeText={(txt) =>
                                 setBaseSalInputs((prev) => ({ ...prev, [member.id]: txt }))
                               }
                               onCommitNumber={(n) => void handleSaveBaseSalary(member, n === null ? "" : String(n))}
-                              style={{ flex: 1, marginBottom: 0, padding: "5px 8px", fontSize: 12 }}
-                            />
-                            <button
-                              type="button"
-                              disabled={saving}
-                              className="fp-btn-sm fp-btn-sec"
-                              style={{ fontSize: 11, padding: "5px 8px" }}
-                              onClick={() => void handleSaveBaseSalary(member, baseSalInputs[member.id] || "")}
-                            >
-                              Save
-                            </button>
-                          </div>
-
-                          {baseSal > 0 && (
-                            <div
-                              className="fp-sub fp-num"
                               style={{
-                                marginTop: 5,
-                                padding: "5px 8px",
-                                borderRadius: 8,
-                                background: "rgba(74, 222, 128, 0.08)",
-                                border: "1px solid rgba(74, 222, 128, 0.25)",
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                gap: 6,
+                                width: 78,
+                                marginBottom: 0,
+                                padding: "3px 6px",
+                                fontSize: 11,
+                                textAlign: "right",
                               }}
-                            >
-                              <span style={{ fontSize: 11 }}>
-                                Final: <b style={{ color: "#4ade80" }}>{fmtB(netProposed)}</b>
-                                {offTotal > 0 ? ` (−${fmtB(offDeduction)} off)` : ""}
-                                {advVal > 0 ? ` (−${fmtB(advVal)} adv)` : ""}
-                              </span>
-                              <button
-                                type="button"
-                                className="fp-btn-sm fp-btn-sec"
-                                style={{ fontSize: 10, padding: "2px 7px" }}
-                                onClick={() =>
-                                  setSalInputs((prev) => ({ ...prev, [member.id]: String(netProposed) }))
-                                }
-                              >
-                                Use
-                              </button>
-                            </div>
-                          )}
-                        </>
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {!isFormer && baseSal > 0 && (
+                        <div
+                          className="fp-sub fp-num"
+                          style={{
+                            marginTop: 4,
+                            padding: "3px 8px",
+                            borderRadius: 7,
+                            background: "rgba(74, 222, 128, 0.08)",
+                            border: "1px solid rgba(74, 222, 128, 0.25)",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          <span style={{ fontSize: 11 }}>
+                            Final: <b style={{ color: "#4ade80" }}>{fmtB(netProposed)}</b>
+                            {offTotal > 0 ? ` (−${fmtB(offDeduction)} off)` : ""}
+                            {advVal > 0 ? ` (−${fmtB(advVal)} adv)` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            className="fp-btn-sm fp-btn-sec"
+                            style={{ fontSize: 10, padding: "2px 7px" }}
+                            onClick={() =>
+                              setSalInputs((prev) => ({ ...prev, [member.id]: String(netProposed) }))
+                            }
+                          >
+                            Use
+                          </button>
+                        </div>
                       )}
 
                       {!isFormer && (
                         <>
-                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                          <div style={{ display: "flex", gap: 6, marginTop: 5 }}>
                             <MathNumberInput
                               id={`sal-${member.id}`}
                               className="fp-input"
@@ -1244,58 +1248,57 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                               onChangeText={(txt) =>
                                 setSalInputs((prev) => ({ ...prev, [member.id]: txt }))
                               }
-                              style={{ flex: 1, marginBottom: 0, padding: 7 }}
+                              style={{ flex: 1, marginBottom: 0, padding: "6px 8px", fontSize: 13 }}
                             />
                           </div>
-                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                          <div style={{ display: "flex", gap: 4, marginTop: 5 }}>
                             <button
                               type="button"
                               disabled={saving}
                               className="fp-btn-sm"
-                              style={{ flex: 1 }}
+                              style={{ flex: 1, padding: "6px 4px", fontSize: 11, whiteSpace: "nowrap" }}
                               onClick={() => void handleSaveSalary(member, "advance")}
                             >
-                              + Advance
+                              + Adv
                             </button>
                             <button
                               type="button"
                               disabled={saving}
                               className="fp-btn-sm fp-btn-sec"
-                              style={{ flex: 1 }}
+                              style={{ flex: 1, padding: "6px 4px", fontSize: 11, whiteSpace: "nowrap" }}
                               onClick={() => void handleSaveSalary(member, "salary")}
                             >
-                              + Salary
+                              + Sal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1, padding: "6px 4px", fontSize: 11, color: "#38bdf8", whiteSpace: "nowrap" }}
+                              onClick={() => void handleAddDayOff(member, 0.5)}
+                            >
+                              +½ Off
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1, padding: "6px 4px", fontSize: 11, color: "#38bdf8", whiteSpace: "nowrap" }}
+                              onClick={() => void handleAddDayOff(member, 1)}
+                            >
+                              +1 Off
                             </button>
                             <button
                               type="button"
                               disabled={saving}
                               className="fp-btn-sm fp-btn-del"
+                              style={{ padding: "6px 7px", fontSize: 11, whiteSpace: "nowrap" }}
                               onClick={() => {
                                 setEndingStaffId(endingStaffId === member.id ? null : member.id);
                                 setEndingDate(todayIso());
                               }}
                             >
                               End
-                            </button>
-                          </div>
-                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                            <button
-                              type="button"
-                              disabled={saving}
-                              className="fp-btn-sm fp-btn-sec"
-                              style={{ flex: 1, color: "#38bdf8" }}
-                              onClick={() => void handleAddDayOff(member, 0.5)}
-                            >
-                              + ½ Day Off
-                            </button>
-                            <button
-                              type="button"
-                              disabled={saving}
-                              className="fp-btn-sm fp-btn-sec"
-                              style={{ flex: 1, color: "#38bdf8" }}
-                              onClick={() => void handleAddDayOff(member, 1)}
-                            >
-                              + 1 Day Off
                             </button>
                           </div>
                           {offItems.length > 0 && (

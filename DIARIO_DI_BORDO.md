@@ -3,6 +3,15 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📐 [28/12/2026 - ORE 21:47] · SCHEDE STAFF COMPATTE SU VILLAGE & PIZZA (`Mo:` a destra + 1 riga pulsanti)
+- Compattata la scheda di ogni dipendente in modo identico su [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx) e [PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx):
+  - Casella **`Mo:`** spostata compatta sulla destra accanto a `Sal / Adv / Off`, con auto-salvataggio su blur/Invio grazie all'aggiornamento di [MathNumberInput.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/MathNumberInput.tsx).
+  - Tutti i pulsanti (**`+ Adv`**, **`+ Sal`**, **`+½ Off`**, **`+1 Off`**, **`End`**) raccolti su **1 sola riga** (risparmiate 2 righe per dipendente).
+- Verifica: `npx tsc --noEmit` (**0 errori**), `api:check` (**OK**), `vite build` (**OK** in `10.91s`).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 👷 [28/12/2026 - ORE 21:31] · PAYROLL COMPLETO UNIFICATO (VILLAGE & PIZZA): `Salary`/`Advance`, `Giorni Off ½/1`, `Monthly` & `Final`
 - Uniformata la scheda **Staff / Salaries** tra **Flower Power Pizza** ([PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx) + [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts)) e **Flower Power Village** ([FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx) + [clientStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/clientStore.ts)):
   1. Riga colorata `Salary` (verde) / `Advance` (giallo) / `Off` (azzurro) identica su entrambe le app.
