@@ -120,6 +120,8 @@ interface SlipDraft {
   pizzaDescription: string;
   matchedRule: string;
   duplicateWarning: string;
+  archived?: boolean;
+  sheetSynced?: boolean;
   createdAt: string;
 }
 
@@ -652,7 +654,11 @@ async function editDraftCardSafe(
 
 function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record<string, unknown> } {
   const isVillage = draft.branch === "village";
-  const header = isVillage
+  const header = draft.archived
+    ? isVillage
+      ? "✅ <b>ARCHIVED — FLOWER POWER VILLAGE</b>"
+      : `✅ <b>ARCHIVED — FLOWER POWER PIZZA</b>${draft.sheetSynced ? " <i>(Supabase + Sheet)</i>" : " <i>(Supabase)</i>"}`
+    : isVillage
     ? "🏝️ <b>NEW EXPENSE — FLOWER POWER VILLAGE</b>"
     : "🍕 <b>NEW EXPENSE — FLOWER POWER PIZZA</b>";
 
@@ -723,10 +729,10 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
   }
 
   // Section 3: Submit / Actions
-  rows.push(sectionHeaderRow(isVillage ? "2. SUBMIT" : "3. SUBMIT"));
+  rows.push(sectionHeaderRow(draft.archived ? "ACTIONS (ALREADY ARCHIVED)" : isVillage ? "2. SUBMIT" : "3. SUBMIT"));
   rows.push([
-    { text: "✅ Confirm & Save", callback_data: `sl:ok:${id}`, style: "primary" },
-    { text: "❌ Cancel", callback_data: `sl:no:${id}`, style: "danger" },
+    { text: draft.archived ? "✅ Done" : "✅ Confirm & Save", callback_data: `sl:ok:${id}`, style: "primary" },
+    { text: draft.archived ? "🗑️ Delete" : "❌ Cancel", callback_data: `sl:no:${id}`, style: "danger" },
   ]);
   rows.push([
     {
@@ -779,6 +785,97 @@ async function deleteDraft(sb: ReturnType<typeof getSupabase>, id: string) {
   await sb.from("acc_village_history").delete().eq("id", `tg_slip_draft_${id}`);
 }
 
+function getVillageSlipId(draft: SlipDraft): string {
+  const safeRef = draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
+  return `slip-${safeRef}`;
+}
+
+function getPizzaSlipId(draft: SlipDraft): string {
+  const safeRef = draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
+  return `tgslip-${safeRef}`;
+}
+
+async function commitVillageSlip(sb: ReturnType<typeof getSupabase>, draft: SlipDraft) {
+  const { error } = await sb.from("acc_village_costs").upsert(
+    {
+      id: getVillageSlipId(draft),
+      season: getSeasonForDate(draft.dateIso),
+      period: draft.dateIso.slice(0, 7),
+      entry_date: draft.dateIso,
+      code: draft.villageCode,
+      description: draft.villageDescription,
+      amount: draft.amountThb,
+      quantity: null,
+      partner_tag: VILLAGE_PARTNER_TAG[draft.villageCode] || null,
+      source: "telegram_slip",
+      notes: [draft.referenceId ? `Ref: ${draft.referenceId}` : "", draft.recipientName]
+        .filter(Boolean)
+        .join(" | "),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+  if (error) throw new Error(error.message);
+}
+
+async function removeVillageSlip(sb: ReturnType<typeof getSupabase>, draft: SlipDraft) {
+  await sb.from("acc_village_costs").delete().eq("id", getVillageSlipId(draft));
+}
+
+async function removePizzaSlipWithSheetSync(
+  sb: ReturnType<typeof getSupabase>,
+  draft: SlipDraft,
+  sheetUrl: string,
+  sheetSecret: string
+) {
+  const period = draft.dateIso.slice(0, 7);
+  const year = Number.parseInt(period.slice(0, 4), 10);
+  const month = Number.parseInt(period.slice(5, 7), 10);
+  const targetId = getPizzaSlipId(draft);
+
+  const { data: localData } = await sb
+    .from("acc_pizza_months")
+    .select("*")
+    .eq("period", period)
+    .maybeSingle();
+  const existingRow = (localData as Record<string, any>) || null;
+  if (!existingRow) return;
+
+  const costs = (Array.isArray(existingRow.costs) ? existingRow.costs : []).filter(
+    (c: Record<string, unknown>) => String(c.id || "") !== targetId
+  );
+  await sb
+    .from("acc_pizza_months")
+    .update({ costs, updated_at: new Date().toISOString() })
+    .eq("period", period);
+
+  if (sheetUrl && sheetSecret) {
+    try {
+      await fetch(sheetUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "push_month",
+          secret: sheetSecret,
+          record: {
+            year,
+            month,
+            period,
+            costs,
+            dailyHotSpring: existingRow.daily_hot_spring || {},
+            lineman: existingRow.lineman || { gross: 0, commission: 0, net: 0 },
+            shopee: existingRow.shopee || { gross: 0, commission: 0, net: 0 },
+            salaries: existingRow.salaries || [],
+            notes: existingRow.notes || "",
+          },
+        }),
+      });
+    } catch {
+      // Best-effort Sheet sync on delete
+    }
+  }
+}
+
 async function commitPizzaSlipWithSheetSync(
   sb: ReturnType<typeof getSupabase>,
   draft: SlipDraft,
@@ -823,9 +920,8 @@ async function commitPizzaSlipWithSheetSync(
     }
   }
 
-  const safeRef = draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
   const newCost = {
-    id: `tgslip-${safeRef}`,
+    id: getPizzaSlipId(draft),
     date: draft.dateIso,
     description: draft.pizzaDescription,
     amount: draft.amountThb,
@@ -834,7 +930,10 @@ async function commitPizzaSlipWithSheetSync(
     note: draft.referenceId ? `Ref: ${draft.referenceId}` : `Slip ${draft.bankName}`.trim(),
   };
 
-  if (!costs.some((c) => c.id === newCost.id)) {
+  const existingIdx = costs.findIndex((c) => c.id === newCost.id);
+  if (existingIdx >= 0) {
+    costs[existingIdx] = newCost;
+  } else {
     costs.push(newCost);
   }
   costs.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
@@ -960,23 +1059,44 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       }
 
       if (action === "no") {
+        if (draft.archived) {
+          if (draft.branch === "village") {
+            await removeVillageSlip(sb, draft);
+          } else {
+            await removePizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
+          }
+        }
         await deleteDraft(sb, draftId);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: "Cancelled.",
+          text: draft.archived ? "Deleted from accounting." : "Cancelled.",
         });
         await tgCall(cfg.botToken, "editMessageText", {
           chat_id: draft.chatId,
           message_id: draft.messageId,
-          text: "❌ <b>Expense cancelled</b> (not saved to accounting).",
+          text: draft.archived
+            ? "🗑️ <b>Expense deleted</b> (removed from accounting)."
+            : "❌ <b>Expense cancelled</b> (not saved to accounting).",
           parse_mode: "HTML",
         });
         return res.status(200).json({ ok: true });
       }
 
       if (action === "br") {
-        draft.branch = draft.branch === "village" ? "pizza" : "village";
-        draft.duplicateWarning = await checkDuplicate(sb, draft);
+        const oldBranch = draft.branch;
+        draft.branch = oldBranch === "village" ? "pizza" : "village";
+        if (draft.archived) {
+          if (oldBranch === "village") {
+            await removeVillageSlip(sb, draft);
+            const { sheetSynced } = await commitPizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
+            draft.sheetSynced = sheetSynced;
+          } else {
+            await removePizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
+            await commitVillageSlip(sb, draft);
+            draft.sheetSynced = undefined;
+          }
+        }
+        draft.duplicateWarning = draft.archived ? "" : await checkDuplicate(sb, draft);
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
@@ -990,6 +1110,9 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       if (action === "vc" && (VILLAGE_CODES as readonly string[]).includes(value)) {
         draft.villageCode = value as VillageCode;
         draft.matchedRule = `Selected code: ${value}`;
+        if (draft.archived && draft.branch === "village") {
+          await commitVillageSlip(sb, draft);
+        }
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
@@ -1003,6 +1126,10 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       if (action === "pm" && (PIZZA_METHODS as readonly string[]).includes(value)) {
         draft.pizzaMethod = value as PizzaMethod;
         draft.matchedRule = `Selected method: ${value}`;
+        if (draft.archived && draft.branch === "pizza") {
+          const { sheetSynced } = await commitPizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
+          draft.sheetSynced = sheetSynced;
+        }
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
@@ -1018,6 +1145,10 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         if (Number.isFinite(idx) && idx >= 0 && idx < PIZZA_QUICK_ITEMS.length) {
           draft.pizzaDescription = PIZZA_QUICK_ITEMS[idx];
           draft.matchedRule = `Selected description: ${draft.pizzaDescription}`;
+          if (draft.archived && draft.branch === "pizza") {
+            const { sheetSynced } = await commitPizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
+            draft.sheetSynced = sheetSynced;
+          }
           await saveDraft(sb, draft);
           const card = renderDraftCard(draft);
           await tgCall(cfg.botToken, "answerCallbackQuery", {
@@ -1033,11 +1164,15 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         draft.pizzaDescription =
           value === "MI" ? "Makro Invoice" : value === "MK" ? "Makro" : value === "ZN" ? "Zaino" : draft.pizzaDescription;
         draft.matchedRule = `Preset: ${draft.pizzaDescription}`;
+        if (draft.archived && draft.branch === "pizza") {
+          const { sheetSynced } = await commitPizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
+          draft.sheetSynced = sheetSynced;
+        }
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: `Descrizione: ${draft.pizzaDescription}`,
+          text: `Description: ${draft.pizzaDescription}`,
         });
         await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
@@ -1045,37 +1180,17 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
       if (action === "ok") {
         if (draft.branch === "village") {
-          const safeRef = draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
-          const { error } = await sb.from("acc_village_costs").upsert(
-            {
-              id: `slip-${safeRef}`,
-              season: getSeasonForDate(draft.dateIso),
-              period: draft.dateIso.slice(0, 7),
-              entry_date: draft.dateIso,
-              code: draft.villageCode,
-              description: draft.villageDescription,
-              amount: draft.amountThb,
-              quantity: null,
-              partner_tag: VILLAGE_PARTNER_TAG[draft.villageCode] || null,
-              source: "telegram_slip",
-              notes: [draft.referenceId ? `Ref: ${draft.referenceId}` : "", draft.recipientName]
-                .filter(Boolean)
-                .join(" | "),
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: "id" }
-          );
-          if (error) throw new Error(error.message);
+          await commitVillageSlip(sb, draft);
 
           await deleteDraft(sb, draftId);
           await tgCall(cfg.botToken, "answerCallbackQuery", {
             callback_query_id: cbId,
-            text: "Saved to Accounting Village!",
+            text: "Confirmed & archived in Accounting Village!",
           });
           await tgCall(cfg.botToken, "editMessageText", {
             chat_id: draft.chatId,
             message_id: draft.messageId,
-            text: `✅ <b>Saved to Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
+            text: `✅ <b>Archived in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
             parse_mode: "HTML",
           });
           return res.status(200).json({ ok: true });
@@ -1090,12 +1205,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         await deleteDraft(sb, draftId);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: "Saved to Accounting Pizza!",
+          text: "Confirmed & archived in Accounting Pizza!",
         });
         await tgCall(cfg.botToken, "editMessageText", {
           chat_id: draft.chatId,
           message_id: draft.messageId,
-          text: `✅ <b>Saved to Accounting Pizza</b> (${sheetSynced ? "Supabase + Google Sheet" : "Supabase"})\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n💳 ${escHtml(draft.pizzaMethod)} — ${escHtml(draft.pizzaDescription)}`,
+          text: `✅ <b>Archived in Accounting Pizza</b> (${sheetSynced ? "Supabase + Google Sheet" : "Supabase"})\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n💳 ${escHtml(draft.pizzaMethod)} — ${escHtml(draft.pizzaDescription)}`,
           parse_mode: "HTML",
         });
         return res.status(200).json({ ok: true });
@@ -1300,6 +1415,21 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
     }
 
     draft.duplicateWarning = dupCheck.warning;
+    step = "auto_archive";
+    if (draft.branch === "village") {
+      await commitVillageSlip(sb, draft);
+      draft.archived = true;
+    } else {
+      const { sheetSynced } = await commitPizzaSlipWithSheetSync(
+        sb,
+        draft,
+        cfg.sheetUrl,
+        cfg.sheetSecret
+      );
+      draft.archived = true;
+      draft.sheetSynced = sheetSynced;
+    }
+
     step = "save_draft";
     await saveDraft(sb, draft);
 
@@ -1318,7 +1448,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       });
     }
 
-    return res.status(200).json({ ok: true, draftId });
+    return res.status(200).json({ ok: true, draftId, archived: true });
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     const errMsg = rawMsg.startsWith("[") ? rawMsg : `[${step}] ${rawMsg}`;
