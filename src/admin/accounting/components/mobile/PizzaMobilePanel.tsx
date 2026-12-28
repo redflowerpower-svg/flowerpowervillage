@@ -17,7 +17,7 @@ import {
 } from "../../lib/baseSalaryHistory";
 
 type PizzaTab = "home" | "income" | "costs" | "salaries" | "summary";
-type SummaryMode = "month" | "last12" | "year" | "all";
+type SummaryMode = "month" | "last12" | "year" | "all" | "custom";
 
 const QUICK_ITEMS = [
   "Market",
@@ -264,6 +264,8 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
 
   // Summary stats state
   const [summaryMode, setSummaryMode] = useState<SummaryMode>("month");
+  const [customFrom, setCustomFrom] = useState<string>(() => `${period.slice(0, 4)}-01`);
+  const [customTo, setCustomTo] = useState<string>(() => period);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsData, setStatsData] = useState<StatsResponse | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -331,8 +333,12 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
       setStatsError(null);
       try {
         const token = await getAccessToken();
+        const extra =
+          mode === "custom"
+            ? `&from=${encodeURIComponent(customFrom)}&to=${encodeURIComponent(customTo)}`
+            : "";
         const res = await fetch(
-          `/api/acc-mobile-pizza?action=stats&mode=${encodeURIComponent(mode)}&ref=${encodeURIComponent(period)}`,
+          `/api/acc-mobile-pizza?action=stats&mode=${encodeURIComponent(mode)}&ref=${encodeURIComponent(period)}${extra}`,
           { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }
         );
         const json = (await res.json()) as StatsResponse & { error?: string };
@@ -344,14 +350,14 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
         setStatsLoading(false);
       }
     },
-    [period]
+    [period, customFrom, customTo]
   );
 
   useEffect(() => {
     if (summaryMode !== "month") {
       void loadStats(summaryMode);
     }
-  }, [summaryMode, period, loadStats]);
+  }, [summaryMode, period, customFrom, customTo, loadStats]);
 
   const postAction = useCallback(
     async (payload: Record<string, unknown>, okText: string) => {
@@ -1625,7 +1631,50 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
               >
                 All Time
               </button>
+              <button
+                type="button"
+                className={`fp-chip ${summaryMode === "custom" ? "active" : ""}`}
+                onClick={() => setSummaryMode("custom")}
+              >
+                📅 From–To
+              </button>
             </div>
+            {summaryMode === "custom" && (
+              <div className="fp-grid2" style={{ marginTop: 8, gap: 6 }}>
+                <div>
+                  <label className="fp-label" htmlFor="p-stats-from" style={{ fontSize: 10 }}>
+                    From
+                  </label>
+                  <input
+                    id="p-stats-from"
+                    type="month"
+                    className="fp-input"
+                    value={customFrom}
+                    onClick={(e) => openPicker(e.currentTarget)}
+                    onChange={(e) => {
+                      if (e.target.value) setCustomFrom(e.target.value);
+                    }}
+                    style={{ marginBottom: 0, padding: "6px 8px", fontSize: 12 }}
+                  />
+                </div>
+                <div>
+                  <label className="fp-label" htmlFor="p-stats-to" style={{ fontSize: 10 }}>
+                    To
+                  </label>
+                  <input
+                    id="p-stats-to"
+                    type="month"
+                    className="fp-input"
+                    value={customTo}
+                    onClick={(e) => openPicker(e.currentTarget)}
+                    onChange={(e) => {
+                      if (e.target.value) setCustomTo(e.target.value);
+                    }}
+                    style={{ marginBottom: 0, padding: "6px 8px", fontSize: 12 }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {summaryMode === "month" ? (
