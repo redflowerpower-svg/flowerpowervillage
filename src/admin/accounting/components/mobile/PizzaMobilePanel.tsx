@@ -1138,8 +1138,18 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                   const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
                   const baseSal = round2(Number(data?.baseSalaries?.[member.id]) || 0);
                   const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
+                  const joinDay =
+                    member.joinedDate && member.joinedDate.startsWith(`${period}-`)
+                      ? Number.parseInt(member.joinedDate.slice(8, 10), 10)
+                      : 0;
+                  const preJoinDays = joinDay > 1 ? Math.min(30, joinDay - 1) : 0;
+                  const proratedDays = preJoinDays > 0 ? 30 - preJoinDays : 30;
+                  const effectiveBase =
+                    baseSal > 0 && preJoinDays > 0
+                      ? round2(Math.max(0, baseSal - (baseSal / 30) * preJoinDays))
+                      : baseSal;
                   const netProposed =
-                    baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal - salVal)) : 0;
+                    baseSal > 0 ? round2(Math.max(0, effectiveBase - offDeduction - advVal - salVal)) : 0;
                   const startInfo = member.joinedDate || member.joinedPeriod || "";
                   const endInfo = member.exitedDate || member.exitedPeriod || "";
                   const isFormer = !member.active;
@@ -1226,6 +1236,7 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                               {fmtB(netProposed)}
                               {netProposed === 0 ? " (Paid ✓)" : ""}
                             </b>
+                            {preJoinDays > 0 ? ` (${proratedDays}/30d)` : ""}
                             {offTotal > 0 ? ` (−${fmtB(offDeduction)} off)` : ""}
                             {advVal > 0 ? ` (−${fmtB(advVal)} adv)` : ""}
                             {salVal > 0 ? ` (−${fmtB(salVal)} sal)` : ""}
