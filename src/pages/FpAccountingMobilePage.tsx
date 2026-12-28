@@ -60,15 +60,6 @@ const OPERATIONAL_COST_CODES = VILLAGE_COST_CODES.filter(
   (c) => c.code !== "NOMINEE-FP" && c.code !== "PUBLIC-2"
 );
 
-const ENERGY_GROUP_LABELS: Record<string, string> = {
-  solar: "☀️ Solar & Inverter",
-  public: "🔌 Public Grid",
-  gh: "🏠 GuestHouse (Hubitat)",
-  jv: "🌴 Jungle Villas & Pool",
-  spa: "🧊 SPA, Ice & Shop",
-  other: "⚙️ Generator & Extra",
-};
-
 function todayIso(): string {
   const bkk = new Date(Date.now() + 7 * 60 * 60 * 1000);
   return `${bkk.getUTCFullYear()}-${String(bkk.getUTCMonth() + 1).padStart(2, "0")}-${String(bkk.getUTCDate()).padStart(2, "0")}`;
@@ -759,15 +750,6 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const setMktField = <K extends keyof MarketDaily>(key: K, val: number | undefined) => {
     setDailyDraft((d) => ({ ...d, market: { ...d.market, [key]: val } }));
   };
-
-  const energyGroups = useMemo(() => {
-    const groups: Record<string, typeof ENERGY_METERS> = {};
-    for (const m of ENERGY_METERS) {
-      if (!groups[m.group]) groups[m.group] = [];
-      groups[m.group].push(m);
-    }
-    return groups;
-  }, []);
 
   const moduleToggles: Array<{ key: keyof VillageEnabledModules; label: string; desc: string }> = [
     { key: "market", label: "Market", desc: "Daily shop section" },
@@ -1552,79 +1534,77 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   )}
                 </div>
 
-                {Object.entries(energyGroups).map(([group, meters]) => (
-                  <div key={group} className="fp-card">
-                    <div style={{ fontWeight: 800, marginBottom: 8 }}>
-                      {ENERGY_GROUP_LABELS[group] || group}
-                    </div>
-                    {meters.map((m) => {
-                      const prevVal = prevEnergyReading ? Number(prevEnergyReading.meters[m.key] || 0) : 0;
-                      const currVal = Number(energyDraft[m.key] || 0);
-                      const hasDrop = Boolean(prevEnergyReading && currVal > 0 && currVal < prevVal);
-                      const delta = prevEnergyReading && currVal >= prevVal ? round2(currVal - prevVal) : 0;
-                      return (
-                        <div key={m.key} className="fp-row fp-row-col">
-                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                            <label htmlFor={`m-${m.key}`} className="fp-label" style={{ marginBottom: 0 }}>
-                              <b style={{ color: "#34d399", marginRight: 4 }}>{m.number}</b>
-                              {m.label}
-                            </label>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: hasDrop ? "#f87171" : "var(--fp-muted)" }}>
-                              {hasDrop ? "⚠️ < prev." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
-                            </span>
+                <div className="fp-card">
+                  <div style={{ fontWeight: 800, marginBottom: 8 }}>
+                    ⚡ All Meters (1 → 17)
+                  </div>
+                  {ENERGY_METERS.map((m) => {
+                    const prevVal = prevEnergyReading ? Number(prevEnergyReading.meters[m.key] || 0) : 0;
+                    const currVal = Number(energyDraft[m.key] || 0);
+                    const hasDrop = Boolean(prevEnergyReading && currVal > 0 && currVal < prevVal);
+                    const delta = prevEnergyReading && currVal >= prevVal ? round2(currVal - prevVal) : 0;
+                    return (
+                      <div key={m.key} className="fp-row fp-row-col">
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                          <label htmlFor={`m-${m.key}`} className="fp-label" style={{ marginBottom: 0 }}>
+                            <b style={{ color: "#34d399", marginRight: 6 }}>{m.number}</b>
+                            {m.label}
+                          </label>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: hasDrop ? "#f87171" : "var(--fp-muted)" }}>
+                            {hasDrop ? "⚠️ < prev." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                          <div style={{ width: 108, flexShrink: 0 }}>
+                            <div
+                              className="fp-sub"
+                              style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap" }}
+                            >
+                              {prevEnergyReading ? `Prev (${prevEnergyReading.period})` : "Prev reading"}
+                            </div>
+                            <div
+                              className="fp-num"
+                              style={{
+                                textAlign: "right",
+                                padding: "9px 10px",
+                                borderRadius: 8,
+                                background: "var(--fp-bg)",
+                                border: "1px solid var(--fp-border)",
+                                fontWeight: 700,
+                                fontSize: 14,
+                                color: prevEnergyReading ? "var(--fp-text)" : "var(--fp-muted)",
+                              }}
+                            >
+                              {prevEnergyReading ? prevVal : "—"}
+                            </div>
                           </div>
-                          <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-                            <div style={{ width: 108, flexShrink: 0 }}>
-                              <div
-                                className="fp-sub"
-                                style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap" }}
-                              >
-                                {prevEnergyReading ? `Prev (${prevEnergyReading.period})` : "Prev reading"}
-                              </div>
-                              <div
-                                className="fp-num"
-                                style={{
-                                  textAlign: "right",
-                                  padding: "9px 10px",
-                                  borderRadius: 8,
-                                  background: "var(--fp-bg)",
-                                  border: "1px solid var(--fp-border)",
-                                  fontWeight: 700,
-                                  fontSize: 14,
-                                  color: prevEnergyReading ? "var(--fp-text)" : "var(--fp-muted)",
-                                }}
-                              >
-                                {prevEnergyReading ? prevVal : "—"}
-                              </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              className="fp-sub"
+                              style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap" }}
+                            >
+                              New ({period})
                             </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div
-                                className="fp-sub"
-                                style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap" }}
-                              >
-                                New ({period})
-                              </div>
-                              <input
-                                id={`m-${m.key}`}
-                                type="number"
-                                inputMode="decimal"
-                                step="any"
-                                placeholder="0"
-                                value={currVal === 0 ? "" : String(currVal)}
-                                onChange={(e) => {
-                                  const v = numOrUndef(e.target.value) ?? 0;
-                                  setEnergyDraft((d) => ({ ...d, [m.key]: v }));
-                                }}
-                                className={`fp-input ${hasDrop ? "fp-input-err" : ""}`}
-                                style={{ marginBottom: 0, fontWeight: 800 }}
-                              />
-                            </div>
+                            <input
+                              id={`m-${m.key}`}
+                              type="number"
+                              inputMode="decimal"
+                              step="any"
+                              placeholder="0"
+                              value={currVal === 0 ? "" : String(currVal)}
+                              onChange={(e) => {
+                                const v = numOrUndef(e.target.value) ?? 0;
+                                setEnergyDraft((d) => ({ ...d, [m.key]: v }));
+                              }}
+                              className={`fp-input ${hasDrop ? "fp-input-err" : ""}`}
+                              style={{ marginBottom: 0, fontWeight: 800 }}
+                            />
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                ))}
+                      </div>
+                    );
+                  })}
+                </div>
 
                 <div className="fp-card">
                   <label htmlFor="e-notes" className="fp-label">Note (optional)</label>

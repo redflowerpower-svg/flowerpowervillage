@@ -3,6 +3,12 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔢 [28/12/2026 - ORE 18:07] · ORDINAMENTO PROGRESSIVO CONTATORI ENERGY (1 → 17)
+- Aggiornato [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx): rimosso il raggruppamento per categorie nella scheda **Energy**; tutti i contatori sono ora mostrati in ordine progressivo continuo (`1`, `2A–2D`, `3`, `4`, ..., `17`) con `Prev (YYYY-MM)` e `New (YYYY-MM)`.
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### ⚡ [28/12/2026 - ORE 18:01] · LETTURA PRECEDENTE VISIBILE & FALLBACK AUTOMATICO NELLA SEZIONE ENERGY (VILLAGE MOBILE)
 - Aggiornato [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx): per ogni contatore ora sono mostrati due riquadri affiancati ed etichettati (`Prev (YYYY-MM)` ben leggibile + `New (YYYY-MM)`), con fallback automatico all'ultima lettura salvata precedente se manca un mese intermedio.
 - Verifica: `npx tsc --noEmit` (**0 errori**), `test-village-accounting-engine.mjs` (**6/6 PASS**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npm run build` (**OK**).
