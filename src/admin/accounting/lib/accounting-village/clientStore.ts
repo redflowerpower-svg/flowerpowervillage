@@ -472,18 +472,20 @@ export async function saveVillageDaysOffMap(
   if (error) throw new Error(`Error saving days off: ${error.message}`);
 }
 
-export async function fetchVillageBaseSalaries(): Promise<Record<string, number>> {
+import type { BaseSalaryMap } from "../baseSalaryHistory";
+
+export async function fetchVillageBaseSalaries(): Promise<BaseSalaryMap> {
   const { data, error } = await supabase
     .from("acc_village_history")
     .select("payload")
     .eq("id", "staff_base_salaries")
     .maybeSingle();
   if (error) return {};
-  const payload = (data?.payload as Record<string, number>) || {};
+  const payload = (data?.payload as BaseSalaryMap) || {};
   return payload && typeof payload === "object" ? payload : {};
 }
 
-export async function saveVillageBaseSalaries(map: Record<string, number>): Promise<void> {
+export async function saveVillageBaseSalaries(map: BaseSalaryMap): Promise<void> {
   const { error } = await supabase.from("acc_village_history").upsert(
     {
       id: "staff_base_salaries",

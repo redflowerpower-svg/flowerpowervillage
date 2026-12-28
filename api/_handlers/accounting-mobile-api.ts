@@ -1127,7 +1127,29 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       if (!staffId) {
         return res.status(400).json({ ok: false, error: "staffId is required." });
       }
-      const nextBase = { ...baseSalaries, [staffId]: amount };
+      const existing = (baseSalaries as Record<string, any>)[staffId];
+      let history: Array<{ fromPeriod: string; amount: number }> = [];
+      if (typeof existing === "number" && existing > 0) {
+        if (period > "2000-01") {
+          history.push({ fromPeriod: "2000-01", amount: existing });
+        }
+      } else if (Array.isArray(existing)) {
+        history = existing
+          .filter((it: any) => it && /^\d{4}-\d{2}$/.test(String(it.fromPeriod || "")))
+          .map((it: any) => ({
+            fromPeriod: String(it.fromPeriod),
+            amount: round2(Math.max(0, Number(it.amount) || 0)),
+          }));
+      }
+      const hIdx = history.findIndex((it) => it.fromPeriod === period);
+      if (hIdx >= 0) {
+        history[hIdx] = { fromPeriod: period, amount };
+      } else {
+        history.push({ fromPeriod: period, amount });
+      }
+      history.sort((a, b) => a.fromPeriod.localeCompare(b.fromPeriod));
+
+      const nextBase = { ...baseSalaries, [staffId]: history };
       await sb.from("acc_village_history").upsert(
         {
           id: "pizza_staff_base_salaries",
