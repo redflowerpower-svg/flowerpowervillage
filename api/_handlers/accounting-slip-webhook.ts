@@ -1014,12 +1014,10 @@ async function removeVillageRestaurantOutCost(
 async function removePizzaSlipWithSheetSync(
   sb: ReturnType<typeof getSupabase>,
   draft: SlipDraft,
-  sheetUrl: string,
-  sheetSecret: string
+  _sheetUrl: string,
+  _sheetSecret: string
 ) {
   const period = draft.dateIso.slice(0, 7);
-  const year = Number.parseInt(period.slice(0, 4), 10);
-  const month = Number.parseInt(period.slice(5, 7), 10);
   const targetId = getPizzaSlipId(draft);
 
   const { data: localData } = await sb
@@ -1037,77 +1035,28 @@ async function removePizzaSlipWithSheetSync(
     .from("acc_pizza_months")
     .update({ costs, updated_at: new Date().toISOString() })
     .eq("period", period);
-
-  if (sheetUrl && sheetSecret) {
-    try {
-      await fetch(sheetUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "push_month",
-          secret: sheetSecret,
-          record: {
-            year,
-            month,
-            period,
-            costs,
-            dailyHotSpring: existingRow.daily_hot_spring || {},
-            lineman: existingRow.lineman || { gross: 0, commission: 0, net: 0 },
-            shopee: existingRow.shopee || { gross: 0, commission: 0, net: 0 },
-            salaries: existingRow.salaries || [],
-            notes: existingRow.notes || "",
-          },
-        }),
-      });
-    } catch {
-      // Best-effort Sheet sync on delete
-    }
-  }
 }
 
 async function commitPizzaSlipWithSheetSync(
   sb: ReturnType<typeof getSupabase>,
   draft: SlipDraft,
-  sheetUrl: string,
-  sheetSecret: string
+  _sheetUrl: string,
+  _sheetSecret: string
 ): Promise<{ sheetSynced: boolean }> {
   const period = draft.dateIso.slice(0, 7);
   const year = Number.parseInt(period.slice(0, 4), 10);
   const month = Number.parseInt(period.slice(5, 7), 10);
-
-  let sheetSynced = false;
-  let existingRow: Record<string, any> | null = null;
 
   const { data: localData } = await sb
     .from("acc_pizza_months")
     .select("*")
     .eq("period", period)
     .maybeSingle();
-  existingRow = (localData as Record<string, any>) || null;
+  const existingRow = (localData as Record<string, any>) || null;
 
-  let costs: Array<Record<string, unknown>> = Array.isArray(existingRow?.costs)
+  const costs: Array<Record<string, unknown>> = Array.isArray(existingRow?.costs)
     ? [...existingRow.costs]
     : [];
-
-  // Pull fresh month from Google Sheet first so manager's latest entries are never overwritten
-  let remoteMonth: Record<string, any> | null = null;
-  if (sheetUrl && sheetSecret) {
-    try {
-      const pullUrl = `${sheetUrl}?action=pull_month&period=${encodeURIComponent(period)}&secret=${encodeURIComponent(sheetSecret)}`;
-      const pullRes = await fetch(pullUrl, { method: "GET" });
-      if (pullRes.ok) {
-        const pullJson = (await pullRes.json()) as any;
-        if (pullJson?.ok && pullJson?.month) {
-          remoteMonth = pullJson.month as Record<string, any>;
-          if (Array.isArray(remoteMonth.costs)) {
-            costs = [...remoteMonth.costs];
-          }
-        }
-      }
-    } catch {
-      // Fall back to Supabase copy
-    }
-  }
 
   const newCost = {
     id: getPizzaSlipId(draft),
@@ -1127,11 +1076,11 @@ async function commitPizzaSlipWithSheetSync(
   }
   costs.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
 
-  const dailyHotSpring = remoteMonth?.dailyHotSpring || existingRow?.daily_hot_spring || {};
-  const lineman = remoteMonth?.lineman || existingRow?.lineman || { gross: 0, commission: 0, net: 0 };
-  const shopee = remoteMonth?.shopee || existingRow?.shopee || { gross: 0, commission: 0, net: 0 };
-  const salaries = remoteMonth?.salaries || existingRow?.salaries || [];
-  const notes = remoteMonth?.historical?.notes ?? existingRow?.notes ?? "";
+  const dailyHotSpring = existingRow?.daily_hot_spring || {};
+  const lineman = existingRow?.lineman || { gross: 0, commission: 0, net: 0 };
+  const shopee = existingRow?.shopee || { gross: 0, commission: 0, net: 0 };
+  const salaries = existingRow?.salaries || [];
+  const notes = existingRow?.notes ?? "";
 
   const { error: upsertErr } = await sb.from("acc_pizza_months").upsert(
     {
@@ -1152,35 +1101,7 @@ async function commitPizzaSlipWithSheetSync(
     throw new Error(`Supabase acc_pizza_months upsert fallito: ${upsertErr.message}`);
   }
 
-  if (sheetUrl && sheetSecret) {
-    try {
-      const pushRes = await fetch(sheetUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "push_month",
-          secret: sheetSecret,
-          record: {
-            year,
-            month,
-            period,
-            costs,
-            dailyHotSpring,
-            lineman,
-            shopee,
-            salaries,
-            notes,
-          },
-        }),
-      });
-      const pushJson = (await pushRes.json().catch(() => null)) as any;
-      sheetSynced = Boolean(pushRes.ok && pushJson?.ok !== false);
-    } catch {
-      sheetSynced = false;
-    }
-  }
-
-  return { sheetSynced };
+  return { sheetSynced: false };
 }
 
 export async function handleAccountingSlipWebhook(req: VercelRequest, res: VercelResponse) {
@@ -1546,7 +1467,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         ...(threadId ? { message_thread_id: threadId } : {}),
         text: isVillageTopic
           ? "🏝️ <b>Flower Power Village Accounting</b>\nFast, clean mobile app synced live with Supabase."
-          : "🍕 <b>Flower Power Pizza Accounting</b>\nFast, clean mobile app (zero Google banner) synced live with Supabase & Sheet.",
+          : "🍕 <b>Flower Power Pizza Accounting</b>\nFast, clean mobile app synced live with Supabase.",
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
