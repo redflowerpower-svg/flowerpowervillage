@@ -124,6 +124,8 @@ interface SlipDraft {
   duplicateWarning: string;
   archived?: boolean;
   sheetSynced?: boolean;
+  awaitingDescription?: boolean;
+  replyPromptMsgId?: number;
   createdAt: string;
 }
 
@@ -400,7 +402,9 @@ async function parseSlipWithGemini(
   mimeType: string
 ): Promise<ParsedSlip> {
   const prompt = [
-    "You are an OCR parser specialized in Thai & English bank transfer payment slips (K PLUS / Kasikornbank, Bangkok Bank, SCB, Krungthai, TTB, PromptPay, TrueMoney).",
+    "You are an OCR parser specialized in Thai & English payment receipts, bank transfer slips, and online order payment confirmations.",
+    "This includes: bank transfer slips (K PLUS / Kasikornbank, Bangkok Bank, SCB, Krungthai, TTB, PromptPay, TrueMoney),",
+    "AND e-commerce / app / card payment receipts & order confirmations (Lazada, Shopee, TikTok Shop, Makro Pro, Grab, 7-Eleven, utility bills, credit/debit card receipts).",
     "Analyze the image and respond ONLY with a valid JSON object (no markdown, no explanation) with these exact fields:",
     "{",
     '  "isPaymentSlip": boolean,',
@@ -415,11 +419,14 @@ async function parseSlipWithGemini(
     '  "suggestedDescription": string',
     "}",
     "Rules:",
-    "- If the image is NOT a bank transfer receipt / payment slip, set isPaymentSlip=false and amountThb=0.",
+    "- Set isPaymentSlip=true for ANY receipt, bank transfer slip, paid order confirmation (e.g. Lazada / Shopee total paid), invoice marked paid, or card/wallet payment screenshot showing a total amount.",
+    "- Only set isPaymentSlip=false if the image is clearly NOT a payment/purchase/order receipt (e.g. a selfie, food photo, room photo, scenery, meme).",
     "- Convert Thai Buddhist Era years (e.g. 2569 or 69) to Gregorian year (2026) in dateIso.",
-    "- amountThb must be a positive number with decimals (no commas or currency symbols).",
+    "- If the receipt has no explicit year, assume the current year (2026). If no date is visible at all, leave dateIso empty.",
+    "- amountThb must be the final TOTAL paid as a positive number with decimals (no commas or currency symbols).",
+    "- For e-commerce screenshots (Lazada, Shopee, etc.), set recipientName to the platform/store name (e.g. 'Lazada') and referenceId to the Order ID / Payment ID if visible.",
     "- Keep recipientName in readable Latin or Thai as printed.",
-    "- suggestedDescription should be short and clear (recipient or memo).",
+    "- suggestedDescription should be short and clear (e.g. 'Lazada', recipient, or main item).",
   ].join("\n");
 
   const models = [
@@ -752,14 +759,15 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
   // Section 3: Submit / Actions
   rows.push(sectionHeaderRow(draft.archived ? "ACTIONS (ALREADY ARCHIVED)" : isVillage ? "2. SUBMIT" : "3. SUBMIT"));
   rows.push([
-    { text: draft.archived ? "✅ Done" : "✅ Confirm & Save", callback_data: `sl:ok:${id}`, style: "primary" },
-    { text: draft.archived ? "🗑️ Delete" : "❌ Cancel", callback_data: `sl:no:${id}`, style: "danger" },
-  ]);
-  rows.push([
+    { text: "✏️ Description", callback_data: `sl:ed:${id}` },
     {
       text: isVillage ? "🔀 Move to 🍕 Pizza" : "🔀 Move to 🏝️ Village",
       callback_data: `sl:br:${id}`,
     },
+  ]);
+  rows.push([
+    { text: draft.archived ? "✅ Done" : "✅ Confirm & Save", callback_data: `sl:ok:${id}`, style: "primary" },
+    { text: draft.archived ? "🗑️ Delete" : "❌ Cancel", callback_data: `sl:no:${id}`, style: "danger" },
   ]);
 
   return {
@@ -874,7 +882,8 @@ async function addVillageRestaurantOutCost(
   const prevOutCosts = Number(existingRest.outCosts || 0);
   const nextOutCosts = round2(prevOutCosts + draft.amountThb);
   const nextRest = { ...existingRest, outCosts: nextOutCosts };
-  const noteAddition = `${refTag} Out Cost ${fmtThb(draft.amountThb)}${draft.recipientName ? ` (${draft.recipientName})` : ""}`;
+  const noteLabel = draft.villageDescription || draft.recipientName || "";
+  const noteAddition = `${refTag} Out Cost ${fmtThb(draft.amountThb)}${noteLabel ? ` (${noteLabel})` : ""}`;
   const nextNotes = existingNotes ? `${existingNotes}\n${noteAddition}` : noteAddition;
 
   const { error } = await sb.from("acc_village_daily").upsert(
@@ -1172,6 +1181,25 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         return res.status(200).json({ ok: true });
       }
 
+      if (action === "ed") {
+        const promptRes = await tgCall(cfg.botToken, "sendMessage", {
+          chat_id: draft.chatId,
+          ...(draft.threadId ? { message_thread_id: draft.threadId } : {}),
+          reply_to_message_id: draft.messageId,
+          parse_mode: "HTML",
+          text: `✏️ Reply to this message with the <b>description</b> for <b>${escHtml(fmtThb(draft.amountThb))}</b>:`,
+          reply_markup: { force_reply: true, selective: true },
+        });
+        draft.awaitingDescription = true;
+        draft.replyPromptMsgId = promptRes?.result?.message_id;
+        await saveDraft(sb, draft);
+        await tgCall(cfg.botToken, "answerCallbackQuery", {
+          callback_query_id: cbId,
+          text: "Reply with your description.",
+        });
+        return res.status(200).json({ ok: true });
+      }
+
       if (action === "no") {
         if (draft.archived) {
           if (draft.branch === "village") {
@@ -1452,7 +1480,66 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       fileId = String(msg.document.file_id || "");
     }
 
-    if (!fileId) return res.status(200).json({ ok: true });
+    if (!fileId) {
+      // Check if user is replying with a manual description for a draft awaitingDescription
+      const rawText = String(msg.text || "").trim();
+      const replyToId = msg.reply_to_message?.message_id;
+      if (rawText && !rawText.startsWith("/")) {
+        const sb = getSupabase();
+        const { data: openDrafts } = await sb
+          .from("acc_village_history")
+          .select("payload")
+          .eq("dataset", "tg_slip_draft")
+          .order("updated_at", { ascending: false })
+          .limit(10);
+        const candidates = (openDrafts || [])
+          .map((r: any) => r.payload as SlipDraft)
+          .filter((d) => d && d.awaitingDescription && d.chatId === chatIdStr);
+        const matched =
+          (replyToId ? candidates.find((d) => d.replyPromptMsgId === replyToId || d.messageId === replyToId) : null) ||
+          candidates.find((d) => (d.threadId ?? null) === (threadId ?? null));
+        if (matched) {
+          if (matched.branch === "village") {
+            matched.villageDescription = rawText;
+          } else {
+            matched.pizzaDescription = rawText;
+          }
+          matched.matchedRule = "Manual description";
+          matched.awaitingDescription = false;
+          const promptMsgId = matched.replyPromptMsgId;
+          matched.replyPromptMsgId = undefined;
+
+          if (matched.archived) {
+            if (matched.branch === "village") {
+              if (matched.villageTarget === "rest_out_cost") {
+                await removeVillageRestaurantOutCost(sb, matched);
+                await addVillageRestaurantOutCost(sb, matched);
+              } else {
+                await commitVillageSlip(sb, matched);
+              }
+            } else {
+              const { sheetSynced } = await commitPizzaSlipWithSheetSync(
+                sb,
+                matched,
+                cfg.sheetUrl,
+                cfg.sheetSecret
+              );
+              matched.sheetSynced = sheetSynced;
+            }
+          }
+
+          await saveDraft(sb, matched);
+          const card = renderDraftCard(matched);
+          await editDraftCardSafe(cfg.botToken, matched.chatId, matched.messageId, matched, card);
+          if (promptMsgId) {
+            await tgCall(cfg.botToken, "deleteMessage", { chat_id: chatIdStr, message_id: promptMsgId });
+          }
+          await tgCall(cfg.botToken, "deleteMessage", { chat_id: chatIdStr, message_id: msg.message_id });
+          return res.status(200).json({ ok: true, updatedDescription: true });
+        }
+      }
+      return res.status(200).json({ ok: true });
+    }
 
     const branch = resolveBranchFromThread(threadId, cfg.villageThreadId, cfg.pizzaThreadId);
     if (!branch) return res.status(200).json({ ok: true });

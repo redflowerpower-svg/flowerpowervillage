@@ -3,6 +3,14 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🛒 [28/12/2026 - ORE 19:39] · SUPPORTO RICEVUTE LAZADA/E-COMMERCE & DESCRIZIONE MANUALE (`✏️ Description`)
+- Dai log Vercel confermato zero errori tecnici sullo screenshot Lazada da `12.122 ฿`: il prompt OCR accettava solo bonifici bancari e scartava silenziosamente gli ordini e-commerce.
+- Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts): ampliato il riconoscimento OCR a Lazada, Shopee, TikTok Shop, Grab, ricevute carta e ordini pagati; aggiunto il pulsante **`✏️ Description`** con `force_reply` per inserire/modificare a mano la descrizione aggiornando live la scheda e il database (sia Village che Pizza).
+- Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🧾 [28/12/2026 - ORE 19:22] · RICEVUTE VILLAGE: SOLO `ORDINARY` E `OUT COST REST.` (SOMMATO IN `acc_village_daily`)
 - Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts): nel topic **Flower Power Village** lasciate solo 2 opzioni (`ORDINARY` e `OUT COST REST.`). Selezionando `OUT COST REST.`, l'importo viene rimosso da `acc_village_costs` e sommato in modo idempotente a `acc_village_daily.restaurant.outCosts` della data della ricevuta (con traccia `[Slip:...]` nelle note e controllo antidoppione). `Delete` e `Move to Pizza` stornano automaticamente l'importo.
 - Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
