@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📊 [28/12/2026 - ORE 22:38] · `Month Snapshot` A 4 KPI SU HOME (VILLAGE & PIZZA)
+- Aggiornato il riquadro **`Month Snapshot`** su [PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx) e [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx) in una griglia 2×2 identica: **`Total Incomes`**, **`Net Profit`**, **`Total Costs`**, **`Total Salaries`**.
+- Verifica: `npx tsc --noEmit` (**0 errori**), `api:check` (**OK**), `vite build` (**OK** in `8.96s`).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🚀 [28/12/2026 - ORE 22:19] · RIMOSSA SYNC LIVE GOOGLE APPS SCRIPT SU FLOWER POWER PIZZA (100% SUPABASE LIVE)
 - Disattivata la sincronizzazione continua verso Google Apps Script (`pull_month` / `push_month`) in [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts) e [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts); aggiornate etichette in [FpPizzaAccountingPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpPizzaAccountingPage.tsx) (`Ranong · Supabase`).
 - **Flower Power Pizza** (app mobile + ricevute Telegram) ora è **100% Supabase-native** e istantanea esattamente come **Flower Power Village** (`~0,2s` a clic). Zero dati eliminati su Supabase (`acc_pizza_months`, `acc_pizza_staff`).

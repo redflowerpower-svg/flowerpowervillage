@@ -811,6 +811,14 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                   {fmtB(monthlyStats.gain)}
                 </div>
               </div>
+              <div className="fp-kpi">
+                <div className="fp-sub">Total Costs</div>
+                <div className="val">{fmtB(monthlyStats.totalCosts)}</div>
+              </div>
+              <div className="fp-kpi">
+                <div className="fp-sub">Total Salaries</div>
+                <div className="val">{fmtB(monthlyStats.totalSalary)}</div>
+              </div>
             </div>
           </div>
         </div>
