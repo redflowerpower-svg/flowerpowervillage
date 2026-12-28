@@ -1,26 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  BarChart3,
-  Calendar,
-  CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  Edit3,
-  Home,
-  Loader2,
-  LogOut,
-  Plus,
-  Receipt,
-  Save,
-  Trash2,
-  UserPlus,
-  Users,
-  X,
-  Zap,
-} from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LogOut } from "lucide-react";
 import { AdminAuth } from "../admin/common/AdminAuth";
 import { supabase } from "../lib/supabase";
 import {
@@ -39,13 +18,16 @@ import {
   round2,
 } from "../admin/accounting/lib/accounting-village/engine";
 import {
+  VillagePeriodSummaryStats,
   deleteCostRecord,
+  deleteVillageStaffMember,
   fetchCostsByPeriod,
   fetchDailyByPeriod,
   fetchEnergyBySeason,
   fetchSalariesByPeriod,
   fetchSeasonConfig,
   fetchVillageStaff,
+  fetchVillageStatsData,
   saveSeasonConfig,
   upsertCostRecord,
   upsertDailyRecord,
@@ -69,8 +51,10 @@ import type {
   VillageSeasonConfig,
   VillageStaffMember,
 } from "../admin/accounting/lib/accounting-village/types";
+import "../admin/accounting/components/mobile/accountingMobileTheme.css";
 
 type TabId = "home" | "daily" | "costs" | "salaries" | "energy" | "summary";
+type SummaryMode = "month" | "season" | "all";
 
 const OPERATIONAL_COST_CODES = VILLAGE_COST_CODES.filter(
   (c) => c.code !== "NOMINEE-FP" && c.code !== "PUBLIC-2"
@@ -86,11 +70,8 @@ const ENERGY_GROUP_LABELS: Record<string, string> = {
 };
 
 function todayIso(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  const bkk = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return `${bkk.getUTCFullYear()}-${String(bkk.getUTCMonth() + 1).padStart(2, "0")}-${String(bkk.getUTCDate()).padStart(2, "0")}`;
 }
 
 function shiftIsoDay(iso: string, delta: number): string {
@@ -99,8 +80,11 @@ function shiftIsoDay(iso: string, delta: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
-function fmtBaht(n: number): string {
-  return `${round2(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ฿`;
+function fmtB(n: number): string {
+  return `${round2(n).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} ฿`;
 }
 
 function numOrUndef(raw: string): number | undefined {
@@ -113,6 +97,16 @@ function numOrUndef(raw: string): number | undefined {
 function numVal(v: number | undefined): string {
   if (v === undefined || v === null || v === 0) return "";
   return String(v);
+}
+
+function openPicker(el: HTMLInputElement) {
+  if (typeof el.showPicker === "function") {
+    try {
+      el.showPicker();
+    } catch {
+      // Ignore unsupported browsers
+    }
+  }
 }
 
 function createEmptyDaily(date: string): VillageDailyRecord {
@@ -140,10 +134,10 @@ interface NumberFieldProps {
 
 function NumberField({ id, label, value, onChange, hint, step = "any" }: NumberFieldProps) {
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-[11px] font-semibold text-slate-300 flex items-center justify-between gap-1">
+    <div>
+      <label htmlFor={id} className="fp-label" style={{ display: "flex", justifyContent: "space-between", gap: 4 }}>
         <span>{label}</span>
-        {hint && <span className="text-[10px] font-normal text-emerald-400">{hint}</span>}
+        {hint && <span style={{ color: "#34d399", fontSize: 10 }}>{hint}</span>}
       </label>
       <input
         id={id}
@@ -153,7 +147,7 @@ function NumberField({ id, label, value, onChange, hint, step = "any" }: NumberF
         placeholder="0"
         value={numVal(value)}
         onChange={(e) => onChange(numOrUndef(e.target.value))}
-        className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2.5 text-sm font-semibold text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+        className="fp-input"
       />
     </div>
   );
@@ -176,17 +170,35 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
-  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [toast, setToast] = useState<{ ok: boolean; text: string; sticky?: boolean } | null>(null);
 
-  // Salaries editor state (Salary vs Advance)
-  const [payStaffId, setPayStaffId] = useState<string | null>(null);
-  const [payType, setPayType] = useState<"salary" | "advance">("advance");
-  const [payAmount, setPayAmount] = useState<string>("");
-  const [payNote, setPayNote] = useState<string>("");
-  const [showAddStaff, setShowAddStaff] = useState<boolean>(false);
-  const [newStaffName, setNewStaffName] = useState<string>("");
-  const [newStaffDept, setNewStaffDept] = useState<StaffDepartment>("FP");
-  const [newStaffRole, setNewStaffRole] = useState<string>("");
+  // Double-tap arming (zero window.confirm)
+  const [armedKey, setArmedKey] = useState<string | null>(null);
+  const armTimerRef = useRef<number | null>(null);
+  const armKey = useCallback(
+    (key: string): boolean => {
+      if (armedKey === key) {
+        if (armTimerRef.current) window.clearTimeout(armTimerRef.current);
+        armTimerRef.current = null;
+        setArmedKey(null);
+        return true;
+      }
+      if (armTimerRef.current) window.clearTimeout(armTimerRef.current);
+      setArmedKey(key);
+      armTimerRef.current = window.setTimeout(() => {
+        setArmedKey((cur) => (cur === key ? null : cur));
+        armTimerRef.current = null;
+      }, 4000);
+      return false;
+    },
+    [armedKey]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (armTimerRef.current) window.clearTimeout(armTimerRef.current);
+    };
+  }, []);
 
   // Daily editor draft
   const [dailyDraft, setDailyDraft] = useState<VillageDailyRecord>(() => createEmptyDaily(initialDate));
@@ -199,51 +211,89 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const [costAmount, setCostAmount] = useState<string>("");
   const [costQty, setCostQty] = useState<string>("");
   const [costFilter, setCostFilter] = useState<string>("ALL");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showKbank, setShowKbank] = useState<boolean>(false);
+  const costDescRef = useRef<HTMLInputElement | null>(null);
+
+  // Salaries & Staff inline state (cloned 1:1 from Pizza / MiniApp.html)
+  const [salInputs, setSalInputs] = useState<Record<string, string>>({});
+  const [newStaffName, setNewStaffName] = useState<string>("");
+  const [newStaffDept, setNewStaffDept] = useState<StaffDepartment>("FP");
+  const [newStaffRole, setNewStaffRole] = useState<string>("");
 
   // Energy editor draft
   const [energyDraft, setEnergyDraft] = useState<EnergyMetersMap>(() => createEmptyEnergyMeters());
   const [energyDate, setEnergyDate] = useState<string>(initialDate);
   const [energyNotes, setEnergyNotes] = useState<string>("");
 
-  const showToast = useCallback((ok: boolean, text: string) => {
-    setToast({ ok, text });
-    window.setTimeout(() => {
-      setToast((cur) => (cur?.text === text ? null : cur));
-    }, 3500);
+  // Summary multi-month stats
+  const [summaryMode, setSummaryMode] = useState<SummaryMode>("month");
+  const [statsLoading, setStatsLoading] = useState<boolean>(false);
+  const [statsRows, setStatsRows] = useState<VillagePeriodSummaryStats[]>([]);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  const showToast = useCallback((ok: boolean, text: string, sticky = false) => {
+    setToast({ ok, text, sticky });
+    if (!sticky) {
+      window.setTimeout(() => {
+        setToast((cur) => (cur?.text === text ? null : cur));
+      }, 4500);
+    }
   }, []);
 
-  const loadPeriodData = useCallback(async (targetPeriod: string) => {
-    setLoading(true);
-    try {
-      const targetSeason = getSeasonForPeriod(targetPeriod);
-      const [cfg, daily, costRows, energyRows, salRows, staffRows] = await Promise.all([
-        fetchSeasonConfig(targetSeason),
-        fetchDailyByPeriod(targetPeriod),
-        fetchCostsByPeriod(targetPeriod),
-        fetchEnergyBySeason(targetSeason),
-        fetchSalariesByPeriod(targetPeriod),
-        fetchVillageStaff(),
-      ]);
-      setConfig(cfg);
-      setDailyList(daily);
-      setCosts(costRows);
-      setEnergyList(energyRows);
-      setSalaries(salRows);
-      setStaffList(staffRows);
-    } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Failed loading Supabase data.");
-    } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
+  const loadPeriodData = useCallback(
+    async (targetPeriod: string) => {
+      setLoading(true);
+      try {
+        const targetSeason = getSeasonForPeriod(targetPeriod);
+        const [cfg, daily, costRows, energyRows, salRows, staffRows] = await Promise.all([
+          fetchSeasonConfig(targetSeason),
+          fetchDailyByPeriod(targetPeriod),
+          fetchCostsByPeriod(targetPeriod),
+          fetchEnergyBySeason(targetSeason),
+          fetchSalariesByPeriod(targetPeriod),
+          fetchVillageStaff(),
+        ]);
+        setConfig(cfg);
+        setDailyList(daily);
+        setCosts(costRows);
+        setEnergyList(energyRows);
+        setSalaries(salRows);
+        setStaffList(staffRows);
+      } catch (err) {
+        showToast(false, err instanceof Error ? err.message : "Failed loading Supabase data.", true);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     void loadPeriodData(period);
   }, [period, loadPeriodData]);
 
-  // Keep dailyDraft synced when selectedDate or dailyList changes
+  // Multi-month stats loader for Summary -> Season / All Time
+  useEffect(() => {
+    if (summaryMode === "month") return;
+    let active = true;
+    setStatsLoading(true);
+    setStatsError(null);
+    void fetchVillageStatsData(summaryMode === "season" ? season : undefined)
+      .then((rows) => {
+        if (active) setStatsRows(rows);
+      })
+      .catch((err) => {
+        if (active) setStatsError(err instanceof Error ? err.message : "Failed loading statistics.");
+      })
+      .finally(() => {
+        if (active) setStatsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [summaryMode, season]);
+
+  // Sync dailyDraft with selectedDate
   useEffect(() => {
     const found = dailyList.find((d) => d.entryDate === selectedDate);
     if (found) {
@@ -259,15 +309,13 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     }
   }, [selectedDate, dailyList]);
 
-  // Keep costDate inside active period when changing month
   useEffect(() => {
-    if (!costDate.startsWith(period)) {
+    if (!editingCostId && !costDate.startsWith(period)) {
       const t = todayIso();
       setCostDate(t.startsWith(period) ? t : `${period}-01`);
     }
-  }, [period, costDate]);
+  }, [period, costDate, editingCostId]);
 
-  // Sync energy draft for current period
   const prevEnergyPeriod = useMemo(() => getPreviousPeriod(period), [period]);
   const prevEnergyReading = useMemo(
     () => energyList.find((e) => e.period === prevEnergyPeriod) || null,
@@ -312,7 +360,20 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     [costs]
   );
 
-  const activeStaff = useMemo(() => staffList.filter((s) => s.active), [staffList]);
+  const totalIncomesMonth = useMemo(
+    () =>
+      round2(
+        sectionTotals.restaurant.incomeFp +
+          sectionTotals.extra.acGross +
+          sectionTotals.extra.laundry +
+          sectionTotals.extra.motorbike +
+          sectionTotals.extra.tickets +
+          sectionTotals.extra.ganjaGain +
+          sectionTotals.extra.tukTuk +
+          sectionTotals.activities.total
+      ),
+    [sectionTotals]
+  );
 
   const salarySplitTotals = useMemo(() => {
     let salaryTotal = 0;
@@ -338,6 +399,57 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     [filteredCosts]
   );
 
+  const statsAggregate = useMemo(() => {
+    let totalIncomes = 0;
+    let totalCosts = 0;
+    let totalSalary = 0;
+    let net = 0;
+    let restInc = 0;
+    let extInc = 0;
+    let actInc = 0;
+    const costsByCode: Record<string, number> = {};
+    let bestMonth: VillagePeriodSummaryStats | null = null;
+    let worstMonth: VillagePeriodSummaryStats | null = null;
+
+    for (const m of statsRows) {
+      totalIncomes = round2(totalIncomes + m.totalIncomes);
+      totalCosts = round2(totalCosts + m.totalCosts);
+      totalSalary = round2(totalSalary + m.totalSalary);
+      net = round2(net + m.net);
+      restInc = round2(restInc + m.restaurantIncome);
+      extInc = round2(extInc + m.extraIncome);
+      actInc = round2(actInc + m.activitiesIncome);
+      for (const [k, v] of Object.entries(m.costsByCode)) {
+        costsByCode[k] = round2((costsByCode[k] || 0) + v);
+      }
+      if (!bestMonth || m.net > bestMonth.net) bestMonth = m;
+      if (!worstMonth || m.net < worstMonth.net) worstMonth = m;
+    }
+    const cnt = statsRows.length || 1;
+    const marginPct = totalIncomes > 0 ? round2((net / totalIncomes) * 100) : 0;
+    return {
+      activeMonths: statsRows.length,
+      totalIncomes,
+      totalCosts,
+      totalSalary,
+      net,
+      restInc,
+      extInc,
+      actInc,
+      marginPct,
+      costsByCode,
+      bestMonth,
+      worstMonth,
+      avgIncomes: statsRows.length ? round2(totalIncomes / cnt) : 0,
+      avgCosts: statsRows.length ? round2(totalCosts / cnt) : 0,
+      avgSalaries: statsRows.length ? round2(totalSalary / cnt) : 0,
+      avgNet: statsRows.length ? round2(net / cnt) : 0,
+    };
+  }, [statsRows]);
+
+  const activeStaff = useMemo(() => staffList.filter((s) => s.active), [staffList]);
+  const inactiveStaff = useMemo(() => staffList.filter((s) => !s.active), [staffList]);
+
   const handleToggleModule = async (key: keyof VillageEnabledModules) => {
     const nextConfig: VillageSeasonConfig = {
       ...config,
@@ -352,16 +464,14 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       showToast(true, `Module updated for season ${season}.`);
     } catch (err) {
       setConfig(config);
-      showToast(false, err instanceof Error ? err.message : "Error saving module.");
+      showToast(false, err instanceof Error ? err.message : "Error saving module.", true);
     }
   };
 
   const handleChangeSelectedDate = (nextIso: string) => {
     setSelectedDate(nextIso);
     const nextPeriod = nextIso.slice(0, 7);
-    if (nextPeriod !== period) {
-      setPeriod(nextPeriod);
-    }
+    if (nextPeriod !== period) setPeriod(nextPeriod);
   };
 
   const handleSaveDaily = async () => {
@@ -382,7 +492,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
           : [...prev, saved];
         return next.sort((a, b) => a.entryDate.localeCompare(b.entryDate));
       });
-      showToast(true, `Daily closing ${selectedDate} saved.`);
+      showToast(true, `Daily closing ${selectedDate} saved!`);
       void supabase.auth.getSession().then(({ data: s }) => {
         const tok = s.session?.access_token;
         if (!tok) return;
@@ -398,7 +508,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         }).catch(() => {});
       });
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error saving daily closing.");
+      showToast(false, err instanceof Error ? err.message : "Error saving daily closing.", true);
     } finally {
       setSaving(false);
     }
@@ -414,28 +524,37 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const handleApplyShortcut = (code: VillageCostCode, description: string, defaultAmount?: number) => {
     setEditingCostId(null);
     setCostCode(code);
-    setCostDesc(description);
+    const val = `${description} `;
+    setCostDesc(val);
     setCostAmount(defaultAmount && defaultAmount > 0 ? String(defaultAmount) : "");
     setCostQty(code === "DIESEL" ? String(config.dieselTanicheDefault || 6) : "");
+    window.setTimeout(() => {
+      const el = costDescRef.current;
+      if (!el) return;
+      el.focus();
+      try {
+        el.setSelectionRange(val.length, val.length);
+      } catch {
+        // Ignore selection errors
+      }
+    }, 0);
   };
 
   const handleSaveCost = async (e: React.FormEvent) => {
     e.preventDefault();
     const amountNum = Number(costAmount.replace(",", "."));
     if (!Number.isFinite(amountNum) || amountNum === 0) {
-      showToast(false, "Enter a valid amount.");
+      showToast(false, "Please enter a valid amount.");
       return;
     }
     if (!costDate) {
-      showToast(false, "Select a date.");
+      showToast(false, "Please select a date.");
       return;
     }
     setSaving(true);
     try {
       const costPeriod = costDate.slice(0, 7);
-      const id =
-        editingCostId ||
-        `mob-${costDate}-${costCode}-${Date.now().toString(36)}`;
+      const id = editingCostId || `mob-${costDate}-${costCode}-${Date.now().toString(36)}`;
       const rec: VillageCostRecord = {
         id,
         season: getSeasonForDate(costDate),
@@ -457,7 +576,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         });
       }
       resetCostForm();
-      showToast(true, editingCostId ? "Cost updated." : "Cost saved.");
+      showToast(true, editingCostId ? "Cost updated!" : "Cost saved!");
       if (!editingCostId) {
         void supabase.auth.getSession().then(({ data: s }) => {
           const tok = s.session?.access_token;
@@ -477,7 +596,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         });
       }
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error saving cost.");
+      showToast(false, err instanceof Error ? err.message : "Error saving cost.", true);
     } finally {
       setSaving(false);
     }
@@ -498,28 +617,30 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     try {
       await deleteCostRecord(id);
       setCosts((prev) => prev.filter((c) => c.id !== id));
-      setConfirmDeleteId(null);
       if (editingCostId === id) resetCostForm();
       showToast(true, "Cost deleted.");
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error deleting cost.");
+      showToast(false, err instanceof Error ? err.message : "Error deleting cost.", true);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSaveSalaryEntry = async (member: VillageStaffMember) => {
-    const val = Number(payAmount.replace(",", "."));
-    if (!Number.isFinite(val) || val <= 0) {
-      showToast(false, "Enter a positive amount.");
+  const handleSaveSalary = async (member: VillageStaffMember, payType: "advance" | "salary") => {
+    const raw = (salInputs[member.id] || "").replace(",", ".");
+    const val = Number(raw);
+    if (!raw || !Number.isFinite(val) || val <= 0) {
+      showToast(false, "Please enter an amount greater than 0.");
       return;
     }
     setSaving(true);
     try {
       const existing = salaries.find((x) => x.staffId === member.id);
-      const nextSalary = payType === "salary" ? round2((existing?.amount || 0) + val) : round2(existing?.amount || 0);
-      const nextAdvance = payType === "advance" ? round2((existing?.loan || 0) + val) : round2(existing?.loan || 0);
-      const entry: VillageSalaryEntry = {
+      const nextSalary =
+        payType === "salary" ? round2((existing?.amount || 0) + val) : round2(existing?.amount || 0);
+      const nextAdvance =
+        payType === "advance" ? round2((existing?.loan || 0) + val) : round2(existing?.loan || 0);
+      const saved = await upsertVillageSalaryEntry({
         period,
         season,
         staffId: member.id,
@@ -527,21 +648,16 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         department: member.department,
         amount: nextSalary,
         loan: nextAdvance,
-        statusNote: payNote.trim() || existing?.statusNote || "",
-      };
-      const saved = await upsertVillageSalaryEntry(entry);
+        statusNote: existing?.statusNote || "",
+      });
       setSalaries((prev) => {
         const exists = prev.some((x) => x.staffId === saved.staffId);
-        return exists
-          ? prev.map((x) => (x.staffId === saved.staffId ? saved : x))
-          : [...prev, saved];
+        return exists ? prev.map((x) => (x.staffId === saved.staffId ? saved : x)) : [...prev, saved];
       });
-      setPayStaffId(null);
-      setPayAmount("");
-      setPayNote("");
-      showToast(true, `${payType === "salary" ? "Salary" : "Advance"} saved for ${member.name}.`);
+      setSalInputs((prev) => ({ ...prev, [member.id]: "" }));
+      showToast(true, `${payType === "advance" ? "Advance" : "Salary"} saved for ${member.name} (${period})!`);
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error saving salary.");
+      showToast(false, err instanceof Error ? err.message : "Error saving salary.", true);
     } finally {
       setSaving(false);
     }
@@ -551,7 +667,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     e.preventDefault();
     const cleanName = newStaffName.trim().toUpperCase();
     if (!cleanName) {
-      showToast(false, "Enter staff member name.");
+      showToast(false, "Please enter staff name.");
       return;
     }
     setSaving(true);
@@ -569,10 +685,35 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       setStaffList((prev) => [...prev, saved]);
       setNewStaffName("");
       setNewStaffRole("");
-      setShowAddStaff(false);
-      showToast(true, `Staff "${cleanName}" added.`);
+      showToast(true, "Staff member added!");
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error adding staff.");
+      showToast(false, err instanceof Error ? err.message : "Error adding staff.", true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleStaffActive = async (member: VillageStaffMember, active: boolean) => {
+    setSaving(true);
+    try {
+      const saved = await upsertVillageStaffMember({ ...member, active });
+      setStaffList((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+      showToast(true, active ? "Staff member restored to active." : `${member.name} marked as ended.`);
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error updating staff.", true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteStaff = async (member: VillageStaffMember) => {
+    setSaving(true);
+    try {
+      await deleteVillageStaffMember(member.id);
+      setStaffList((prev) => prev.filter((s) => s.id !== member.id));
+      showToast(true, `${member.name} removed.`);
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error deleting staff.", true);
     } finally {
       setSaving(false);
     }
@@ -596,9 +737,9 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         const next = exists ? prev.map((e) => (e.period === saved.period ? saved : e)) : [...prev, saved];
         return next.sort((a, b) => a.period.localeCompare(b.period));
       });
-      showToast(true, `Meter readings ${period} saved.`);
+      showToast(true, `Meter readings ${period} saved!`);
     } catch (err) {
-      showToast(false, err instanceof Error ? err.message : "Error saving meter readings.");
+      showToast(false, err instanceof Error ? err.message : "Error saving meter readings.", true);
     } finally {
       setSaving(false);
     }
@@ -626,74 +767,59 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
     return groups;
   }, []);
 
-  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
-    { id: "home", label: "Home", icon: <Home className="h-5 w-5" /> },
-    { id: "daily", label: "Daily", icon: <Calendar className="h-5 w-5" /> },
-    { id: "costs", label: "Costs", icon: <Receipt className="h-5 w-5" /> },
-    { id: "salaries", label: "Salaries", icon: <Users className="h-5 w-5" /> },
-    { id: "energy", label: "Energy", icon: <Zap className="h-5 w-5" /> },
-    { id: "summary", label: "Summary", icon: <BarChart3 className="h-5 w-5" /> },
-  ];
-
   const moduleToggles: Array<{ key: keyof VillageEnabledModules; label: string; desc: string }> = [
     { key: "market", label: "Market", desc: "Daily shop section" },
-    { key: "ganja", label: "Ganja", desc: "Ganja income & expenses" },
+    { key: "ganja", label: "Ganja", desc: "Ganja income & costs" },
     { key: "tukTuk", label: "Tuk Tuk", desc: "Tuk Tuk transport service" },
     { key: "diesel", label: "Diesel", desc: "Generator jerrycans count" },
     { key: "activitiesExtras", label: "Extra X1–X3", desc: "Custom activity items" },
   ];
 
   return (
-    <div className="min-h-screen bg-[#0f172a] text-slate-100 pb-24">
-      {/* Fixed Header (identical structure to FP Pizza Accounting) */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0f172a]/95 backdrop-blur-md px-3 py-2.5">
-        <div className="mx-auto max-w-lg flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+    <div className="fp-acc-app fp-acc-village">
+      <header className="fp-acc-header">
+        <div className="fp-acc-header-inner">
+          <div className="fp-acc-brand">
             <img
               src="/flower-power-village-logo-512.png"
               alt="Flower Power Village"
-              className="h-8 w-8 rounded-full border border-emerald-500/50 object-cover shrink-0"
+              className="fp-acc-logo"
             />
-            <div className="min-w-0">
-              <h1 className="text-sm font-black tracking-tight text-white truncate">
-                FP Village Accounting
-              </h1>
-              <p className="text-[10px] font-semibold text-emerald-400">
-                Koh Phayam · Season {season}
-              </p>
+            <div style={{ minWidth: 0 }}>
+              <h1 className="fp-acc-title">FP Village Accounting</h1>
+              <div className="fp-acc-header-sub">Koh Phayam · Season {season}</div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="fp-acc-header-actions">
             <a
               id="fp-acc-open-desktop-link"
               href="/admin?dept=accounting&sub=accounting-village"
-              className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900/70 transition"
+              className="fp-acc-desktop-link"
             >
-              Desktop Console
+              Desktop
             </a>
             <input
               id="fp-acc-period-picker"
               type="month"
               aria-label="Accounting month"
               value={period}
+              onClick={(e) => openPicker(e.currentTarget)}
               onChange={(e) => {
                 const val = e.target.value;
                 if (val) {
                   setPeriod(val);
-                  if (!selectedDate.startsWith(val)) {
-                    setSelectedDate(`${val}-01`);
-                  }
+                  if (!selectedDate.startsWith(val)) setSelectedDate(`${val}-01`);
                 }
               }}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
+              className="fp-acc-month-input"
             />
             <button
               id="fp-acc-logout-btn"
               type="button"
               onClick={() => void onLogout()}
               aria-label="Log out"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              className="fp-acc-icon-btn"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -701,257 +827,179 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         </div>
       </header>
 
-      {/* Toast Feedback */}
-      {toast && (
-        <div
-          role="status"
-          className={`fixed top-16 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-2xl max-w-[92vw] ${
-            toast.ok
-              ? "border-emerald-500/50 bg-emerald-950/95 text-emerald-200"
-              : "border-rose-500/50 bg-rose-950/95 text-rose-200"
-          }`}
-        >
-          {toast.ok ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-          )}
-          <span>{toast.text}</span>
-        </div>
-      )}
+      <main className="fp-acc-main">
+        {toast && (
+          <div
+            role="status"
+            className={`fp-toast ${toast.ok ? "ok" : "err"}`}
+            onClick={() => setToast(null)}
+            style={{ cursor: toast.sticky ? "pointer" : "default" }}
+          >
+            {toast.text}
+          </div>
+        )}
 
-      <main className="mx-auto max-w-lg px-3 pt-3 space-y-3">
         {loading ? (
-          <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-slate-400">
-            <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
-            <span className="text-xs font-semibold">Loading {period}...</span>
+          <div className="fp-card" style={{ textAlign: "center", padding: 24 }}>
+            <div className="fp-sub">Loading {period}...</div>
           </div>
         ) : (
           <>
-            {/* ================= TAB: HOME ================= */}
+            {/* ========== TAB 0: HOME (Cloned 1:1 from MiniApp.html) ========== */}
             {tab === "home" && (
-              <div className="space-y-3">
-                {/* Quick Monthly KPI Card (cloned from Pizza Overview) */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Overview ({period})
-                    </h2>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        currEnergyReading
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-amber-500/20 text-amber-300"
-                      }`}
-                    >
-                      {currEnergyReading ? "Meters OK" : "Meters Pending"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Restaurant FP</p>
-                      <p className="mt-0.5 text-base font-black text-emerald-400 tabular-nums">
-                        {fmtBaht(sectionTotals.restaurant.incomeFp)}
-                      </p>
-                      <p className="text-[10px] text-slate-500">{dailyList.length} days</p>
-                    </div>
-                    <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Extra + Activities</p>
-                      <p className="mt-0.5 text-base font-black text-amber-300 tabular-nums">
-                        {fmtBaht(
-                          sectionTotals.extra.acGross +
-                            sectionTotals.extra.laundry +
-                            sectionTotals.extra.motorbike +
-                            sectionTotals.extra.tickets +
-                            sectionTotals.extra.ganjaGain +
-                            sectionTotals.extra.tukTuk +
-                            sectionTotals.activities.total
-                        )}
-                      </p>
-                      <p className="text-[10px] text-slate-500">Services &amp; Extras</p>
-                    </div>
-                    <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Costs</p>
-                      <p className="mt-0.5 text-base font-black text-rose-400 tabular-nums">
-                        {fmtBaht(totalCostsMonth)}
-                      </p>
-                      <p className="text-[10px] text-slate-500">{costs.length} entries</p>
-                    </div>
-                    <div className="rounded-xl bg-slate-900/70 p-3 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Saved Days</p>
-                      <p className="mt-0.5 text-base font-black text-white tabular-nums">
-                        {dailyList.length}
-                      </p>
-                      <p className="text-[10px] text-slate-500">Season {season}</p>
-                    </div>
-                  </div>
-                </section>
-
-                {/* 2x2 Big Navigation Tiles (cloned from Pizza styling) */}
-                <section className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="fp-home-grid">
                   <button
                     id="fp-acc-tile-daily"
                     type="button"
+                    className="fp-home-tile"
                     onClick={() => setTab("daily")}
-                    className="rounded-2xl border border-emerald-500/30 bg-emerald-950/40 p-4 text-left hover:bg-emerald-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <Calendar className="h-5 w-5 text-emerald-400" />
-                    <div className="mt-2 text-sm font-black text-white">+ Daily Closing</div>
-                    <div className="text-[10px] text-emerald-300/80">Restaurant, Extra &amp; Activities</div>
+                    <div className="ico">🌙</div>
+                    <div className="ttl">Daily Closing</div>
+                    <div className="dsc">Restaurant, Extra &amp; Activities</div>
                   </button>
                   <button
                     id="fp-acc-tile-costs"
                     type="button"
+                    className="fp-home-tile"
                     onClick={() => setTab("costs")}
-                    className="rounded-2xl border border-amber-500/30 bg-amber-950/40 p-4 text-left hover:bg-amber-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <Receipt className="h-5 w-5 text-amber-400" />
-                    <div className="mt-2 text-sm font-black text-white">+ New Cost</div>
-                    <div className="text-[10px] text-amber-300/80">18 codes, SHORTS &amp; KBank</div>
+                    <div className="ico">🧾</div>
+                    <div className="ttl">Add Cost</div>
+                    <div className="dsc">18 codes, SHORTS &amp; KBank</div>
                   </button>
                   <button
-                    id="fp-acc-tile-energy"
+                    id="fp-acc-tile-salaries"
                     type="button"
-                    onClick={() => setTab("energy")}
-                    className="rounded-2xl border border-sky-500/30 bg-sky-950/40 p-4 text-left hover:bg-sky-900/40 active:scale-[0.98] transition cursor-pointer"
+                    className="fp-home-tile"
+                    onClick={() => setTab("salaries")}
                   >
-                    <Zap className="h-5 w-5 text-sky-400" />
-                    <div className="mt-2 text-sm font-black text-white">Energy Meters</div>
-                    <div className="text-[10px] text-sky-300/80">17 meters &amp; delta check</div>
+                    <div className="ico">👷</div>
+                    <div className="ttl">Salaries &amp; Staff</div>
+                    <div className="dsc">Pay, add or end staff</div>
                   </button>
                   <button
                     id="fp-acc-tile-summary"
                     type="button"
+                    className="fp-home-tile"
                     onClick={() => setTab("summary")}
-                    className="rounded-2xl border border-indigo-500/30 bg-indigo-950/40 p-4 text-left hover:bg-indigo-900/40 active:scale-[0.98] transition cursor-pointer"
                   >
-                    <BarChart3 className="h-5 w-5 text-indigo-400" />
-                    <div className="mt-2 text-sm font-black text-white">Summary</div>
-                    <div className="text-[10px] text-indigo-300/80">Live totals by section</div>
+                    <div className="ico">📊</div>
+                    <div className="ttl">Summary</div>
+                    <div className="dsc">Monthly totals &amp; stats</div>
                   </button>
-                </section>
+                </div>
 
-                {/* Latest 5 Costs (cloned from Pizza Home) */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Latest Costs
-                  </h3>
-                  {costs.length === 0 ? (
-                    <p className="text-xs text-slate-500">No costs recorded yet.</p>
-                  ) : (
-                    <div className="divide-y divide-slate-800">
-                      {costs.slice(0, 5).map((c) => (
-                        <div key={c.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                          <div className="min-w-0">
-                            <div className="font-bold text-white truncate">{c.description}</div>
-                            <div className="text-[10px] text-slate-400">
-                              {c.entryDate} · {c.code}
-                            </div>
-                          </div>
-                          <span className="font-black text-amber-300 tabular-nums shrink-0">
-                            {fmtBaht(c.amount)}
-                          </span>
-                        </div>
-                      ))}
+                <div className="fp-card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <div style={{ fontWeight: 800 }}>Month Snapshot</div>
+                    <button
+                      type="button"
+                      onClick={() => setTab("energy")}
+                      className={`fp-chip ${currEnergyReading ? "active" : ""}`}
+                      style={{ margin: 0, padding: "3px 8px", fontSize: 11 }}
+                    >
+                      {currEnergyReading ? "⚡ Meters OK" : "⚡ Meters Pending"}
+                    </button>
+                  </div>
+                  <div className="fp-kpi-grid" style={{ marginBottom: 0 }}>
+                    <div className="fp-kpi">
+                      <div className="fp-sub">Total Incomes</div>
+                      <div className="val">{fmtB(totalIncomesMonth)}</div>
                     </div>
-                  )}
-                </section>
+                    <div className="fp-kpi">
+                      <div className="fp-sub">Total Costs</div>
+                      <div className="val">{fmtB(totalCostsMonth)}</div>
+                    </div>
+                  </div>
+                </div>
 
-                {/* Optional Modules Toggles */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2.5">
-                  <div>
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Optional Modules ({season})
-                    </h2>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Enable or pause secondary sections without losing any data.
-                    </p>
-                  </div>
-                  <div className="divide-y divide-slate-800">
-                    {moduleToggles.map((m) => {
-                      const active = Boolean(config.enabledModules[m.key]);
-                      return (
-                        <div key={m.key} className="flex items-center justify-between py-2.5 gap-3">
-                          <div>
-                            <p className="text-xs font-bold text-white">{m.label}</p>
-                            <p className="text-[10px] text-slate-400">{m.desc}</p>
+                <div className="fp-card">
+                  <details>
+                    <summary style={{ cursor: "pointer", fontWeight: 800 }}>
+                      ⚙️ Optional Modules ({season})
+                    </summary>
+                    <div style={{ marginTop: 8 }}>
+                      {moduleToggles.map((m) => {
+                        const active = Boolean(config.enabledModules[m.key]);
+                        return (
+                          <div key={m.key} className="fp-row">
+                            <div>
+                              <strong>{m.label}</strong>
+                              <div className="fp-sub">{m.desc}</div>
+                            </div>
+                            <button
+                              id={`fp-acc-toggle-${m.key}`}
+                              type="button"
+                              onClick={() => void handleToggleModule(m.key)}
+                              className={`fp-btn-sm ${active ? "" : "fp-btn-sec"}`}
+                            >
+                              {active ? "Active" : "Paused"}
+                            </button>
                           </div>
-                          <button
-                            id={`fp-acc-toggle-${m.key}`}
-                            type="button"
-                            onClick={() => void handleToggleModule(m.key)}
-                            className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition cursor-pointer ${
-                              active
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                                : "bg-slate-800 text-slate-400 border border-slate-700"
-                            }`}
-                          >
-                            {active ? "Active" : "Paused"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                        );
+                      })}
+                    </div>
+                  </details>
+                </div>
               </div>
             )}
 
-            {/* ================= TAB: DAILY ================= */}
+            {/* ========== TAB 1: DAILY CLOSING ========== */}
             {tab === "daily" && (
-              <div className="space-y-3">
-                {/* Date Picker Bar */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-3 flex items-center gap-2">
+              <div>
+                <div className="fp-card" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <button
                     id="fp-acc-day-prev"
                     type="button"
                     aria-label="Previous day"
                     onClick={() => handleChangeSelectedDate(shiftIsoDay(selectedDate, -1))}
-                    className="h-10 w-10 rounded-xl border border-slate-700 bg-slate-900 flex items-center justify-center text-slate-200 cursor-pointer"
+                    className="fp-acc-icon-btn"
                   >
-                    <ChevronLeft className="h-5 w-5" />
+                    <ChevronLeft className="h-4 w-4" />
                   </button>
                   <input
                     id="fp-acc-date-picker"
                     type="date"
                     aria-label="Closing date"
                     value={selectedDate}
+                    onClick={(e) => openPicker(e.currentTarget)}
                     onChange={(e) => {
                       if (e.target.value) handleChangeSelectedDate(e.target.value);
                     }}
-                    className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-center text-sm font-black text-white focus:border-emerald-500 focus:outline-none"
+                    className="fp-input"
+                    style={{ flex: 1, marginBottom: 0, textAlign: "center", fontWeight: 800 }}
                   />
                   <button
                     id="fp-acc-day-next"
                     type="button"
                     aria-label="Next day"
                     onClick={() => handleChangeSelectedDate(shiftIsoDay(selectedDate, 1))}
-                    className="h-10 w-10 rounded-xl border border-slate-700 bg-slate-900 flex items-center justify-center text-slate-200 cursor-pointer"
+                    className="fp-acc-icon-btn"
                   >
-                    <ChevronRight className="h-5 w-5" />
+                    <ChevronRight className="h-4 w-4" />
                   </button>
                   <button
                     id="fp-acc-day-today"
                     type="button"
                     onClick={() => handleChangeSelectedDate(todayIso())}
-                    className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2.5 text-[11px] font-extrabold text-emerald-300 cursor-pointer"
+                    className="fp-btn-sm"
                   >
                     Today
                   </button>
-                </section>
+                </div>
 
-                {/* Restaurant */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-amber-400">
-                    🍽️ Restaurant
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2.5">
+                <div className="fp-card">
+                  <div style={{ fontWeight: 800, marginBottom: 8 }}>🍽️ Restaurant</div>
+                  <div className="fp-grid2">
                     <NumberField id="d-rest-income" label="Income FP (฿)" value={dailyDraft.restaurant.incomeFp} onChange={(v) => setRestField("incomeFp", v)} />
                     <NumberField
                       id="d-rest-bnb"
                       label="N° BnB FP"
                       value={dailyDraft.restaurant.nBnbFp}
                       onChange={(v) => setRestField("nBnbFp", v)}
-                      hint={dailyDraft.restaurant.nBnbFp ? `= ${fmtBaht((dailyDraft.restaurant.nBnbFp || 0) * config.restaurantBnbRate)}` : undefined}
+                      hint={dailyDraft.restaurant.nBnbFp ? `= ${fmtB((dailyDraft.restaurant.nBnbFp || 0) * config.restaurantBnbRate)}` : undefined}
                       step="1"
                     />
                     <NumberField id="d-rest-costs" label="Costs (฿)" value={dailyDraft.restaurant.costs} onChange={(v) => setRestField("costs", v)} />
@@ -962,23 +1010,18 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       label="N° Food Staff"
                       value={dailyDraft.restaurant.nFoodStaff}
                       onChange={(v) => setRestField("nFoodStaff", v)}
-                      hint={dailyDraft.restaurant.nFoodStaff ? `= ${fmtBaht((dailyDraft.restaurant.nFoodStaff || 0) * config.foodStaffRate)}` : undefined}
+                      hint={dailyDraft.restaurant.nFoodStaff ? `= ${fmtB((dailyDraft.restaurant.nFoodStaff || 0) * config.foodStaffRate)}` : undefined}
                       step="1"
                     />
                     <NumberField id="d-rest-cash" label="Cash (฿)" value={dailyDraft.restaurant.cash} onChange={(v) => setRestField("cash", v)} />
                     <NumberField id="d-rest-wholesale" label="Wholesale (฿)" value={dailyDraft.restaurant.wholesale} onChange={(v) => setRestField("wholesale", v)} />
-                    <div className="col-span-2">
-                      <NumberField id="d-rest-foodshop" label="Food Shop — Valerio (฿)" value={dailyDraft.restaurant.foodShop} onChange={(v) => setRestField("foodShop", v)} />
-                    </div>
                   </div>
-                </section>
+                  <NumberField id="d-rest-foodshop" label="Food Shop — Valerio (฿)" value={dailyDraft.restaurant.foodShop} onChange={(v) => setRestField("foodShop", v)} />
+                </div>
 
-                {/* Extra */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-sky-400">
-                    ✨ Extra
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2.5">
+                <div className="fp-card">
+                  <div style={{ fontWeight: 800, marginBottom: 8 }}>✨ Extra</div>
+                  <div className="fp-grid2">
                     <NumberField id="d-ext-ac" label="A/C (฿)" value={dailyDraft.extra.ac} onChange={(v) => setExtraField("ac", v)} />
                     <NumberField id="d-ext-laundry" label="Laundry (฿)" value={dailyDraft.extra.laundry} onChange={(v) => setExtraField("laundry", v)} />
                     <NumberField id="d-ext-moto" label="Motorbike (฿)" value={dailyDraft.extra.motorbike} onChange={(v) => setExtraField("motorbike", v)} />
@@ -993,14 +1036,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       <NumberField id="d-ext-tuktuk" label="Tuk Tuk (฿)" value={dailyDraft.extra.tukTuk} onChange={(v) => setExtraField("tukTuk", v)} />
                     )}
                   </div>
-                </section>
+                </div>
 
-                {/* Activities */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-purple-400">
-                    🧘 Activities
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2.5">
+                <div className="fp-card">
+                  <div style={{ fontWeight: 800, marginBottom: 8 }}>🧘 Activities</div>
+                  <div className="fp-grid2">
                     <NumberField id="d-act-massage" label="Massage (฿)" value={dailyDraft.activities.massage} onChange={(v) => setActField("massage", v)} />
                     <NumberField id="d-act-sauna" label="Sauna (฿)" value={dailyDraft.activities.sauna} onChange={(v) => setActField("sauna", v)} />
                     <NumberField id="d-act-ice" label="Ice Bath (฿)" value={dailyDraft.activities.iceBath} onChange={(v) => setActField("iceBath", v)} />
@@ -1016,15 +1056,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       </>
                     )}
                   </div>
-                </section>
+                </div>
 
-                {/* Market (optional module) */}
                 {config.enabledModules.market && (
-                  <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                    <h2 className="text-xs font-black uppercase tracking-wider text-emerald-400">
-                      🛒 Market
-                    </h2>
-                    <div className="grid grid-cols-2 gap-2.5">
+                  <div className="fp-card">
+                    <div style={{ fontWeight: 800, marginBottom: 8 }}>🛒 Market</div>
+                    <div className="fp-grid2">
                       <NumberField id="d-mkt-income" label="Income (฿)" value={dailyDraft.market.income} onChange={(v) => setMktField("income", v)} />
                       <NumberField id="d-mkt-home" label="Home (฿)" value={dailyDraft.market.home} onChange={(v) => setMktField("home", v)} />
                       <NumberField id="d-mkt-tickets" label="Tickets (฿)" value={dailyDraft.market.tickets} onChange={(v) => setMktField("tickets", v)} />
@@ -1034,164 +1071,108 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       <NumberField id="d-mkt-outcost" label="Out Cost (฿)" value={dailyDraft.market.outCost} onChange={(v) => setMktField("outCost", v)} />
                       <NumberField id="d-mkt-cash" label="Cash (฿)" value={dailyDraft.market.cash} onChange={(v) => setMktField("cash", v)} />
                     </div>
-                  </section>
+                  </div>
                 )}
 
-                {/* Notes */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <label htmlFor="d-notes" className="text-xs font-bold text-slate-300">
-                    Note (optional)
-                  </label>
-                  <textarea
+                <div className="fp-card">
+                  <label htmlFor="d-notes" className="fp-label">Note (optional)</label>
+                  <input
                     id="d-notes"
-                    rows={2}
+                    type="text"
                     placeholder="Optional note"
                     value={dailyDraft.notes || ""}
                     onChange={(e) => setDailyDraft((d) => ({ ...d, notes: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
+                    className="fp-input"
                   />
-                </section>
-
-                {/* Save Daily CTA */}
-                <button
-                  id="fp-acc-save-daily-btn"
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveDaily()}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
-                >
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  <span>{saving ? "Saving..." : `Save Daily Closing (${selectedDate})`}</span>
-                </button>
+                  <button
+                    id="fp-acc-save-daily-btn"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveDaily()}
+                    className="fp-btn"
+                  >
+                    {saving ? "Saving..." : `Save Daily Closing (${selectedDate})`}
+                  </button>
+                </div>
               </div>
             )}
 
-            {/* ================= TAB: COSTS ================= */}
+            {/* ========== TAB 2: COSTS (Cloned 1:1 from MiniApp.html) ========== */}
             {tab === "costs" && (
-              <div className="space-y-3">
-                {/* Shortcuts (SHORTS) */}
-                {config.costShortcuts.length > 0 && (
-                  <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-3.5 space-y-2">
-                    <h2 className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                      Quick Items (SHORTS)
-                    </h2>
-                    <div className="flex flex-wrap gap-1.5">
-                      {config.costShortcuts.map((sc, idx) => (
-                        <button
-                          key={`${sc.code}-${sc.description}-${idx}`}
-                          type="button"
-                          onClick={() => handleApplyShortcut(sc.code, sc.description, sc.defaultAmount)}
-                          className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-amber-400 hover:text-amber-300 cursor-pointer"
-                        >
-                          <span className="text-emerald-400 font-bold">{sc.code}</span> · {sc.description}
-                          {sc.defaultAmount ? ` (${sc.defaultAmount})` : ""}
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
+              <div>
+                <form className="fp-card" onSubmit={(e) => void handleSaveCost(e)}>
+                  <label className="fp-label" htmlFor="c-date">Cost Date</label>
+                  <input
+                    id="c-date"
+                    type="date"
+                    value={costDate}
+                    onClick={(e) => openPicker(e.currentTarget)}
+                    onChange={(e) => setCostDate(e.target.value)}
+                    className="fp-input"
+                  />
 
-                {/* Collapsible KBANK suppliers */}
-                {config.kbankSuppliers.length > 0 && (
-                  <section className="rounded-2xl border border-slate-800 bg-[#1e293b] px-3.5 py-2.5">
-                    <button
-                      id="fp-acc-kbank-toggle"
-                      type="button"
-                      onClick={() => setShowKbank((s) => !s)}
-                      className="w-full flex items-center justify-between text-xs font-bold text-slate-300 cursor-pointer"
-                    >
-                      <span>🏦 KBank Suppliers ({config.kbankSuppliers.length})</span>
-                      {showKbank ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    </button>
-                    {showKbank && (
-                      <div className="mt-2.5 flex flex-wrap gap-1.5 pb-1">
-                        {config.kbankSuppliers.map((sup, i) => (
+                  {config.costShortcuts.length > 0 && (
+                    <>
+                      <label className="fp-label">Quick Items (SHORTS)</label>
+                      <div className="fp-chips">
+                        {config.costShortcuts.map((sc, idx) => (
                           <button
-                            key={`${sup.bankName}-${i}`}
+                            key={`${sc.code}-${sc.description}-${idx}`}
                             type="button"
-                            onClick={() => setCostDesc(`${sup.label} (${sup.bankName})`)}
-                            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:border-sky-400 cursor-pointer"
+                            className="fp-chip"
+                            onClick={() => handleApplyShortcut(sc.code, sc.description, sc.defaultAmount)}
                           >
-                            {sup.label}
+                            {sc.code} · {sc.description}
+                            {sc.defaultAmount ? ` (${sc.defaultAmount})` : ""}
                           </button>
                         ))}
                       </div>
-                    )}
-                  </section>
-                )}
+                    </>
+                  )}
 
-                {/* Cost Form */}
-                <form
-                  onSubmit={(e) => void handleSaveCost(e)}
-                  className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                      <Receipt className="h-4 w-4 text-amber-400" />
-                      {editingCostId ? "Edit Cost" : "New Cost"}
-                    </h2>
-                    {editingCostId && (
+                  {config.kbankSuppliers.length > 0 && (
+                    <div style={{ marginBottom: 10 }}>
                       <button
+                        id="fp-acc-kbank-toggle"
                         type="button"
-                        onClick={resetCostForm}
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300 cursor-pointer"
+                        onClick={() => setShowKbank((s) => !s)}
+                        className="fp-btn-sm fp-btn-sec"
+                        style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center" }}
                       >
-                        <X className="h-3 w-3" /> Cancel
+                        <span>🏦 KBank Suppliers ({config.kbankSuppliers.length})</span>
+                        {showKbank ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                       </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="c-date" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Date
-                      </label>
-                      <input
-                        id="c-date"
-                        type="date"
-                        value={costDate}
-                        onChange={(e) => setCostDate(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
-                      />
+                      {showKbank && (
+                        <div className="fp-chips" style={{ marginTop: 8, marginBottom: 0 }}>
+                          {config.kbankSuppliers.map((sup, i) => (
+                            <button
+                              key={`${sup.bankName}-${i}`}
+                              type="button"
+                              className="fp-chip"
+                              onClick={() => setCostDesc(`${sup.label} (${sup.bankName})`)}
+                            >
+                              {sup.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div>
-                      <label htmlFor="c-code" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Code
-                      </label>
-                      <select
-                        id="c-code"
-                        value={costCode}
-                        onChange={(e) => setCostCode(e.target.value as VillageCostCode)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
-                      >
-                        {OPERATIONAL_COST_CODES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.code}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+                  )}
 
-                  <div>
-                    <label htmlFor="c-desc" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                      Description
-                    </label>
-                    <input
-                      id="c-desc"
-                      type="text"
-                      placeholder="e.g. Parcels, PJ Power, Materials..."
-                      value={costDesc}
-                      onChange={(e) => setCostDesc(e.target.value)}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
+                  <label className="fp-label" htmlFor="c-desc">Description</label>
+                  <input
+                    ref={costDescRef}
+                    id="c-desc"
+                    type="text"
+                    placeholder="e.g. Parcels, PJ Power, Materials..."
+                    value={costDesc}
+                    onChange={(e) => setCostDesc(e.target.value)}
+                    className="fp-input"
+                  />
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className={costCode === "DIESEL" || costCode === "WATER" ? "fp-grid2" : ""}>
                     <div>
-                      <label htmlFor="c-amount" className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Amount (฿)
-                      </label>
+                      <label className="fp-label" htmlFor="c-amount">Amount (฿)</label>
                       <input
                         id="c-amount"
                         type="number"
@@ -1200,12 +1181,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                         placeholder="0.00"
                         value={costAmount}
                         onChange={(e) => setCostAmount(e.target.value)}
-                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm font-black text-amber-300 placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
+                        className="fp-input"
                       />
                     </div>
                     {(costCode === "DIESEL" || costCode === "WATER") && (
                       <div>
-                        <label htmlFor="c-qty" className="text-[11px] font-semibold text-slate-300 block mb-1">
+                        <label className="fp-label" htmlFor="c-qty">
                           {costCode === "DIESEL" ? "Quantity (cans)" : "Water units"}
                         </label>
                         <input
@@ -1216,46 +1197,64 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                           placeholder={costCode === "DIESEL" ? String(config.dieselTanicheDefault) : "0"}
                           value={costQty}
                           onChange={(e) => setCostQty(e.target.value)}
-                          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm font-semibold text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
+                          className="fp-input"
                         />
                       </div>
                     )}
                   </div>
 
-                  <button
-                    id="fp-acc-save-cost-btn"
-                    type="submit"
-                    disabled={saving}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-sm font-black text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+                  <label className="fp-label" htmlFor="c-code">Code</label>
+                  <select
+                    id="c-code"
+                    value={costCode}
+                    onChange={(e) => setCostCode(e.target.value as VillageCostCode)}
+                    className="fp-select"
                   >
-                    {saving ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : editingCostId ? (
-                      <Save className="h-4 w-4" />
-                    ) : (
-                      <Plus className="h-4 w-4" />
+                    {OPERATIONAL_COST_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      id="fp-acc-save-cost-btn"
+                      type="submit"
+                      disabled={saving}
+                      className="fp-btn"
+                      style={{ flex: 1 }}
+                    >
+                      {saving ? "Saving..." : editingCostId ? "Update Cost" : "Save Cost"}
+                    </button>
+                    {editingCostId && (
+                      <button
+                        type="button"
+                        onClick={resetCostForm}
+                        className="fp-btn fp-btn-sec"
+                        style={{ width: "auto", padding: "12px 14px" }}
+                      >
+                        Cancel
+                      </button>
                     )}
-                    <span>{editingCostId ? "Update Cost" : "Save Cost"}</span>
-                  </button>
+                  </div>
                 </form>
 
-                {/* Filter + Costs List */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="fp-card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
                     <div>
-                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                        Recent Costs ({filteredCosts.length})
-                      </h2>
-                      <p className="text-xs font-black text-amber-300 tabular-nums">
-                        {fmtBaht(filteredCostsTotal)}
-                      </p>
+                      <div style={{ fontWeight: 800 }}>
+                        Recent Costs This Month ({filteredCosts.length})
+                      </div>
+                      <div className="fp-sub fp-num">{fmtB(filteredCostsTotal)}</div>
                     </div>
                     <select
                       id="fp-acc-cost-filter"
                       aria-label="Filter costs by code"
                       value={costFilter}
                       onChange={(e) => setCostFilter(e.target.value)}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
+                      className="fp-select"
+                      style={{ width: "auto", marginBottom: 0, padding: "6px 8px", fontSize: 12 }}
                     >
                       <option value="ALL">All Codes</option>
                       {VILLAGE_COST_CODES.map((c) => (
@@ -1267,572 +1266,693 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                   </div>
 
                   {filteredCosts.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-slate-500">
-                      No costs yet for {period}.
-                    </p>
+                    <div className="fp-sub">No costs this month.</div>
                   ) : (
-                    <div className="divide-y divide-slate-800">
-                      {filteredCosts.map((c) => (
-                        <div key={c.id} className="py-2.5 flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
-                                {c.code}
-                              </span>
-                              <span className="text-[10px] text-slate-400">{c.entryDate}</span>
+                    filteredCosts.map((c) => {
+                      const delKey = `v-del-cost-${c.id}`;
+                      return (
+                        <div key={c.id} className="fp-row">
+                          <div style={{ minWidth: 0 }}>
+                            <strong>{c.description}</strong>
+                            <div className="fp-sub">
+                              {c.entryDate} · {c.code}
                             </div>
-                            <p className="mt-0.5 text-xs font-semibold text-white truncate">
-                              {c.description}
-                            </p>
                           </div>
-                          <div className="flex flex-col items-end gap-1 shrink-0">
-                            <span className="text-xs font-black text-amber-300 tabular-nums">
-                              {fmtBaht(c.amount)}
-                            </span>
-                            {confirmDeleteId === c.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteCost(c.id)}
-                                  className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
-                                >
-                                  Confirm
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200 cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  aria-label="Edit cost"
-                                  onClick={() => handleEditCost(c)}
-                                  className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white cursor-pointer"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Delete cost"
-                                  onClick={() => setConfirmDeleteId(c.id)}
-                                  className="rounded-lg bg-rose-950/70 p-1.5 text-rose-400 hover:text-rose-200 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            )}
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                            <strong className="fp-num">{fmtB(c.amount)}</strong>
+                            <button
+                              type="button"
+                              aria-label="Edit cost"
+                              onClick={() => handleEditCost(c)}
+                              className="fp-btn-sm fp-btn-sec"
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Delete cost"
+                              onClick={() => {
+                                if (!armKey(delKey)) return;
+                                void handleDeleteCost(c.id);
+                              }}
+                              className={`fp-btn-sm fp-btn-del ${armedKey === delKey ? "fp-btn-armed" : ""}`}
+                            >
+                              {armedKey === delKey ? "Sure?" : "✕"}
+                            </button>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })
                   )}
-                </section>
+                </div>
               </div>
             )}
 
-            {/* ================= TAB: SALARIES (SALARY + ADVANCE) ================= */}
+            {/* ========== TAB 3: SALARIES & STAFF (Cloned 1:1 from MiniApp.html) ========== */}
             {tab === "salaries" && (
-              <div className="space-y-3">
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                      <Users className="h-4 w-4 text-sky-400" />
-                      Active Staff Salaries ({period})
-                    </h2>
-                    <span className="text-xs font-black text-sky-300 tabular-nums">
-                      {fmtBaht(salarySplitTotals.grandTotal)}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl bg-slate-900/70 p-2.5 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Salary (Month-end)</p>
-                      <p className="text-sm font-black text-emerald-400 tabular-nums">
-                        {fmtBaht(salarySplitTotals.salaryTotal)}
-                      </p>
-                    </div>
-                    <div className="rounded-xl bg-slate-900/70 p-2.5 border border-slate-800">
-                      <p className="text-[10px] font-semibold text-slate-400">Advance</p>
-                      <p className="text-sm font-black text-amber-300 tabular-nums">
-                        {fmtBaht(salarySplitTotals.advanceTotal)}
-                      </p>
+              <div>
+                <div className="fp-card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <div style={{ fontWeight: 800 }}>Active Staff Salaries ({period})</div>
+                    <div className="fp-num" style={{ fontSize: 13, fontWeight: 800, color: "var(--fp-accent)" }}>
+                      {fmtB(salarySplitTotals.grandTotal)}
                     </div>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {activeStaff.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-4 text-center">No active staff yet.</p>
-                    ) : (
-                      activeStaff.map((s) => {
-                        const entry = salaries.find((x) => x.staffId === s.id);
-                        const salVal = round2(entry?.amount || 0);
-                        const advVal = round2(entry?.loan || 0);
-                        const isAdding = payStaffId === s.id;
-                        return (
-                          <div
-                            key={s.id}
-                            className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-black text-white truncate">{s.name}</span>
-                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-slate-300">
-                                    {s.department}
-                                  </span>
-                                </div>
-                                {s.role && <div className="text-[10px] text-slate-400">{s.role}</div>}
-                              </div>
-                              <span className="text-xs font-black text-sky-300 tabular-nums shrink-0">
-                                Total: {fmtBaht(salVal + advVal)}
-                              </span>
+                  {activeStaff.length === 0 ? (
+                    <div className="fp-sub">No active staff found.</div>
+                  ) : (
+                    activeStaff.map((member) => {
+                      const entry = salaries.find((x) => x.staffId === member.id);
+                      const salVal = round2(entry?.amount || 0);
+                      const advVal = round2(entry?.loan || 0);
+                      const endKey = `v-end-staff-${member.id}`;
+                      return (
+                        <div key={member.id} className="fp-row fp-row-col">
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <div style={{ minWidth: 0 }}>
+                              <strong>{member.name}</strong>{" "}
+                              <span className="fp-badge-dept">{member.department}</span>{" "}
+                              {member.role && <span className="fp-sub">{member.role}</span>}
                             </div>
-
-                            <div className="flex items-center gap-3 text-[10px]">
-                              <span className="text-emerald-400 font-bold tabular-nums">
-                                Salary: {fmtBaht(salVal)}
-                              </span>
-                              <span className="text-amber-300 font-bold tabular-nums">
-                                Advance: {fmtBaht(advVal)}
-                              </span>
-                            </div>
-
-                            {entry?.statusNote && (
-                              <div className="text-[10px] text-slate-400 truncate">
-                                Note: {entry.statusNote}
-                              </div>
-                            )}
-
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isAdding && payType === "advance") {
-                                    setPayStaffId(null);
-                                  } else {
-                                    setPayStaffId(s.id);
-                                    setPayType("advance");
-                                    setPayAmount("");
-                                    setPayNote("");
-                                  }
-                                }}
-                                className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                                  isAdding && payType === "advance"
-                                    ? "bg-amber-500 text-slate-950 border-amber-400"
-                                    : "bg-amber-950/40 text-amber-300 border-amber-500/40 hover:bg-amber-900/40"
-                                }`}
-                              >
-                                <Plus className="h-3 w-3" /> Advance
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isAdding && payType === "salary") {
-                                    setPayStaffId(null);
-                                  } else {
-                                    setPayStaffId(s.id);
-                                    setPayType("salary");
-                                    setPayAmount("");
-                                    setPayNote("");
-                                  }
-                                }}
-                                className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                                  isAdding && payType === "salary"
-                                    ? "bg-emerald-500 text-slate-950 border-emerald-400"
-                                    : "bg-emerald-950/40 text-emerald-300 border-emerald-500/40 hover:bg-emerald-900/40"
-                                }`}
-                              >
-                                <Plus className="h-3 w-3" /> Salary
-                              </button>
-                            </div>
-
-                            {isAdding && (
-                              <div className="space-y-2 border-t border-slate-800 pt-2">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                  New {payType === "salary" ? "Salary (Month-end)" : "Advance"}
-                                </div>
-                                <div className="flex gap-1.5">
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    inputMode="decimal"
-                                    placeholder="Amount (฿)"
-                                    value={payAmount}
-                                    onChange={(e) => setPayAmount(e.target.value)}
-                                    className={`w-32 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs font-black ${
-                                      payType === "salary" ? "text-emerald-300" : "text-amber-300"
-                                    }`}
-                                  />
-                                  <input
-                                    type="text"
-                                    placeholder={payType === "salary" ? "Note (e.g. Month-end)" : "Note (e.g. Advance)"}
-                                    value={payNote}
-                                    onChange={(e) => setPayNote(e.target.value)}
-                                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-white"
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={saving}
-                                    onClick={() => void handleSaveSalaryEntry(s)}
-                                    className={`rounded-lg px-3 py-1.5 text-[11px] font-bold text-slate-950 cursor-pointer ${
-                                      payType === "salary"
-                                        ? "bg-emerald-500 hover:bg-emerald-400"
-                                        : "bg-amber-500 hover:bg-amber-400"
-                                    }`}
-                                  >
-                                    Save
-                                  </button>
-                                </div>
-                              </div>
-                            )}
+                            <strong className="fp-num" style={{ flexShrink: 0 }}>
+                              Total: {fmtB(salVal + advVal)}
+                            </strong>
                           </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </section>
 
-                {/* Add Staff Member */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddStaff((v) => !v)}
-                    className="w-full flex items-center justify-between text-xs font-black text-white cursor-pointer"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <UserPlus className="h-4 w-4 text-emerald-400" />
-                      Add Staff Member
-                    </span>
-                    <span className="text-slate-400">{showAddStaff ? "−" : "+"}</span>
-                  </button>
+                          <div className="fp-sub fp-num" style={{ marginTop: 2 }}>
+                            Salary: <b style={{ color: "#4ade80" }}>{fmtB(salVal)}</b> · Advance:{" "}
+                            <b style={{ color: "#fbbf24" }}>{fmtB(advVal)}</b>
+                          </div>
 
-                  {showAddStaff && (
-                    <form onSubmit={(e) => void handleAddVillageStaff(e)} className="space-y-2.5 text-[11px] pt-1 border-t border-slate-800">
-                      <label className="block space-y-1">
-                        <span className="font-bold text-slate-400">Name</span>
-                        <input
-                          type="text"
-                          required
-                          placeholder="e.g. SOMCHAI"
-                          value={newStaffName}
-                          onChange={(e) => setNewStaffName(e.target.value)}
-                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
-                        />
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="space-y-1">
-                          <span className="font-bold text-slate-400">Department</span>
+                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                            <input
+                              type="number"
+                              step="0.01"
+                              inputMode="decimal"
+                              id={`v-sal-${member.id}`}
+                              className="fp-input"
+                              placeholder={`Amount (${period})`}
+                              value={salInputs[member.id] || ""}
+                              onChange={(e) =>
+                                setSalInputs((prev) => ({ ...prev, [member.id]: e.target.value }))
+                              }
+                              style={{ flex: 1, marginBottom: 0, padding: 7 }}
+                            />
+                          </div>
+                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm"
+                              style={{ flex: 1 }}
+                              onClick={() => void handleSaveSalary(member, "advance")}
+                            >
+                              + Advance
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1 }}
+                              onClick={() => void handleSaveSalary(member, "salary")}
+                            >
+                              + Salary
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className={`fp-btn-sm fp-btn-del ${armedKey === endKey ? "fp-btn-armed" : ""}`}
+                              onClick={() => {
+                                if (!armKey(endKey)) return;
+                                void handleToggleStaffActive(member, false);
+                              }}
+                            >
+                              {armedKey === endKey ? "Sure?" : "End"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="fp-card">
+                  <details>
+                    <summary style={{ cursor: "pointer", fontWeight: 800 }}>
+                      ➕ Add New Staff Member
+                    </summary>
+                    <form onSubmit={(e) => void handleAddVillageStaff(e)} style={{ marginTop: 10 }}>
+                      <label className="fp-label" htmlFor="v-new-staff-name">Name</label>
+                      <input
+                        id="v-new-staff-name"
+                        type="text"
+                        placeholder="e.g. SOMCHAI"
+                        value={newStaffName}
+                        onChange={(e) => setNewStaffName(e.target.value)}
+                        className="fp-input"
+                      />
+                      <div className="fp-grid2">
+                        <div>
+                          <label className="fp-label" htmlFor="v-new-staff-dept">Department</label>
                           <select
+                            id="v-new-staff-dept"
                             value={newStaffDept}
                             onChange={(e) => setNewStaffDept(e.target.value as StaffDepartment)}
-                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                            className="fp-select"
                           >
                             <option value="FP">FP</option>
                             <option value="JV">JV (Wee)</option>
                             <option value="SPA">SPA</option>
                           </select>
-                        </label>
-                        <label className="space-y-1">
-                          <span className="font-bold text-slate-400">Role (optional)</span>
+                        </div>
+                        <div>
+                          <label className="fp-label" htmlFor="v-new-staff-role">Role (optional)</label>
                           <input
+                            id="v-new-staff-role"
                             type="text"
                             placeholder="e.g. Garden"
                             value={newStaffRole}
                             onChange={(e) => setNewStaffRole(e.target.value)}
-                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                            className="fp-input"
                           />
-                        </label>
+                        </div>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-black text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
-                      >
+                      <button type="submit" disabled={saving} className="fp-btn">
                         Add Staff Member
                       </button>
                     </form>
-                  )}
-                </section>
+                  </details>
+                </div>
+
+                <div className="fp-card">
+                  <details>
+                    <summary style={{ cursor: "pointer", fontWeight: 800 }}>
+                      📋 Former / Ended Staff
+                    </summary>
+                    <div style={{ marginTop: 8 }}>
+                      {inactiveStaff.length === 0 ? (
+                        <div className="fp-sub">No former staff.</div>
+                      ) : (
+                        inactiveStaff.map((member) => {
+                          const delKey = `v-del-staff-${member.id}`;
+                          return (
+                            <div key={member.id} className="fp-row">
+                              <div>
+                                <strong>{member.name}</strong>{" "}
+                                <span className="fp-badge-dept">{member.department}</span>
+                                <div className="fp-sub">{member.role || "Former"}</div>
+                              </div>
+                              <div style={{ display: "flex", gap: 6 }}>
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  className="fp-btn-sm fp-btn-sec"
+                                  onClick={() => void handleToggleStaffActive(member, true)}
+                                >
+                                  Restore
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  className={`fp-btn-sm fp-btn-del ${armedKey === delKey ? "fp-btn-armed" : ""}`}
+                                  onClick={() => {
+                                    if (!armKey(delKey)) return;
+                                    void handleDeleteStaff(member);
+                                  }}
+                                >
+                                  {armedKey === delKey ? "Sure?" : "Delete"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </details>
+                </div>
               </div>
             )}
 
-            {/* ================= TAB: ENERGY ================= */}
+            {/* ========== TAB 4: ENERGY METERS ========== */}
             {tab === "energy" && (
-              <div className="space-y-3">
-                {/* Energy Reading Meta & Live Summary */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="fp-card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
                     <div>
-                      <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                        <Zap className="h-4 w-4 text-sky-400" />
-                        Energy Meters ({period})
-                      </h2>
-                      <p className="text-[11px] text-slate-400">
-                        Compared with: <strong>{prevEnergyReading ? prevEnergyReading.period : "none"}</strong> ({config.energyCostPerKwh} ฿/kWh)
-                      </p>
+                      <div style={{ fontWeight: 800 }}>⚡ Energy Meters ({period})</div>
+                      <div className="fp-sub">
+                        Compared with: <b>{prevEnergyReading ? prevEnergyReading.period : "none"}</b> ({config.energyCostPerKwh} ฿/kWh)
+                      </div>
                     </div>
                     <input
                       id="fp-acc-energy-date"
                       type="date"
                       aria-label="Meter reading date"
                       value={energyDate}
+                      onClick={(e) => openPicker(e.currentTarget)}
                       onChange={(e) => setEnergyDate(e.target.value)}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] font-bold text-white"
+                      className="fp-input"
+                      style={{ width: "auto", marginBottom: 0, padding: "6px 30px 6px 8px", fontSize: 12 }}
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl bg-slate-900/80 p-2.5 border border-slate-800">
-                      <p className="text-[10px] text-slate-400">Real Solar</p>
-                      <p className="text-sm font-black text-emerald-400">
-                        {energyComputed.realSolarUnits} kWh
-                      </p>
-                      <p className="text-[10px] text-emerald-300/80">
-                        Saved {fmtBaht(energyComputed.solarSavedBaht)}
-                      </p>
+                  <div className="fp-kpi-grid" style={{ marginBottom: 6 }}>
+                    <div className="fp-kpi">
+                      <div className="fp-sub">Real Solar</div>
+                      <div className="val" style={{ color: "#4ade80" }}>{energyComputed.realSolarUnits} kWh</div>
+                      <div className="fp-sub">Saved {fmtB(energyComputed.solarSavedBaht)}</div>
                     </div>
-                    <div className="rounded-xl bg-slate-900/80 p-2.5 border border-slate-800">
-                      <p className="text-[10px] text-slate-400">JV + Garden + Pool</p>
-                      <p className="text-sm font-black text-sky-400">
-                        {energyComputed.jvTotalUnits} kWh
-                      </p>
-                      <p className="text-[10px] text-sky-300/80">
-                        {fmtBaht(energyComputed.jvTotalCost)}
-                      </p>
+                    <div className="fp-kpi">
+                      <div className="fp-sub">JV + Garden + Pool</div>
+                      <div className="val" style={{ color: "#38bdf8" }}>{energyComputed.jvTotalUnits} kWh</div>
+                      <div className="fp-sub">{fmtB(energyComputed.jvTotalCost)}</div>
                     </div>
-                    <div className="col-span-2 rounded-xl bg-slate-900/80 p-2.5 border border-slate-800 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-slate-300">
-                        Total PON Units (Gen + Solar + Pub1 + JV)
-                      </span>
-                      <span className="text-sm font-black text-amber-300">
-                        {energyComputed.totalUnitsForPon} kWh
-                      </span>
-                    </div>
+                  </div>
+                  <div className="fp-row">
+                    <span className="fp-sub">Total PON Units (Gen + Solar + Pub1 + JV)</span>
+                    <strong className="fp-num" style={{ color: "var(--fp-accent)" }}>
+                      {energyComputed.totalUnitsForPon} kWh
+                    </strong>
                   </div>
 
                   {energyComputed.warnings.length > 0 && (
-                    <div className="rounded-xl border border-rose-500/40 bg-rose-950/60 p-3 space-y-1">
+                    <div className="fp-check-box fp-check-warn" style={{ marginTop: 8, marginBottom: 0 }}>
                       {energyComputed.warnings.map((w, i) => (
-                        <p key={i} className="text-[11px] font-semibold text-rose-200 flex items-center gap-1.5">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                          <span>{w}</span>
-                        </p>
+                        <div key={i}>⚠️ {w}</div>
                       ))}
                     </div>
                   )}
-                </section>
+                </div>
 
-                {/* Grouped Meter Inputs */}
                 {Object.entries(energyGroups).map(([group, meters]) => (
-                  <section key={group} className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2.5">
-                    <h3 className="text-xs font-black text-slate-200">
+                  <div key={group} className="fp-card">
+                    <div style={{ fontWeight: 800, marginBottom: 8 }}>
                       {ENERGY_GROUP_LABELS[group] || group}
-                    </h3>
-                    <div className="space-y-2">
-                      {meters.map((m) => {
-                        const prevVal = prevEnergyReading ? Number(prevEnergyReading.meters[m.key] || 0) : 0;
-                        const currVal = Number(energyDraft[m.key] || 0);
-                        const hasDrop = Boolean(prevEnergyReading && currVal > 0 && currVal < prevVal);
-                        const delta = prevEnergyReading && currVal >= prevVal ? round2(currVal - prevVal) : 0;
-                        return (
-                          <div
-                            key={m.key}
-                            className={`rounded-xl border p-2.5 ${
-                              hasDrop
-                                ? "border-rose-500/60 bg-rose-950/30"
-                                : "border-slate-800 bg-slate-900/60"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 mb-1">
-                              <label htmlFor={`m-${m.key}`} className="text-xs font-bold text-white">
-                                <span className="text-emerald-400 mr-1">{m.number}</span>
-                                {m.label}
-                              </label>
-                              <span
-                                className={`text-[10px] font-bold ${
-                                  hasDrop ? "text-rose-400" : "text-slate-400"
-                                }`}
-                              >
-                                {hasDrop ? "⚠️ < prev." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <div className="w-24 rounded-lg bg-slate-950 px-2 py-2 text-[11px] text-slate-400 text-right border border-slate-800">
-                                {prevEnergyReading ? prevVal : "—"}
-                              </div>
-                              <input
-                                id={`m-${m.key}`}
-                                type="number"
-                                inputMode="decimal"
-                                step="any"
-                                placeholder="0"
-                                value={currVal === 0 ? "" : String(currVal)}
-                                onChange={(e) => {
-                                  const v = numOrUndef(e.target.value) ?? 0;
-                                  setEnergyDraft((d) => ({ ...d, [m.key]: v }));
-                                }}
-                                className={`flex-1 rounded-lg border px-3 py-2 text-sm font-black text-white focus:outline-none ${
-                                  hasDrop
-                                    ? "border-rose-500 bg-rose-950/50"
-                                    : "border-slate-700 bg-slate-950 focus:border-emerald-500"
-                                }`}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
                     </div>
-                  </section>
+                    {meters.map((m) => {
+                      const prevVal = prevEnergyReading ? Number(prevEnergyReading.meters[m.key] || 0) : 0;
+                      const currVal = Number(energyDraft[m.key] || 0);
+                      const hasDrop = Boolean(prevEnergyReading && currVal > 0 && currVal < prevVal);
+                      const delta = prevEnergyReading && currVal >= prevVal ? round2(currVal - prevVal) : 0;
+                      return (
+                        <div key={m.key} className="fp-row fp-row-col">
+                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                            <label htmlFor={`m-${m.key}`} className="fp-label" style={{ marginBottom: 0 }}>
+                              <b style={{ color: "#34d399", marginRight: 4 }}>{m.number}</b>
+                              {m.label}
+                            </label>
+                            <span style={{ fontSize: 11, fontWeight: 700, color: hasDrop ? "#f87171" : "var(--fp-muted)" }}>
+                              {hasDrop ? "⚠️ < prev." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <div
+                              className="fp-sub fp-num"
+                              style={{
+                                width: 84,
+                                textAlign: "right",
+                                padding: "8px",
+                                borderRadius: 8,
+                                background: "var(--fp-bg)",
+                                border: "1px solid var(--fp-border)",
+                              }}
+                            >
+                              {prevEnergyReading ? prevVal : "—"}
+                            </div>
+                            <input
+                              id={`m-${m.key}`}
+                              type="number"
+                              inputMode="decimal"
+                              step="any"
+                              placeholder="0"
+                              value={currVal === 0 ? "" : String(currVal)}
+                              onChange={(e) => {
+                                const v = numOrUndef(e.target.value) ?? 0;
+                                setEnergyDraft((d) => ({ ...d, [m.key]: v }));
+                              }}
+                              className={`fp-input ${hasDrop ? "fp-input-err" : ""}`}
+                              style={{ flex: 1, marginBottom: 0, fontWeight: 800 }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 ))}
 
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2">
-                  <label htmlFor="e-notes" className="text-xs font-bold text-slate-300">
-                    Note (optional)
-                  </label>
-                  <textarea
+                <div className="fp-card">
+                  <label htmlFor="e-notes" className="fp-label">Note (optional)</label>
+                  <input
                     id="e-notes"
-                    rows={2}
+                    type="text"
                     placeholder="Optional note"
                     value={energyNotes}
                     onChange={(e) => setEnergyNotes(e.target.value)}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
+                    className="fp-input"
                   />
-                </section>
-
-                <button
-                  id="fp-acc-save-energy-btn"
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveEnergy()}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
-                >
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  <span>{saving ? "Saving..." : `Save Meter Readings (${period})`}</span>
-                </button>
+                  <button
+                    id="fp-acc-save-energy-btn"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveEnergy()}
+                    className="fp-btn"
+                  >
+                    {saving ? "Saving..." : `Save Meter Readings (${period})`}
+                  </button>
+                </div>
               </div>
             )}
 
-            {/* ================= TAB: SUMMARY ================= */}
+            {/* ========== TAB 5: SUMMARY (Cloned 1:1 from MiniApp.html) ========== */}
             {tab === "summary" && (
-              <div className="space-y-3">
-                {/* Restaurant Summary */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
-                  <h2 className="font-black text-white">🍽️ Restaurant ({period})</h2>
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between"><span className="text-slate-400">Income FP ({sectionTotals.restaurant.workedDays} days)</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.restaurant.incomeFp)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">BnB FP ({sectionTotals.restaurant.nBnbFp} × {config.restaurantBnbRate})</span><span className="font-bold text-emerald-300 tabular-nums">{fmtBaht(sectionTotals.restaurant.bnbFpBaht)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Costs + Out Costs + Help</span><span className="font-bold text-rose-300 tabular-nums">-{fmtBaht(sectionTotals.restaurant.costs + sectionTotals.restaurant.outCosts + sectionTotals.restaurant.help)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Food Staff ({sectionTotals.restaurant.nFoodStaff} × {config.foodStaffRate})</span><span className="font-bold text-rose-300 tabular-nums">-{fmtBaht(sectionTotals.restaurant.foodStaffBaht)}</span></div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Net Gain Restaurant</span><span className="font-black text-emerald-400 tabular-nums">{fmtBaht(sectionTotals.restaurant.netGain)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Food Shop (Valerio)</span><span className="font-bold text-sky-300 tabular-nums">{fmtBaht(sectionTotals.restaurant.foodShop)}</span></div>
+              <div>
+                <div className="fp-card" style={{ padding: 10, marginBottom: 10 }}>
+                  <div className="fp-chips" style={{ marginBottom: 0 }}>
+                    <button
+                      type="button"
+                      className={`fp-chip ${summaryMode === "month" ? "active" : ""}`}
+                      onClick={() => setSummaryMode("month")}
+                    >
+                      Month
+                    </button>
+                    <button
+                      type="button"
+                      className={`fp-chip ${summaryMode === "season" ? "active" : ""}`}
+                      onClick={() => setSummaryMode("season")}
+                    >
+                      Season {season}
+                    </button>
+                    <button
+                      type="button"
+                      className={`fp-chip ${summaryMode === "all" ? "active" : ""}`}
+                      onClick={() => setSummaryMode("all")}
+                    >
+                      All Time
+                    </button>
                   </div>
-                </section>
+                </div>
 
-                {/* Extra & Activities Summary */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
-                  <h2 className="font-black text-white">✨ Extra &amp; Activities</h2>
-                  <div className="space-y-1.5">
-                    {[
-                      ["A/C (gross)", sectionTotals.extra.acGross],
-                      ["A/C (estimated net)", sectionTotals.extra.acNetGain],
-                      ["Laundry", sectionTotals.extra.laundry],
-                      ["Motorbike", sectionTotals.extra.motorbike],
-                      ["Tickets", sectionTotals.extra.tickets],
-                      ["Ganja (net)", sectionTotals.extra.ganjaGain],
-                      ["Tuk Tuk", sectionTotals.extra.tukTuk],
-                      ["Massage", sectionTotals.activities.massage],
-                      ["Sauna", sectionTotals.activities.sauna],
-                      ["Ice Bath", sectionTotals.activities.iceBath],
-                      ["Gym", sectionTotals.activities.gym],
-                      ["Yoga", sectionTotals.activities.yoga],
-                      ["Pilates", sectionTotals.activities.pilates],
-                      ["Qi Gong", sectionTotals.activities.qiGong],
-                      ["X1 / X2 / X3", sectionTotals.activities.x1 + sectionTotals.activities.x2 + sectionTotals.activities.x3],
-                    ]
-                      .filter(([, val]) => Number(val) !== 0)
-                      .map(([label, val]) => (
-                        <div key={String(label)} className="flex justify-between">
-                          <span className="text-slate-400">{label}</span>
-                          <span className="font-bold text-white tabular-nums">{fmtBaht(Number(val))}</span>
+                {summaryMode === "month" ? (
+                  <div>
+                    <div className="fp-kpi-grid">
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Total Incomes</div>
+                        <div className="val">{fmtB(totalIncomesMonth)}</div>
+                      </div>
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Net Gain Rest.</div>
+                        <div
+                          className="val"
+                          style={{ color: sectionTotals.restaurant.netGain >= 0 ? "#4ade80" : "#f87171" }}
+                        >
+                          {fmtB(sectionTotals.restaurant.netGain)}
                         </div>
-                      ))}
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5">
-                      <span className="font-bold text-slate-200">Total Activities</span>
-                      <span className="font-black text-purple-300 tabular-nums">{fmtBaht(sectionTotals.activities.total)}</span>
+                      </div>
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Total Costs</div>
+                        <div className="val">{fmtB(totalCostsMonth)}</div>
+                      </div>
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Total Salaries</div>
+                        <div className="val">{fmtB(salarySplitTotals.grandTotal)}</div>
+                      </div>
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>🍽️ Restaurant ({period})</div>
+                      <div className="fp-row">
+                        <span>Income FP ({sectionTotals.restaurant.workedDays} days)</span>
+                        <strong className="fp-num">{fmtB(sectionTotals.restaurant.incomeFp)}</strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>BnB FP ({sectionTotals.restaurant.nBnbFp} × {config.restaurantBnbRate})</span>
+                        <strong className="fp-num">{fmtB(sectionTotals.restaurant.bnbFpBaht)}</strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>Costs + Out Costs + Help</span>
+                        <strong className="fp-num">
+                          -{fmtB(sectionTotals.restaurant.costs + sectionTotals.restaurant.outCosts + sectionTotals.restaurant.help)}
+                        </strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>Food Staff ({sectionTotals.restaurant.nFoodStaff} × {config.foodStaffRate})</span>
+                        <strong className="fp-num">-{fmtB(sectionTotals.restaurant.foodStaffBaht)}</strong>
+                      </div>
+                      <div className="fp-row">
+                        <strong>Net Gain Restaurant</strong>
+                        <strong className="fp-num" style={{ color: "#4ade80" }}>
+                          {fmtB(sectionTotals.restaurant.netGain)}
+                        </strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>Food Shop (Valerio)</span>
+                        <strong className="fp-num">{fmtB(sectionTotals.restaurant.foodShop)}</strong>
+                      </div>
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>✨ Extra &amp; Activities</div>
+                      {[
+                        ["A/C (gross)", sectionTotals.extra.acGross],
+                        ["A/C (estimated net)", sectionTotals.extra.acNetGain],
+                        ["Laundry", sectionTotals.extra.laundry],
+                        ["Motorbike", sectionTotals.extra.motorbike],
+                        ["Tickets", sectionTotals.extra.tickets],
+                        ["Ganja (net)", sectionTotals.extra.ganjaGain],
+                        ["Tuk Tuk", sectionTotals.extra.tukTuk],
+                        ["Massage", sectionTotals.activities.massage],
+                        ["Sauna", sectionTotals.activities.sauna],
+                        ["Ice Bath", sectionTotals.activities.iceBath],
+                        ["Gym", sectionTotals.activities.gym],
+                        ["Yoga", sectionTotals.activities.yoga],
+                        ["Pilates", sectionTotals.activities.pilates],
+                        ["Qi Gong", sectionTotals.activities.qiGong],
+                        ["X1 / X2 / X3", sectionTotals.activities.x1 + sectionTotals.activities.x2 + sectionTotals.activities.x3],
+                      ]
+                        .filter(([, val]) => Number(val) !== 0)
+                        .map(([label, val]) => (
+                          <div key={String(label)} className="fp-row">
+                            <span>{label}</span>
+                            <strong className="fp-num">{fmtB(Number(val))}</strong>
+                          </div>
+                        ))}
+                      <div className="fp-row">
+                        <strong>Total Activities</strong>
+                        <strong className="fp-num">{fmtB(sectionTotals.activities.total)}</strong>
+                      </div>
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>🧾 Costs by Code</div>
+                      {VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).length === 0 ? (
+                        <div className="fp-sub">No costs yet for {period}.</div>
+                      ) : (
+                        VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).map((c) => (
+                          <div key={c.code} className="fp-row">
+                            <span>{c.code}</span>
+                            <strong className="fp-num">{fmtB(sectionTotals.costsByCode[c.code])}</strong>
+                          </div>
+                        ))
+                      )}
+                      <div className="fp-row">
+                        <strong>Total Costs</strong>
+                        <strong className="fp-num">{fmtB(totalCostsMonth)}</strong>
+                      </div>
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>👷 Salaries Breakdown</div>
+                      <div className="fp-row">
+                        <span>Salary (Month-end)</span>
+                        <strong className="fp-num" style={{ color: "#4ade80" }}>{fmtB(salarySplitTotals.salaryTotal)}</strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>Advance</span>
+                        <strong className="fp-num" style={{ color: "#fbbf24" }}>{fmtB(salarySplitTotals.advanceTotal)}</strong>
+                      </div>
+                      {salaries
+                        .filter((s) => (Number(s.amount) || 0) + (Number(s.loan) || 0) > 0)
+                        .map((s) => (
+                          <div key={s.staffId} className="fp-row">
+                            <span>
+                              {s.staffName} <span className="fp-badge-dept">{s.department}</span>
+                            </span>
+                            <strong className="fp-num">{fmtB((Number(s.amount) || 0) + (Number(s.loan) || 0))}</strong>
+                          </div>
+                        ))}
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>⚡ Energy ({period})</div>
+                      <div className="fp-row">
+                        <span>JV Energy (kWh / ฿)</span>
+                        <strong className="fp-num">{energyComputed.jvTotalUnits} kWh · {fmtB(energyComputed.jvTotalCost)}</strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>Real Solar (kWh)</span>
+                        <strong className="fp-num">{energyComputed.realSolarUnits} kWh</strong>
+                      </div>
+                      <div className="fp-row">
+                        <span>Total PON Units</span>
+                        <strong className="fp-num">{energyComputed.totalUnitsForPon} kWh</strong>
+                      </div>
                     </div>
                   </div>
-                </section>
+                ) : statsLoading ? (
+                  <div className="fp-card" style={{ textAlign: "center", padding: 18 }}>
+                    <div className="fp-sub">Loading statistics...</div>
+                  </div>
+                ) : statsError ? (
+                  <div className="fp-card" style={{ color: "#f87171" }}>Error: {statsError}</div>
+                ) : (
+                  <div>
+                    <div className="fp-card" style={{ padding: "10px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div>
+                        <strong>{summaryMode === "season" ? `Season ${season}` : "All Recorded Months"}</strong>
+                        <div className="fp-sub">{statsAggregate.activeMonths} active months</div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 800,
+                          padding: "3px 9px",
+                          borderRadius: 999,
+                          background: "#0f172a",
+                          color: statsAggregate.net >= 0 ? "#4ade80" : "#f87171",
+                        }}
+                      >
+                        Margin {statsAggregate.marginPct >= 0 ? "+" : ""}
+                        {statsAggregate.marginPct.toFixed(1)}%
+                      </span>
+                    </div>
 
-                {/* Costs Breakdown by Code */}
-                <section className="rounded-2xl border border-slate-800 bg-[#1e293b] p-4 space-y-2 text-xs">
-                  <h2 className="font-black text-white">🧾 Costs by Code</h2>
-                  <div className="space-y-1.5">
-                    {VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).length === 0 ? (
-                      <p className="text-slate-500">No costs yet for {period}.</p>
-                    ) : (
-                      VILLAGE_COST_CODES.filter((c) => (sectionTotals.costsByCode[c.code] || 0) !== 0).map((c) => (
-                        <div key={c.code} className="flex justify-between">
-                          <span className="text-slate-400">{c.code}</span>
-                          <span className="font-bold text-amber-300 tabular-nums">{fmtBaht(sectionTotals.costsByCode[c.code])}</span>
+                    <div className="fp-kpi-grid">
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Total Incomes</div>
+                        <div className="val">{fmtB(statsAggregate.totalIncomes)}</div>
+                      </div>
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Net (Daily − Costs − Sal)</div>
+                        <div className="val" style={{ color: statsAggregate.net >= 0 ? "#4ade80" : "#f87171" }}>
+                          {fmtB(statsAggregate.net)}
                         </div>
-                      ))
-                    )}
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5 font-black text-rose-400">
-                      <span>Total Costs</span>
-                      <span className="tabular-nums">{fmtBaht(totalCostsMonth)}</span>
+                      </div>
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Total Costs</div>
+                        <div className="val">{fmtB(statsAggregate.totalCosts)}</div>
+                      </div>
+                      <div className="fp-kpi">
+                        <div className="fp-sub">Total Salaries</div>
+                        <div className="val">{fmtB(statsAggregate.totalSalary)}</div>
+                      </div>
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>📈 Key Statistics (Monthly Avg)</div>
+                      <div className="fp-row"><span>Avg Income / month</span><strong className="fp-num">{fmtB(statsAggregate.avgIncomes)}</strong></div>
+                      <div className="fp-row"><span>Avg Costs / month</span><strong className="fp-num">{fmtB(statsAggregate.avgCosts)}</strong></div>
+                      <div className="fp-row"><span>Avg Salaries / month</span><strong className="fp-num">{fmtB(statsAggregate.avgSalaries)}</strong></div>
+                      <div className="fp-row">
+                        <span>Avg Net / month</span>
+                        <strong className="fp-num" style={{ color: statsAggregate.avgNet >= 0 ? "#4ade80" : "#f87171" }}>
+                          {fmtB(statsAggregate.avgNet)}
+                        </strong>
+                      </div>
+                      {statsAggregate.bestMonth && (
+                        <div className="fp-row">
+                          <span>🏆 Best Month</span>
+                          <strong className="fp-num" style={{ color: "#4ade80" }}>
+                            {statsAggregate.bestMonth.period} ({fmtB(statsAggregate.bestMonth.net)})
+                          </strong>
+                        </div>
+                      )}
+                      {statsAggregate.worstMonth && (
+                        <div className="fp-row">
+                          <span>📉 Worst Month</span>
+                          <strong className="fp-num" style={{ color: "#f87171" }}>
+                            {statsAggregate.worstMonth.period} ({fmtB(statsAggregate.worstMonth.net)})
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ fontWeight: 800, marginBottom: 6 }}>🧾 Costs by Code</div>
+                      {Object.entries(statsAggregate.costsByCode)
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([code, val]) => (
+                          <div key={code} className="fp-row">
+                            <span>{code}</span>
+                            <strong className="fp-num">{fmtB(val)}</strong>
+                          </div>
+                        ))}
+                    </div>
+
+                    <div className="fp-card">
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                        <div style={{ fontWeight: 800 }}>🗓️ Month-by-Month Trend</div>
+                        <div className="fp-sub">Tap to open</div>
+                      </div>
+                      {statsRows.length === 0 ? (
+                        <div className="fp-sub">No data found for this period.</div>
+                      ) : (
+                        statsRows.map((m) => (
+                          <div
+                            key={m.period}
+                            className="fp-row"
+                            style={{ cursor: "pointer" }}
+                            onClick={() => {
+                              setSummaryMode("month");
+                              setPeriod(m.period);
+                              if (!selectedDate.startsWith(m.period)) setSelectedDate(`${m.period}-01`);
+                            }}
+                          >
+                            <div>
+                              <strong>{m.period}</strong>
+                              <div className="fp-sub">
+                                In: {fmtB(m.totalIncomes)} · Out: {fmtB(m.totalCosts + m.totalSalary)}
+                              </div>
+                            </div>
+                            <strong className="fp-num" style={{ color: m.net >= 0 ? "#4ade80" : "#f87171" }}>
+                              {m.net > 0 ? "+" : ""}
+                              {fmtB(m.net)}
+                            </strong>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
-                </section>
-
-                {/* Salaries & Energy */}
-                <section className="rounded-2xl border border-emerald-500/30 bg-[#1e293b] p-4 space-y-2 text-xs">
-                  <h2 className="font-black text-white">📊 Salaries &amp; Energy ({period})</h2>
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between"><span className="text-slate-400">Salary (Month-end)</span><span className="font-bold text-emerald-300 tabular-nums">{fmtBaht(salarySplitTotals.salaryTotal)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Advance</span><span className="font-bold text-amber-300 tabular-nums">{fmtBaht(salarySplitTotals.advanceTotal)}</span></div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="text-slate-400">Salaries FP</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.FP)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Salaries JV (Wee)</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.JV)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Salaries SPA</span><span className="font-bold text-white tabular-nums">{fmtBaht(sectionTotals.salaryByDept.SPA)}</span></div>
-                    <div className="flex justify-between border-t border-slate-800 pt-1.5"><span className="font-bold text-slate-200">Total Salaries</span><span className="font-black text-white tabular-nums">{fmtBaht(salarySplitTotals.grandTotal)}</span></div>
-                    <div className="flex justify-between pt-2"><span className="text-slate-400">JV Energy (kWh / ฿)</span><span className="font-bold text-sky-300 tabular-nums">{energyComputed.jvTotalUnits} kWh · {fmtBaht(energyComputed.jvTotalCost)}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Real Solar (kWh)</span><span className="font-bold text-emerald-300 tabular-nums">{energyComputed.realSolarUnits} kWh</span></div>
-                    <div className="flex justify-between"><span className="text-slate-400">Total PON Units</span><span className="font-bold text-amber-300 tabular-nums">{energyComputed.totalUnitsForPon} kWh</span></div>
-                  </div>
-                </section>
+                )}
               </div>
             )}
           </>
         )}
       </main>
 
-      {/* Fixed Bottom Navigation (Village only) */}
-      <nav
-        aria-label="FP Village Accounting navigation"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800 bg-[#0f172a]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
-      >
-        <div className="mx-auto max-w-lg grid grid-cols-6">
-          {navItems.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                id={`fp-acc-nav-${item.id}`}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-bold transition cursor-pointer ${
-                  active ? "text-emerald-400" : "text-slate-500 hover:text-slate-300"
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+      {/* ========== 6-TAB BOTTOM NAV (Energy right before Summary) ========== */}
+      <nav className="fp-tabs fp-tabs-6" aria-label="FP Village Accounting navigation">
+        <div className="fp-tabs-inner">
+          {(
+            [
+              { id: "home", label: "🏠 Home" },
+              { id: "daily", label: "🌙 Closing" },
+              { id: "costs", label: "🧾 Costs" },
+              { id: "salaries", label: "👷 Staff" },
+              { id: "energy", label: "⚡ Energy" },
+              { id: "summary", label: "📊 Summary" },
+            ] as Array<{ id: TabId; label: string }>
+          ).map((item) => (
+            <button
+              key={item.id}
+              id={`fp-acc-nav-${item.id}`}
+              type="button"
+              className={`fp-tab-btn ${tab === item.id ? "active" : ""}`}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </nav>
     </div>
