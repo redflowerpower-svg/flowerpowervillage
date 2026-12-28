@@ -18,6 +18,7 @@ import {
   round2,
 } from "../admin/accounting/lib/accounting-village/engine";
 import {
+  StaffDayOffItem,
   VillagePeriodSummaryStats,
   deleteCostRecord,
   deleteVillageStaffMember,
@@ -26,9 +27,13 @@ import {
   fetchEnergyBySeason,
   fetchSalariesByPeriod,
   fetchSeasonConfig,
+  fetchVillageBaseSalaries,
+  fetchVillageDaysOff,
   fetchVillageStaff,
   fetchVillageStatsData,
   saveSeasonConfig,
+  saveVillageBaseSalaries,
+  saveVillageDaysOffMap,
   upsertCostRecord,
   upsertDailyRecord,
   upsertEnergyReading,
@@ -174,6 +179,9 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const [energyList, setEnergyList] = useState<EnergyMetersReading[]>([]);
   const [salaries, setSalaries] = useState<VillageSalaryEntry[]>([]);
   const [staffList, setStaffList] = useState<VillageStaffMember[]>([]);
+  const [daysOffMap, setDaysOffMap] = useState<Record<string, StaffDayOffItem[]>>({});
+  const [baseSalaries, setBaseSalaries] = useState<Record<string, number>>({});
+  const [baseSalInputs, setBaseSalInputs] = useState<Record<string, string>>({});
 
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -252,13 +260,15 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       setLoading(true);
       try {
         const targetSeason = getSeasonForPeriod(targetPeriod);
-        const [cfg, daily, costRows, energyRows, salRows, staffRows] = await Promise.all([
+        const [cfg, daily, costRows, energyRows, salRows, staffRows, offRows, baseRows] = await Promise.all([
           fetchSeasonConfig(targetSeason),
           fetchDailyByPeriod(targetPeriod),
           fetchCostsByPeriod(targetPeriod),
           fetchEnergyBySeason(targetSeason),
           fetchSalariesByPeriod(targetPeriod),
           fetchVillageStaff(),
+          fetchVillageDaysOff(targetPeriod),
+          fetchVillageBaseSalaries(),
         ]);
         setConfig(cfg);
         setDailyList(daily);
@@ -266,6 +276,15 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
         setEnergyList(energyRows);
         setSalaries(salRows);
         setStaffList(staffRows);
+        setDaysOffMap(offRows);
+        setBaseSalaries(baseRows);
+        setBaseSalInputs(
+          Object.fromEntries(
+            Object.entries(baseRows)
+              .filter(([, v]) => Number(v) > 0)
+              .map(([k, v]) => [k, String(v)])
+          )
+        );
       } catch (err) {
         showToast(false, err instanceof Error ? err.message : "Failed loading Supabase data.", true);
       } finally {
@@ -736,6 +755,58 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
       showToast(true, `${member.name} removed.`);
     } catch (err) {
       showToast(false, err instanceof Error ? err.message : "Error deleting staff.", true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddDayOff = async (member: VillageStaffMember, fraction: 0.5 | 1) => {
+    setSaving(true);
+    try {
+      const today = todayIso();
+      const date = today.startsWith(period) ? today : `${period}-01`;
+      const item: StaffDayOffItem = {
+        id: `off-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        date,
+        fraction,
+      };
+      const curList = Array.isArray(daysOffMap[member.id]) ? daysOffMap[member.id] : [];
+      const nextMap = { ...daysOffMap, [member.id]: [...curList, item] };
+      await saveVillageDaysOffMap(period, season, nextMap);
+      setDaysOffMap(nextMap);
+      showToast(true, `${fraction === 0.5 ? "½" : "1"} day off added for ${member.name}!`);
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error saving day off.", true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveBaseSalary = async (member: VillageStaffMember, rawVal: string) => {
+    const parsed = evalMathExpr(rawVal);
+    const amount = parsed !== null && parsed > 0 ? round2(parsed) : 0;
+    if (amount === (Number(baseSalaries[member.id]) || 0)) return;
+    try {
+      const nextMap = { ...baseSalaries, [member.id]: amount };
+      await saveVillageBaseSalaries(nextMap);
+      setBaseSalaries(nextMap);
+      setBaseSalInputs((prev) => ({ ...prev, [member.id]: amount > 0 ? String(amount) : "" }));
+      showToast(true, `Base salary updated for ${member.name}!`);
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error saving base salary.", true);
+    }
+  };
+
+  const handleDeleteDayOff = async (staffId: string, itemId: string) => {
+    setSaving(true);
+    try {
+      const curList = Array.isArray(daysOffMap[staffId]) ? daysOffMap[staffId] : [];
+      const nextMap = { ...daysOffMap, [staffId]: curList.filter((x) => x.id !== itemId) };
+      await saveVillageDaysOffMap(period, season, nextMap);
+      setDaysOffMap(nextMap);
+      showToast(true, "Day off removed.");
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : "Error removing day off.", true);
     } finally {
       setSaving(false);
     }
@@ -1355,6 +1426,11 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       const entry = salaries.find((x) => x.staffId === member.id);
                       const salVal = round2(entry?.amount || 0);
                       const advVal = round2(entry?.loan || 0);
+                      const offItems = Array.isArray(daysOffMap[member.id]) ? daysOffMap[member.id] : [];
+                      const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
+                      const baseSal = round2(Number(baseSalaries[member.id]) || 0);
+                      const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
+                      const netProposed = baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal)) : 0;
                       const endKey = `v-end-staff-${member.id}`;
                       return (
                         <div key={member.id} className="fp-row fp-row-col">
@@ -1372,7 +1448,71 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                           <div className="fp-sub fp-num" style={{ marginTop: 2 }}>
                             Salary: <b style={{ color: "#4ade80" }}>{fmtB(salVal)}</b> · Advance:{" "}
                             <b style={{ color: "#fbbf24" }}>{fmtB(advVal)}</b>
+                            {offTotal > 0 && (
+                              <>
+                                {" "}· Off: <b style={{ color: "#38bdf8" }}>{offTotal} d</b>
+                              </>
+                            )}
                           </div>
+
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+                            <span className="fp-sub" style={{ whiteSpace: "nowrap", fontSize: 11, fontWeight: 700 }}>
+                              Monthly (฿):
+                            </span>
+                            <MathNumberInput
+                              id={`v-base-${member.id}`}
+                              className="fp-input"
+                              placeholder="Monthly salary"
+                              value={baseSalInputs[member.id] ?? ""}
+                              onChangeText={(txt) =>
+                                setBaseSalInputs((prev) => ({ ...prev, [member.id]: txt }))
+                              }
+                              onCommitNumber={(n) => void handleSaveBaseSalary(member, n === null ? "" : String(n))}
+                              style={{ flex: 1, marginBottom: 0, padding: "5px 8px", fontSize: 12 }}
+                            />
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ fontSize: 11, padding: "5px 8px" }}
+                              onClick={() => void handleSaveBaseSalary(member, baseSalInputs[member.id] || "")}
+                            >
+                              Save
+                            </button>
+                          </div>
+
+                          {baseSal > 0 && (
+                            <div
+                              className="fp-sub fp-num"
+                              style={{
+                                marginTop: 5,
+                                padding: "5px 8px",
+                                borderRadius: 8,
+                                background: "rgba(74, 222, 128, 0.08)",
+                                border: "1px solid rgba(74, 222, 128, 0.25)",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 6,
+                              }}
+                            >
+                              <span style={{ fontSize: 11 }}>
+                                Final: <b style={{ color: "#4ade80" }}>{fmtB(netProposed)}</b>
+                                {offTotal > 0 ? ` (−${fmtB(offDeduction)} off)` : ""}
+                                {advVal > 0 ? ` (−${fmtB(advVal)} adv)` : ""}
+                              </span>
+                              <button
+                                type="button"
+                                className="fp-btn-sm fp-btn-sec"
+                                style={{ fontSize: 10, padding: "2px 7px" }}
+                                onClick={() =>
+                                  setSalInputs((prev) => ({ ...prev, [member.id]: String(netProposed) }))
+                                }
+                              >
+                                Use
+                              </button>
+                            </div>
+                          )}
 
                           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                             <MathNumberInput
@@ -1417,6 +1557,50 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                               {armedKey === endKey ? "Sure?" : "End"}
                             </button>
                           </div>
+                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1, color: "#38bdf8" }}
+                              onClick={() => void handleAddDayOff(member, 0.5)}
+                            >
+                              + ½ Day Off
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1, color: "#38bdf8" }}
+                              onClick={() => void handleAddDayOff(member, 1)}
+                            >
+                              + 1 Day Off
+                            </button>
+                          </div>
+                          {offItems.length > 0 && (
+                            <div className="fp-chips" style={{ marginTop: 6, marginBottom: 0 }}>
+                              {offItems.map((it) => {
+                                const delOffKey = `v-del-off-${it.id}`;
+                                return (
+                                  <button
+                                    key={it.id}
+                                    type="button"
+                                    disabled={saving}
+                                    className={`fp-chip ${armedKey === delOffKey ? "active" : ""}`}
+                                    style={{ margin: 0, fontSize: 11, padding: "2px 8px" }}
+                                    onClick={() => {
+                                      if (!armKey(delOffKey)) return;
+                                      void handleDeleteDayOff(member.id, it.id);
+                                    }}
+                                  >
+                                    {armedKey === delOffKey
+                                      ? "Delete?"
+                                      : `${it.date.slice(5)} (${it.fraction === 0.5 ? "½d" : "1d"}) ✕`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })

@@ -41,8 +41,15 @@ interface SalaryPaymentItem {
   note?: string;
 }
 
+interface StaffDayOffItem {
+  id: string;
+  date: string;
+  fraction: 0.5 | 1;
+}
+
 type ExtendedSalaryEntry = SalaryEntry & {
   payments?: SalaryPaymentItem[];
+  daysOff?: StaffDayOffItem[];
 };
 
 type ExtendedStaffMember = StaffMember & {
@@ -70,6 +77,7 @@ interface PizzaMobilePayload {
   shopee: { gross: number; commission: number; net: number };
   salaries: ExtendedSalaryEntry[];
   staff: ExtendedStaffMember[];
+  baseSalaries?: Record<string, number>;
   historical?: HistoricalMeta | null;
   dailySummary: {
     daysCount: number;
@@ -243,6 +251,7 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
 
   // Staff & Salaries inline state (mirrors MiniApp.html 1:1)
   const [salInputs, setSalInputs] = useState<Record<string, string>>({});
+  const [baseSalInputs, setBaseSalInputs] = useState<Record<string, string>>({});
   const [endingStaffId, setEndingStaffId] = useState<string | null>(null);
   const [endingDate, setEndingDate] = useState(todayIso());
   const [newStaffName, setNewStaffName] = useState("");
@@ -355,7 +364,10 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
         });
         const json = (await res.json()) as PizzaMobilePayload & { error?: string };
         if (!res.ok) throw new Error(json.error || "Save failed.");
-        setData(json);
+        setData((prev) => ({
+          ...json,
+          baseSalaries: json.baseSalaries ?? prev?.baseSalaries,
+        }));
         onToast(true, json.sheetSynced ? `${okText} (Supabase + Sheet)` : okText);
         return true;
       } catch (err) {
@@ -538,6 +550,59 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
     if (ok) {
       setSalInputs((prev) => ({ ...prev, [member.id]: "" }));
     }
+  };
+
+  const handleAddDayOff = async (member: ExtendedStaffMember, fraction: 0.5 | 1) => {
+    const today = todayIso();
+    const date = today.startsWith(period) ? today : `${period}-01`;
+    await postAction(
+      {
+        action: "add-day-off",
+        staffId: member.id,
+        staffName: member.name,
+        date,
+        fraction,
+      },
+      `${fraction === 0.5 ? "½" : "1"} day off added for ${member.name}!`
+    );
+  };
+
+  useEffect(() => {
+    const map = data?.baseSalaries;
+    if (!map) return;
+    setBaseSalInputs(
+      Object.fromEntries(
+        Object.entries(map)
+          .filter(([, v]) => Number(v) > 0)
+          .map(([k, v]) => [k, String(v)])
+      )
+    );
+  }, [data?.baseSalaries]);
+
+  const handleSaveBaseSalary = async (member: ExtendedStaffMember, rawVal: string) => {
+    const parsed = evalMathExpr(rawVal);
+    const amount = parsed !== null && parsed > 0 ? round2(parsed) : 0;
+    const prev = Number(data?.baseSalaries?.[member.id] || 0);
+    if (amount === prev) return;
+    await postAction(
+      {
+        action: "set-staff-base-salary",
+        staffId: member.id,
+        amount,
+      },
+      `Base salary updated for ${member.name}!`
+    );
+  };
+
+  const handleDeleteDayOff = async (staffId: string, dayOffId: string) => {
+    await postAction(
+      {
+        action: "delete-day-off",
+        staffId,
+        dayOffId,
+      },
+      "Day off removed."
+    );
   };
 
   const handleAddStaff = async (e: React.FormEvent) => {
@@ -1056,6 +1121,24 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                   const salEntry = staffGroups.salMap.get(member.id);
                   const cur = Number(salEntry?.amount || 0);
                   const entries = salEntry?.payments || [];
+                  const offItems = Array.isArray(salEntry?.daysOff) ? salEntry.daysOff : [];
+                  const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
+                  const baseSal = round2(Number(data?.baseSalaries?.[member.id]) || 0);
+                  const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
+                  const netProposed = baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal)) : 0;
+                  let salVal = 0;
+                  let advVal = 0;
+                  if (entries.length > 0) {
+                    for (const p of entries) {
+                      const a = Number(p.amount) || 0;
+                      if (String(p.type || "").toLowerCase() === "advance") advVal += a;
+                      else salVal += a;
+                    }
+                  } else {
+                    salVal = cur;
+                  }
+                  salVal = round2(salVal);
+                  advVal = round2(advVal);
                   const startInfo = member.joinedDate || member.joinedPeriod || "";
                   const endInfo = member.exitedDate || member.exitedPeriod || "";
                   const isFormer = !member.active;
@@ -1076,6 +1159,79 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                           Total: {fmtB(cur)}
                         </strong>
                       </div>
+
+                      <div className="fp-sub fp-num" style={{ marginTop: 2 }}>
+                        Salary: <b style={{ color: "#4ade80" }}>{fmtB(salVal)}</b> · Advance:{" "}
+                        <b style={{ color: "#fbbf24" }}>{fmtB(advVal)}</b>
+                        {offTotal > 0 && (
+                          <>
+                            {" "}· Off: <b style={{ color: "#38bdf8" }}>{offTotal} d</b>
+                          </>
+                        )}
+                      </div>
+
+                      {!isFormer && (
+                        <>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+                            <span className="fp-sub" style={{ whiteSpace: "nowrap", fontSize: 11, fontWeight: 700 }}>
+                              Monthly (฿):
+                            </span>
+                            <MathNumberInput
+                              id={`p-base-${member.id}`}
+                              className="fp-input"
+                              placeholder="Monthly salary"
+                              value={baseSalInputs[member.id] ?? ""}
+                              onChangeText={(txt) =>
+                                setBaseSalInputs((prev) => ({ ...prev, [member.id]: txt }))
+                              }
+                              onCommitNumber={(n) => void handleSaveBaseSalary(member, n === null ? "" : String(n))}
+                              style={{ flex: 1, marginBottom: 0, padding: "5px 8px", fontSize: 12 }}
+                            />
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ fontSize: 11, padding: "5px 8px" }}
+                              onClick={() => void handleSaveBaseSalary(member, baseSalInputs[member.id] || "")}
+                            >
+                              Save
+                            </button>
+                          </div>
+
+                          {baseSal > 0 && (
+                            <div
+                              className="fp-sub fp-num"
+                              style={{
+                                marginTop: 5,
+                                padding: "5px 8px",
+                                borderRadius: 8,
+                                background: "rgba(74, 222, 128, 0.08)",
+                                border: "1px solid rgba(74, 222, 128, 0.25)",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 6,
+                              }}
+                            >
+                              <span style={{ fontSize: 11 }}>
+                                Final: <b style={{ color: "#4ade80" }}>{fmtB(netProposed)}</b>
+                                {offTotal > 0 ? ` (−${fmtB(offDeduction)} off)` : ""}
+                                {advVal > 0 ? ` (−${fmtB(advVal)} adv)` : ""}
+                              </span>
+                              <button
+                                type="button"
+                                className="fp-btn-sm fp-btn-sec"
+                                style={{ fontSize: 10, padding: "2px 7px" }}
+                                onClick={() =>
+                                  setSalInputs((prev) => ({ ...prev, [member.id]: String(netProposed) }))
+                                }
+                              >
+                                Use
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
 
                       {!isFormer && (
                         <>
@@ -1122,6 +1278,50 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                               End
                             </button>
                           </div>
+                          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1, color: "#38bdf8" }}
+                              onClick={() => void handleAddDayOff(member, 0.5)}
+                            >
+                              + ½ Day Off
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              className="fp-btn-sm fp-btn-sec"
+                              style={{ flex: 1, color: "#38bdf8" }}
+                              onClick={() => void handleAddDayOff(member, 1)}
+                            >
+                              + 1 Day Off
+                            </button>
+                          </div>
+                          {offItems.length > 0 && (
+                            <div className="fp-chips" style={{ marginTop: 6, marginBottom: 0 }}>
+                              {offItems.map((it) => {
+                                const delOffKey = `p-del-off-${it.id}`;
+                                return (
+                                  <button
+                                    key={it.id}
+                                    type="button"
+                                    disabled={saving}
+                                    className={`fp-chip ${armedKey === delOffKey ? "active" : ""}`}
+                                    style={{ margin: 0, fontSize: 11, padding: "2px 8px" }}
+                                    onClick={() => {
+                                      if (!armKey(delOffKey)) return;
+                                      void handleDeleteDayOff(member.id, it.id);
+                                    }}
+                                  >
+                                    {armedKey === delOffKey
+                                      ? "Delete?"
+                                      : `${it.date.slice(5)} (${it.fraction === 0.5 ? "½d" : "1d"}) ✕`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
 
                           {endingStaffId === member.id && (
                             <div className="fp-history-box" style={{ display: "flex", gap: 6, alignItems: "center" }}>

@@ -3,6 +3,16 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 👷 [28/12/2026 - ORE 21:31] · PAYROLL COMPLETO UNIFICATO (VILLAGE & PIZZA): `Salary`/`Advance`, `Giorni Off ½/1`, `Monthly` & `Final`
+- Uniformata la scheda **Staff / Salaries** tra **Flower Power Pizza** ([PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx) + [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts)) e **Flower Power Village** ([FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx) + [clientStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/clientStore.ts)):
+  1. Riga colorata `Salary` (verde) / `Advance` (giallo) / `Off` (azzurro) identica su entrambe le app.
+  2. Pulsanti rapidi **`+ ½ Day Off`** e **`+ 1 Day Off`** con chip rimovibili a doppio tocco (zero migrazioni SQL).
+  3. Campo editabile **`Monthly (฿)`** (persistito su Supabase) e proposta automatica dello stipendio definitivo **`Final = Monthly − (Monthly / 30 × Days Off) − Advances`** con pulsante **`Use`** per compilare `Amount` con un tocco.
+- Verifica: `npx tsc --noEmit` (**0 errori**), `api:check` (**OK**), `vite build` (**OK** in `9.26s`).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production) + CORE SYNC**.
+
+---
+
 ### ⚡ [28/12/2026 - ORE 21:21] · VELOCIZZAZIONE SALVATAGGI MOBILE FLOWER POWER PIZZA
 - Ottimizzato [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts): sui salvataggi (`POST` stipendi/anticipi, costi, chiusura giornaliera) rimosso il lento `pull_month` sincrono verso Google Apps Script (che resta attivo in `GET` all'apertura/refresh) ed eseguiti `push_month` verso Google Sheet e notifica Telegram in parallelo (`Promise.all`), riducendo i tempi di risposta di **2–4 secondi a clic** senza perdere sync né backup.
 - Verifica: `npm run api:check` (**OK**), `npx tsc --noEmit` (**0 errori**).
