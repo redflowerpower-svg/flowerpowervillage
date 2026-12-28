@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### ✅ [28/12/2026 - ORE 19:14] · ARCHIVIAZIONE AUTOMATICA & CONFERMA IMMEDIATA SU VILLAGE E PIZZA (WEBHOOK TELEGRAM)
+- Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) (unico handler condiviso tra Village e Pizza): alla condivisione della ricevuta, dopo il controllo antidoppione, il sistema **archivia subito** il costo su Supabase (e Google Sheet per Pizza) e risponde con **`✅ ARCHIVED`**, mantenendo i pulsanti rapidi per modifica live, spostamento (`🔀 Move`), `✅ Done` e `🗑️ Delete`.
+- Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🔁 [28/12/2026 - ORE 19:03] · RETRY AUTOMATICO `fetch failed` + TRACCIAMENTO STEP SU WEBHOOK RICEVUTE
 - Dopo lo screenshot `Receipt read error: fetch failed` (non proveniente da Gemini ma da reset di rete verso Telegram/download immagine su Vercel serverless), aggiunto `fetchWithRetry` (2 tentativi + timeout) su `tgCall` e `downloadTelegramFile` in [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) e tracciamento dello step esatto (`send_status`, `download_file`, `gemini_ocr`, `check_duplicate`, `save_draft`, `send_card`).
 - Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**).
