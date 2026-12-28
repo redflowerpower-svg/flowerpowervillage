@@ -759,6 +759,36 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
     };
   }, [data?.staff, data?.salaries]);
 
+  // Expected total end-of-month salaries (base Monthly - days off - mid-month pro-rata, NOT isolated advances)
+  const homeSalariesTotal = useMemo(() => {
+    const baseMap = data?.baseSalaries || {};
+    let totalExpected = 0;
+    let hasAnyBase = false;
+    for (const member of staffGroups.activeStaff) {
+      const baseSal = round2(Number(baseMap[member.id]) || 0);
+      if (baseSal <= 0) continue;
+      hasAnyBase = true;
+      const salEntry = staffGroups.salMap.get(member.id);
+      const offItems = Array.isArray(salEntry?.daysOff) ? salEntry.daysOff : [];
+      const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
+      const offDeduction = round2((baseSal / 30) * offTotal);
+      const joinDay =
+        member.joinedDate && member.joinedDate.startsWith(`${period}-`)
+          ? Number.parseInt(member.joinedDate.slice(8, 10), 10)
+          : 0;
+      const preJoinDays = joinDay > 1 ? Math.min(30, joinDay - 1) : 0;
+      const effectiveBase =
+        preJoinDays > 0 ? round2(Math.max(0, baseSal - (baseSal / 30) * preJoinDays)) : baseSal;
+      totalExpected = round2(totalExpected + Math.max(0, effectiveBase - offDeduction));
+    }
+    return hasAnyBase ? totalExpected : monthlyStats.totalSalary;
+  }, [data?.baseSalaries, staffGroups.activeStaff, staffGroups.salMap, period, monthlyStats.totalSalary]);
+
+  const homeNetProfit = useMemo(
+    () => round2(monthlyStats.totalIncomes - monthlyStats.totalCosts - homeSalariesTotal),
+    [monthlyStats.totalIncomes, monthlyStats.totalCosts, homeSalariesTotal]
+  );
+
   if (loading && !data) {
     return (
       <div className="fp-card" style={{ textAlign: "center", padding: 24 }}>
@@ -806,9 +836,9 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                 <div className="fp-sub">Net Profit</div>
                 <div
                   className="val"
-                  style={{ color: monthlyStats.gain >= 0 ? "#4ade80" : "#f87171" }}
+                  style={{ color: homeNetProfit >= 0 ? "#4ade80" : "#f87171" }}
                 >
-                  {fmtB(monthlyStats.gain)}
+                  {fmtB(homeNetProfit)}
                 </div>
               </div>
               <div className="fp-kpi">
@@ -817,7 +847,7 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
               </div>
               <div className="fp-kpi">
                 <div className="fp-sub">Total Salaries</div>
-                <div className="val">{fmtB(monthlyStats.totalSalary)}</div>
+                <div className="val">{fmtB(homeSalariesTotal)}</div>
               </div>
             </div>
           </div>
