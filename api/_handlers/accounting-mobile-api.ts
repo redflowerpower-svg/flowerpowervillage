@@ -542,7 +542,8 @@ function computeSumFromDailyBreakdown(
 async function saveMergedPizzaMonth(
   sb: ReturnType<typeof getSupabaseAdmin>,
   merged: ReturnType<typeof mergeMonth>,
-  existingRow: Record<string, any> | null
+  existingRow: Record<string, any> | null,
+  parallelTask?: Promise<unknown>
 ) {
   const { error } = await sb.from("acc_pizza_months").upsert(
     {
@@ -589,7 +590,7 @@ async function saveMergedPizzaMonth(
   }
 
   const historical = buildHistoricalPayload(existingRow, null, merged.notes);
-  const sheetSynced = await pushPizzaMonthToSheet({
+  const pushPromise = pushPizzaMonthToSheet({
     year: merged.year,
     month: merged.month,
     period: merged.period,
@@ -607,6 +608,11 @@ async function saveMergedPizzaMonth(
     notes: merged.notes,
   });
 
+  if (parallelTask) {
+    const [sheetSynced] = await Promise.all([pushPromise, parallelTask.catch(() => {})]);
+    return { sheetSynced };
+  }
+  const sheetSynced = await pushPromise;
   return { sheetSynced };
 }
 
@@ -679,7 +685,9 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         .select("*")
         .order("sort_order", { ascending: true })
         .order("id", { ascending: true }),
-      pullFreshPizzaMonthFromSheet(period),
+      req.method === "GET"
+        ? pullFreshPizzaMonthFromSheet(period)
+        : Promise.resolve({ month: null, staff: null, ok: false }),
     ]);
 
     const merged = mergeMonth(
@@ -1003,21 +1011,24 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         });
       }
 
-      const { sheetSynced } = await saveMergedPizzaMonth(sb, merged, localRow as any);
-
       const typeLabel = payType === "salary" ? "Salary (Month-end)" : "Advance";
-      await notifyAccountingTelegram(
-        "pizza",
-        [
-          `💵 <b>${typeLabel} Recorded</b>`,
-          `👤 Staff: <b>${escHtml(staffName || staffId)}</b>`,
-          `📅 Date: <b>${escHtml(date)}</b>`,
-          `💰 Amount: <b>${escHtml(fmtThb(amount))}</b>`,
-          note ? `📝 Note: ${escHtml(note)}` : "",
-          `👤 By: ${escHtml(actorName)}`,
-        ]
-          .filter(Boolean)
-          .join("\n")
+      const { sheetSynced } = await saveMergedPizzaMonth(
+        sb,
+        merged,
+        localRow as any,
+        notifyAccountingTelegram(
+          "pizza",
+          [
+            `💵 <b>${typeLabel} Recorded</b>`,
+            `👤 Staff: <b>${escHtml(staffName || staffId)}</b>`,
+            `📅 Date: <b>${escHtml(date)}</b>`,
+            `💰 Amount: <b>${escHtml(fmtThb(amount))}</b>`,
+            note ? `📝 Note: ${escHtml(note)}` : "",
+            `👤 By: ${escHtml(actorName)}`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        )
       );
 
       return res.status(200).json({
