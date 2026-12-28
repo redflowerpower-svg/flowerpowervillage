@@ -1121,11 +1121,6 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                   const salEntry = staffGroups.salMap.get(member.id);
                   const cur = Number(salEntry?.amount || 0);
                   const entries = salEntry?.payments || [];
-                  const offItems = Array.isArray(salEntry?.daysOff) ? salEntry.daysOff : [];
-                  const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
-                  const baseSal = round2(Number(data?.baseSalaries?.[member.id]) || 0);
-                  const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
-                  const netProposed = baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal)) : 0;
                   let salVal = 0;
                   let advVal = 0;
                   if (entries.length > 0) {
@@ -1139,6 +1134,11 @@ export function PizzaMobilePanel({ period, onChangePeriod, onToast }: Props) {
                   }
                   salVal = round2(salVal);
                   advVal = round2(advVal);
+                  const offItems = Array.isArray(salEntry?.daysOff) ? salEntry.daysOff : [];
+                  const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
+                  const baseSal = round2(Number(data?.baseSalaries?.[member.id]) || 0);
+                  const offDeduction = baseSal > 0 ? round2((baseSal / 30) * offTotal) : 0;
+                  const netProposed = baseSal > 0 ? round2(Math.max(0, baseSal - offDeduction - advVal)) : 0;
                   const startInfo = member.joinedDate || member.joinedPeriod || "";
                   const endInfo = member.exitedDate || member.exitedPeriod || "";
                   const isFormer = !member.active;
