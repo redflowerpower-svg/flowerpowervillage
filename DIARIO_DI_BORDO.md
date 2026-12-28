@@ -3,6 +3,14 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🚀 [28/12/2026 - ORE 22:19] · RIMOSSA SYNC LIVE GOOGLE APPS SCRIPT SU FLOWER POWER PIZZA (100% SUPABASE LIVE)
+- Disattivata la sincronizzazione continua verso Google Apps Script (`pull_month` / `push_month`) in [accounting-mobile-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-mobile-api.ts) e [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts); aggiornate etichette in [FpPizzaAccountingPage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpPizzaAccountingPage.tsx) (`Ranong · Supabase`).
+- **Flower Power Pizza** (app mobile + ricevute Telegram) ora è **100% Supabase-native** e istantanea esattamente come **Flower Power Village** (`~0,2s` a clic). Zero dati eliminati su Supabase (`acc_pizza_months`, `acc_pizza_staff`).
+- Verifica: `npx tsc --noEmit` (**0 errori**), `api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `vite build` (**OK** in `8.93s`).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 📐 [28/12/2026 - ORE 21:47] · SCHEDE STAFF COMPATTE SU VILLAGE & PIZZA (`Mo:` a destra + 1 riga pulsanti)
 - Compattata la scheda di ogni dipendente in modo identico su [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx) e [PizzaMobilePanel.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/PizzaMobilePanel.tsx):
   - Casella **`Mo:`** spostata compatta sulla destra accanto a `Sal / Adv / Off`, con auto-salvataggio su blur/Invio grazie all'aggiornamento di [MathNumberInput.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/mobile/MathNumberInput.tsx).

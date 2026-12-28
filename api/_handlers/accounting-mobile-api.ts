@@ -590,30 +590,13 @@ async function saveMergedPizzaMonth(
   }
 
   const historical = buildHistoricalPayload(existingRow, null, merged.notes);
-  const pushPromise = pushPizzaMonthToSheet({
-    year: merged.year,
-    month: merged.month,
-    period: merged.period,
-    costs: merged.costs,
-    dailyHotSpring: merged.dailyHotSpring,
-    dailyBreakdown: merged.dailyBreakdown,
-    lineman: merged.lineman,
-    shopee: merged.shopee,
-    salaries: merged.salaries,
-    salaryPayments: flatSalaryPayments,
-    isSeededHistorical: historical.isSeededHistorical,
-    historicalWalkingStreetTotal: historical.historicalWalkingStreetTotal,
-    historicalSalaryTotal: historical.historicalSalaryTotal,
-    historicalCostsByMethod: existingRow?.historical_costs_by_method || undefined,
-    notes: merged.notes,
-  });
+  void flatSalaryPayments;
+  void historical;
 
   if (parallelTask) {
-    const [sheetSynced] = await Promise.all([pushPromise, parallelTask.catch(() => {})]);
-    return { sheetSynced };
+    await parallelTask.catch(() => {});
   }
-  const sheetSynced = await pushPromise;
-  return { sheetSynced };
+  return { sheetSynced: false };
 }
 
 export async function handleAccountingMobileApi(req: VercelRequest, res: VercelResponse) {
@@ -678,7 +661,7 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
       req.method === "GET" ? req.query?.period : body.period
     );
 
-    const [{ data: localRow }, { data: staffRows }, { data: baseSalRow }, sheetPull] = await Promise.all([
+    const [{ data: localRow }, { data: staffRows }, { data: baseSalRow }] = await Promise.all([
       sb.from("acc_pizza_months").select("*").eq("period", period).maybeSingle(),
       sb
         .from("acc_pizza_staff")
@@ -690,10 +673,8 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         .select("payload")
         .eq("id", "pizza_staff_base_salaries")
         .maybeSingle(),
-      req.method === "GET"
-        ? pullFreshPizzaMonthFromSheet(period)
-        : Promise.resolve({ month: null, staff: null, ok: false }),
     ]);
+    const sheetPull = { month: null as RemotePizzaMonth | null, staff: null as Array<Record<string, unknown>> | null, ok: false };
     const baseSalaries: Record<string, number> =
       baseSalRow?.payload && typeof baseSalRow.payload === "object"
         ? (baseSalRow.payload as Record<string, number>)

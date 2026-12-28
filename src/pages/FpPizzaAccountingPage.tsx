@@ -44,7 +44,7 @@ function FpPizzaAccountingInner({ onLogout }: { onLogout: () => Promise<void> })
             />
             <div style={{ minWidth: 0 }}>
               <h1 className="fp-acc-title">FP Pizza Accounting</h1>
-              <div className="fp-acc-header-sub">Ranong · Supabase + Sheet</div>
+              <div className="fp-acc-header-sub">Ranong · Supabase</div>
             </div>
           </div>
 
