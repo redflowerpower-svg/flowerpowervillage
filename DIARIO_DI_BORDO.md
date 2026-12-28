@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🍽️ [28/12/2026 - ORE 20:11] · DEFAULT AUTOMATICO `OUT COST REST.` SU TELEGRAM VILLAGE (5 FORNITORI)
+- Aggiunta `matchVillageRestOutCost` in [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts): le ricevute Village contenenti `CP AXTRA`/`CPASTRA`/`Makro`/`แม็คโคร`, `Zaino`, `Aouyporn Boon`, `Thai Orga` o `David` vengono archiviate di default in **`acc_village_daily.restaurant.outCosts`** con il pulsante verde già su **`OUT COST REST.`** (sempre reversibile su `ORDINARY` con un tocco).
+- Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🏷️ [28/12/2026 - ORE 20:03] · ASSOCIAZIONE AUTOMATICA CATEGORIE EXCEL (TELEGRAM + APP VILLAGE)
 - Aggiornati [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) e [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx): associazione immediata per `WATER` (`Public Water`/TH), `ACCOUNT` (`Accounting`/`Tax`/`VAT`/`SSO`/`DBD`/TH), `DIESEL`, `ENERGY-JV` (`Energy Jungle Villa`/`JV`), `ENERGY-FP` (`PJ Power`/TH/`PEA`), `TRSFR-OUT-WEE` e `TRSFR-OUT-SPA`. Funziona anche al salvataggio della descrizione manuale (`✏️ Description`).
 - Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
