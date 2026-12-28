@@ -490,6 +490,27 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   const activeStaff = useMemo(() => staffList.filter((s) => s.active), [staffList]);
   const inactiveStaff = useMemo(() => staffList.filter((s) => !s.active), [staffList]);
 
+  // Expected total end-of-month salaries (base Monthly - days off, NOT isolated advances)
+  const homeSalariesTotal = useMemo(() => {
+    let totalExpected = 0;
+    let hasAnyBase = false;
+    for (const member of activeStaff) {
+      const baseSal = round2(Number(baseSalaries[member.id]) || 0);
+      if (baseSal <= 0) continue;
+      hasAnyBase = true;
+      const offItems = Array.isArray(daysOffMap[member.id]) ? daysOffMap[member.id] : [];
+      const offTotal = round2(offItems.reduce((acc, x) => acc + (Number(x.fraction) || 0), 0));
+      const offDeduction = round2((baseSal / 30) * offTotal);
+      totalExpected = round2(totalExpected + Math.max(0, baseSal - offDeduction));
+    }
+    return hasAnyBase ? totalExpected : salarySplitTotals.grandTotal;
+  }, [activeStaff, baseSalaries, daysOffMap, salarySplitTotals.grandTotal]);
+
+  const homeNetProfit = useMemo(
+    () => round2(totalIncomesMonth - totalCostsMonth - homeSalariesTotal),
+    [totalIncomesMonth, totalCostsMonth, homeSalariesTotal]
+  );
+
   const handleToggleModule = async (key: keyof VillageEnabledModules) => {
     const nextConfig: VillageSeasonConfig = {
       ...config,
@@ -997,13 +1018,10 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       <div
                         className="val"
                         style={{
-                          color:
-                            totalIncomesMonth - totalCostsMonth - salarySplitTotals.grandTotal >= 0
-                              ? "#4ade80"
-                              : "#f87171",
+                          color: homeNetProfit >= 0 ? "#4ade80" : "#f87171",
                         }}
                       >
-                        {fmtB(totalIncomesMonth - totalCostsMonth - salarySplitTotals.grandTotal)}
+                        {fmtB(homeNetProfit)}
                       </div>
                     </div>
                     <div className="fp-kpi">
@@ -1012,7 +1030,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     </div>
                     <div className="fp-kpi">
                       <div className="fp-sub">Total Salaries</div>
-                      <div className="val">{fmtB(salarySplitTotals.grandTotal)}</div>
+                      <div className="val">{fmtB(homeSalariesTotal)}</div>
                     </div>
                   </div>
                 </div>
