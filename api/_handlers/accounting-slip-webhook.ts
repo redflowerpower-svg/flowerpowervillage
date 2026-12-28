@@ -117,6 +117,7 @@ interface SlipDraft {
   villageCode: VillageCode;
   villageTarget?: "cost" | "rest_out_cost";
   villageDescription: string;
+  isElectricity?: boolean;
   appliedRestOutCostAmount?: number;
   pizzaMethod: PizzaMethod;
   pizzaDescription: string;
@@ -220,8 +221,8 @@ export function classifyVillageSlip(
   }
 
   // 3. Domain keywords
-  if (combinedUpper.includes("PJ POWER") || combinedUpper.includes("P.J. POWER")) {
-    return { code: "ENERGY-FP", description: "PJ Power", matchedRule: "Keyword: PJ POWER" };
+  if (/P\.?\s*J\.?\s*POWER|พีเจ\s*เพาเวอร์/i.test(combinedUpper)) {
+    return { code: "ENERGY-FP", description: "Energy (select meter)", matchedRule: "Electricity: PJ Power" };
   }
   if (combinedUpper.includes("WEE") || combinedUpper.includes("JUNGLE VILLA")) {
     return {
@@ -686,14 +687,19 @@ async function editDraftCardSafe(
 function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record<string, unknown> } {
   const isVillage = draft.branch === "village";
   const isRestOut = isVillage && draft.villageTarget === "rest_out_cost";
+  const isElec = isVillage && Boolean(draft.isElectricity) && !isRestOut;
   const header = draft.archived
     ? isVillage
       ? isRestOut
         ? "✅ <b>ARCHIVED — OUT COST RESTAURANT</b>"
+        : isElec
+        ? "⚡ <b>ARCHIVED — ELECTRICITY (PJ POWER)</b>"
         : "✅ <b>ARCHIVED — FLOWER POWER VILLAGE</b>"
       : `✅ <b>ARCHIVED — FLOWER POWER PIZZA</b>${draft.sheetSynced ? " <i>(Supabase + Sheet)</i>" : " <i>(Supabase)</i>"}`
     : isVillage
-    ? "🏝️ <b>NEW EXPENSE — FLOWER POWER VILLAGE</b>"
+    ? isElec
+      ? "⚡ <b>ELECTRICITY (PJ POWER) — SELECT METER</b>"
+      : "🏝️ <b>NEW EXPENSE — FLOWER POWER VILLAGE</b>"
     : "🍕 <b>NEW EXPENSE — FLOWER POWER PIZZA</b>";
 
   const lines = [
@@ -704,6 +710,8 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
     isVillage
       ? isRestOut
         ? `🏷️ Code: <b>Out Cost Restaurant</b> <i>(added to daily closing)</i>`
+        : isElec
+        ? `🏷️ Code: <b>${escHtml(draft.villageCode)}</b> <i>(Electricity)</i>`
         : `🏷️ Code: <b>ORDINARY</b>`
       : `💳 Method: <b>${escHtml(draft.pizzaMethod)}</b>`,
     `📝 Description: <b>${escHtml(isVillage ? draft.villageDescription : draft.pizzaDescription)}</b>`,
@@ -724,12 +732,28 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
   const rows: InlineBtn[][] = [];
 
   if (isVillage) {
-    // Section 1: ONLY 2 options for Village slips (ORDINARY vs Out Cost Restaurant)
-    rows.push(sectionHeaderRow("1. DESCRIPTION / CODE"));
-    rows.push([
-      choiceBtn("ORDINARY", !isRestOut, `sl:vc:${id}:ORDINARY`),
-      choiceBtn("OUT COST REST.", isRestOut, `sl:vc:${id}:REST_OUT`),
-    ]);
+    if (draft.isElectricity) {
+      rows.push(sectionHeaderRow("1. SELECT ELECTRICITY METER"));
+      rows.push([
+        choiceBtn("Flower Power", !isRestOut && draft.villageDescription === "Energy Flower Power", `sl:em:${id}:FP`),
+        choiceBtn("Sauna", !isRestOut && draft.villageDescription === "Energy Sauna", `sl:em:${id}:SAUNA`),
+      ]);
+      rows.push([
+        choiceBtn("Jungle Villa", !isRestOut && draft.villageDescription === "Energy Jungle Villa", `sl:em:${id}:JV`),
+        choiceBtn("GuestHouse", !isRestOut && draft.villageDescription === "Energy GuestHouse", `sl:em:${id}:GH`),
+      ]);
+      rows.push([
+        choiceBtn("ORDINARY", !isRestOut && draft.villageCode === "ORDINARY", `sl:vc:${id}:ORDINARY`),
+        choiceBtn("OUT COST REST.", isRestOut, `sl:vc:${id}:REST_OUT`),
+      ]);
+    } else {
+      // Section 1: ONLY 2 options for regular Village slips (ORDINARY vs Out Cost Restaurant)
+      rows.push(sectionHeaderRow("1. DESCRIPTION / CODE"));
+      rows.push([
+        choiceBtn("ORDINARY", !isRestOut, `sl:vc:${id}:ORDINARY`),
+        choiceBtn("OUT COST REST.", isRestOut, `sl:vc:${id}:REST_OUT`),
+      ]);
+    }
   } else {
     // Section 1: Quick Descriptions (ALL 15 real items from Accounting Pizza Mini App)
     rows.push(sectionHeaderRow("1. DESCRIPTION"));
@@ -1261,6 +1285,35 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         return res.status(200).json({ ok: true });
       }
 
+      if (action === "em") {
+        const meterMap: Record<string, { code: VillageCode; desc: string; label: string }> = {
+          FP: { code: "ENERGY-FP", desc: "Energy Flower Power", label: "Flower Power" },
+          SAUNA: { code: "ENERGY-FP", desc: "Energy Sauna", label: "Sauna" },
+          JV: { code: "ENERGY-JV", desc: "Energy Jungle Villa", label: "Jungle Villa (WEE)" },
+          GH: { code: "ENERGY-FP", desc: "Energy GuestHouse", label: "GuestHouse" },
+        };
+        const chosen = meterMap[value];
+        if (chosen) {
+          draft.villageTarget = "cost";
+          draft.villageCode = chosen.code;
+          draft.villageDescription = chosen.desc;
+          draft.isElectricity = true;
+          draft.matchedRule = `Electricity meter: ${chosen.label}`;
+          if (draft.archived && draft.branch === "village") {
+            await removeVillageRestaurantOutCost(sb, draft);
+            await commitVillageSlip(sb, draft);
+          }
+          await saveDraft(sb, draft);
+          const card = renderDraftCard(draft);
+          await tgCall(cfg.botToken, "answerCallbackQuery", {
+            callback_query_id: cbId,
+            text: `Meter: ${chosen.label}`,
+          });
+          await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
+        }
+        return res.status(200).json({ ok: true });
+      }
+
       if (action === "vc" && (value === "ORDINARY" || value === "REST_OUT")) {
         if (value === "REST_OUT") {
           draft.villageTarget = "rest_out_cost";
@@ -1379,7 +1432,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           await tgCall(cfg.botToken, "editMessageText", {
             chat_id: draft.chatId,
             message_id: draft.messageId,
-            text: `✅ <b>Archived in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ORDINARY — ${escHtml(draft.villageDescription)}`,
+            text: `✅ <b>Archived in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
             parse_mode: "HTML",
           });
           return res.status(200).json({ ok: true });
@@ -1596,6 +1649,11 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
     const vClass = classifyVillageSlip(parsed, caption, suppliers);
     const pClass = classifyPizzaSlip(parsed, caption);
+    const isPjPower =
+      vClass.code === "ENERGY-FP" &&
+      /P\.?\s*J\.?\s*POWER|พีเจ\s*เพาเวอร์/i.test(
+        `${caption} ${parsed.recipientName} ${parsed.memo} ${parsed.suggestedDescription}`
+      );
 
     const draftId = crypto.randomBytes(5).toString("hex");
     const draft: SlipDraft = {
@@ -1613,13 +1671,14 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       referenceId: parsed.referenceId,
       memo: parsed.memo,
       caption,
-      villageCode: "ORDINARY",
+      villageCode: isPjPower ? "ENERGY-FP" : "ORDINARY",
       villageTarget: "cost",
-      villageDescription: vClass.description,
+      villageDescription: isPjPower ? "Energy (select meter)" : vClass.description,
+      isElectricity: isPjPower,
       appliedRestOutCostAmount: 0,
       pizzaMethod: pClass.method,
       pizzaDescription: pClass.description,
-      matchedRule: branch === "village" ? "Default: ORDINARY" : pClass.matchedRule,
+      matchedRule: branch === "village" ? (isPjPower ? "Electricity: PJ Power (select meter)" : "Default: ORDINARY") : pClass.matchedRule,
       duplicateWarning: "",
       createdAt: new Date().toISOString(),
     };

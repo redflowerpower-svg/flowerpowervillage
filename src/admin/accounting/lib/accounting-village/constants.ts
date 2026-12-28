@@ -191,7 +191,7 @@ export const DEFAULT_COST_SHORTCUTS: CostShortcut[] = [
   { code: "ENERGY-FP", description: "Energy Flower Power", defaultAmount: 19988 },
   { code: "ENERGY-FP", description: "Energy Sauna", defaultAmount: 9993.8 },
   { code: "ENERGY-JV", description: "Energy Jungle Villa", defaultAmount: 9993.8 },
-  { code: "ENERGY-FP", description: "Energy Lodges", defaultAmount: 9993.8 },
+  { code: "ENERGY-FP", description: "Energy GuestHouse", defaultAmount: 9993.8 },
   { code: "WATER", description: "Public Water" },
 ];
 
