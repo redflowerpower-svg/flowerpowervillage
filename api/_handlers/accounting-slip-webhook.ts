@@ -115,7 +115,9 @@ interface SlipDraft {
   memo: string;
   caption: string;
   villageCode: VillageCode;
+  villageTarget?: "cost" | "rest_out_cost";
   villageDescription: string;
+  appliedRestOutCostAmount?: number;
   pizzaMethod: PizzaMethod;
   pizzaDescription: string;
   matchedRule: string;
@@ -536,6 +538,28 @@ async function checkDuplicateDetailed(
       };
     }
 
+    const { data: dRowsData } = await sb
+      .from("acc_village_daily")
+      .select("entry_date, notes, restaurant")
+      .eq("period", period);
+    const dRows = Array.isArray(dRowsData) ? dRowsData : [];
+    const safeRef = refClean.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16);
+    const dExact = dRows.find(
+      (r) =>
+        String(r.notes || "").includes(refClean) ||
+        (safeRef && String(r.notes || "").includes(`Slip:${safeRef}`))
+    );
+    if (dExact) {
+      return {
+        kind: "exact",
+        warning: `⛔ DUPLICATE RECEIPT: same reference already saved in Village Out Cost Restaurant (${String(dExact.entry_date).slice(0, 10)}).`,
+        existingBranch: "village",
+        existingDate: String(dExact.entry_date).slice(0, 10),
+        existingDesc: "Out Cost Restaurant",
+        existingAmount: draft.amountThb,
+      };
+    }
+
     const pExact = pCosts.find(
       (c) =>
         String(c.note || "").includes(refClean) ||
@@ -654,9 +678,12 @@ async function editDraftCardSafe(
 
 function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record<string, unknown> } {
   const isVillage = draft.branch === "village";
+  const isRestOut = isVillage && draft.villageTarget === "rest_out_cost";
   const header = draft.archived
     ? isVillage
-      ? "✅ <b>ARCHIVED — FLOWER POWER VILLAGE</b>"
+      ? isRestOut
+        ? "✅ <b>ARCHIVED — OUT COST RESTAURANT</b>"
+        : "✅ <b>ARCHIVED — FLOWER POWER VILLAGE</b>"
       : `✅ <b>ARCHIVED — FLOWER POWER PIZZA</b>${draft.sheetSynced ? " <i>(Supabase + Sheet)</i>" : " <i>(Supabase)</i>"}`
     : isVillage
     ? "🏝️ <b>NEW EXPENSE — FLOWER POWER VILLAGE</b>"
@@ -668,7 +695,9 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
     `📅 Date: <b>${escHtml(draft.dateIso)}</b>`,
     `💰 Amount: <b>${escHtml(fmtThb(draft.amountThb))}</b>`,
     isVillage
-      ? `🏷️ Code: <b>${escHtml(draft.villageCode)}</b>`
+      ? isRestOut
+        ? `🏷️ Code: <b>Out Cost Restaurant</b> <i>(added to daily closing)</i>`
+        : `🏷️ Code: <b>ORDINARY</b>`
       : `💳 Method: <b>${escHtml(draft.pizzaMethod)}</b>`,
     `📝 Description: <b>${escHtml(isVillage ? draft.villageDescription : draft.pizzaDescription)}</b>`,
   ];
@@ -688,19 +717,11 @@ function renderDraftCard(draft: SlipDraft): { text: string; reply_markup: Record
   const rows: InlineBtn[][] = [];
 
   if (isVillage) {
-    // Section 1: Category / Code
+    // Section 1: ONLY 2 options for Village slips (ORDINARY vs Out Cost Restaurant)
     rows.push(sectionHeaderRow("1. DESCRIPTION / CODE"));
     rows.push([
-      choiceBtn("ORDINARY", draft.villageCode === "ORDINARY", `sl:vc:${id}:ORDINARY`),
-      choiceBtn("MAINT-FP", draft.villageCode === "MAINT-FP", `sl:vc:${id}:MAINT-FP`),
-      choiceBtn("DEV-FP", draft.villageCode === "DEV-FP", `sl:vc:${id}:DEV-FP`),
-      choiceBtn("ENERGY", draft.villageCode === "ENERGY-FP", `sl:vc:${id}:ENERGY-FP`),
-    ]);
-    rows.push([
-      choiceBtn("JV", draft.villageCode === "COSTS-JV", `sl:vc:${id}:COSTS-JV`),
-      choiceBtn("SPA", draft.villageCode === "COSTS-SPA", `sl:vc:${id}:COSTS-SPA`),
-      choiceBtn("WEE OUT", draft.villageCode === "TRSFR-OUT-WEE", `sl:vc:${id}:TRSFR-OUT-WEE`),
-      choiceBtn("SPA OUT", draft.villageCode === "TRSFR-OUT-SPA", `sl:vc:${id}:TRSFR-OUT-SPA`),
+      choiceBtn("ORDINARY", !isRestOut, `sl:vc:${id}:ORDINARY`),
+      choiceBtn("OUT COST REST.", isRestOut, `sl:vc:${id}:REST_OUT`),
     ]);
   } else {
     // Section 1: Quick Descriptions (ALL 15 real items from Accounting Pizza Mini App)
@@ -820,6 +841,99 @@ async function commitVillageSlip(sb: ReturnType<typeof getSupabase>, draft: Slip
 
 async function removeVillageSlip(sb: ReturnType<typeof getSupabase>, draft: SlipDraft) {
   await sb.from("acc_village_costs").delete().eq("id", getVillageSlipId(draft));
+}
+
+function getSlipShortRef(draft: SlipDraft): string {
+  return draft.referenceId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-16) || draft.id;
+}
+
+async function addVillageRestaurantOutCost(
+  sb: ReturnType<typeof getSupabase>,
+  draft: SlipDraft
+): Promise<number> {
+  // Idempotent: if already applied for this draft, do not double-add
+  if (draft.appliedRestOutCostAmount && draft.appliedRestOutCostAmount > 0) {
+    return draft.appliedRestOutCostAmount;
+  }
+
+  const refTag = `[Slip:${getSlipShortRef(draft)}]`;
+  const { data: existing } = await sb
+    .from("acc_village_daily")
+    .select("*")
+    .eq("entry_date", draft.dateIso)
+    .maybeSingle();
+
+  const existingRow = (existing as Record<string, any>) || null;
+  const existingRest = (existingRow?.restaurant as Record<string, any>) || {};
+  const existingNotes = String(existingRow?.notes || "");
+  if (existingNotes.includes(refTag)) {
+    draft.appliedRestOutCostAmount = draft.amountThb;
+    return Number(existingRest.outCosts || 0);
+  }
+
+  const prevOutCosts = Number(existingRest.outCosts || 0);
+  const nextOutCosts = round2(prevOutCosts + draft.amountThb);
+  const nextRest = { ...existingRest, outCosts: nextOutCosts };
+  const noteAddition = `${refTag} Out Cost ${fmtThb(draft.amountThb)}${draft.recipientName ? ` (${draft.recipientName})` : ""}`;
+  const nextNotes = existingNotes ? `${existingNotes}\n${noteAddition}` : noteAddition;
+
+  const { error } = await sb.from("acc_village_daily").upsert(
+    {
+      entry_date: draft.dateIso,
+      season: getSeasonForDate(draft.dateIso),
+      period: draft.dateIso.slice(0, 7),
+      restaurant: nextRest,
+      extra: existingRow?.extra || {},
+      activities: existingRow?.activities || {},
+      market: existingRow?.market || {},
+      notes: nextNotes,
+      source: existingRow?.source || "telegram_slip",
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "entry_date" }
+  );
+  if (error) throw new Error(error.message);
+
+  draft.appliedRestOutCostAmount = draft.amountThb;
+  return nextOutCosts;
+}
+
+async function removeVillageRestaurantOutCost(
+  sb: ReturnType<typeof getSupabase>,
+  draft: SlipDraft
+) {
+  const refTag = `[Slip:${getSlipShortRef(draft)}]`;
+  const { data: existing } = await sb
+    .from("acc_village_daily")
+    .select("*")
+    .eq("entry_date", draft.dateIso)
+    .maybeSingle();
+  const existingRow = (existing as Record<string, any>) || null;
+  if (!existingRow) {
+    draft.appliedRestOutCostAmount = 0;
+    return;
+  }
+
+  const existingRest = (existingRow.restaurant as Record<string, any>) || {};
+  const subtractAmt = Number(draft.appliedRestOutCostAmount || 0);
+  const nextOutCosts = round2(Math.max(0, Number(existingRest.outCosts || 0) - subtractAmt));
+  const nextRest = { ...existingRest, outCosts: nextOutCosts };
+  const nextNotes = String(existingRow.notes || "")
+    .split(/\r?\n/)
+    .filter((line) => !line.includes(refTag))
+    .join("\n")
+    .trim();
+
+  await sb
+    .from("acc_village_daily")
+    .update({
+      restaurant: nextRest,
+      notes: nextNotes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("entry_date", draft.dateIso);
+
+  draft.appliedRestOutCostAmount = 0;
 }
 
 async function removePizzaSlipWithSheetSync(
@@ -1061,7 +1175,11 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       if (action === "no") {
         if (draft.archived) {
           if (draft.branch === "village") {
-            await removeVillageSlip(sb, draft);
+            if (draft.villageTarget === "rest_out_cost") {
+              await removeVillageRestaurantOutCost(sb, draft);
+            } else {
+              await removeVillageSlip(sb, draft);
+            }
           } else {
             await removePizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
           }
@@ -1087,12 +1205,20 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         draft.branch = oldBranch === "village" ? "pizza" : "village";
         if (draft.archived) {
           if (oldBranch === "village") {
-            await removeVillageSlip(sb, draft);
+            if (draft.villageTarget === "rest_out_cost") {
+              await removeVillageRestaurantOutCost(sb, draft);
+            } else {
+              await removeVillageSlip(sb, draft);
+            }
             const { sheetSynced } = await commitPizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
             draft.sheetSynced = sheetSynced;
           } else {
             await removePizzaSlipWithSheetSync(sb, draft, cfg.sheetUrl, cfg.sheetSecret);
-            await commitVillageSlip(sb, draft);
+            if (draft.villageTarget === "rest_out_cost") {
+              await addVillageRestaurantOutCost(sb, draft);
+            } else {
+              await commitVillageSlip(sb, draft);
+            }
             draft.sheetSynced = undefined;
           }
         }
@@ -1107,17 +1233,37 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
         return res.status(200).json({ ok: true });
       }
 
-      if (action === "vc" && (VILLAGE_CODES as readonly string[]).includes(value)) {
-        draft.villageCode = value as VillageCode;
-        draft.matchedRule = `Selected code: ${value}`;
+      if (action === "vc" && (value === "ORDINARY" || value === "REST_OUT")) {
+        if (value === "REST_OUT") {
+          draft.villageTarget = "rest_out_cost";
+          draft.matchedRule = "Selected: Out Cost Restaurant";
+          if (draft.archived && draft.branch === "village") {
+            await removeVillageSlip(sb, draft);
+            await addVillageRestaurantOutCost(sb, draft);
+          }
+          await saveDraft(sb, draft);
+          const card = renderDraftCard(draft);
+          await tgCall(cfg.botToken, "answerCallbackQuery", {
+            callback_query_id: cbId,
+            text: "Moved to Restaurant Out Costs!",
+          });
+          await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
+          return res.status(200).json({ ok: true });
+        }
+
+        // ORDINARY
+        draft.villageTarget = "cost";
+        draft.villageCode = "ORDINARY";
+        draft.matchedRule = "Selected: ORDINARY";
         if (draft.archived && draft.branch === "village") {
+          await removeVillageRestaurantOutCost(sb, draft);
           await commitVillageSlip(sb, draft);
         }
         await saveDraft(sb, draft);
         const card = renderDraftCard(draft);
         await tgCall(cfg.botToken, "answerCallbackQuery", {
           callback_query_id: cbId,
-          text: `Code: ${value}`,
+          text: "Saved as ORDINARY cost!",
         });
         await editDraftCardSafe(cfg.botToken, draft.chatId, draft.messageId, draft, card);
         return res.status(200).json({ ok: true });
@@ -1180,8 +1326,23 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
       if (action === "ok") {
         if (draft.branch === "village") {
-          await commitVillageSlip(sb, draft);
+          if (draft.villageTarget === "rest_out_cost") {
+            await addVillageRestaurantOutCost(sb, draft);
+            await deleteDraft(sb, draftId);
+            await tgCall(cfg.botToken, "answerCallbackQuery", {
+              callback_query_id: cbId,
+              text: "Confirmed in Restaurant Out Costs!",
+            });
+            await tgCall(cfg.botToken, "editMessageText", {
+              chat_id: draft.chatId,
+              message_id: draft.messageId,
+              text: `✅ <b>Archived in Restaurant Out Costs</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🧾 Out Cost Restaurant — ${escHtml(draft.villageDescription)}`,
+              parse_mode: "HTML",
+            });
+            return res.status(200).json({ ok: true });
+          }
 
+          await commitVillageSlip(sb, draft);
           await deleteDraft(sb, draftId);
           await tgCall(cfg.botToken, "answerCallbackQuery", {
             callback_query_id: cbId,
@@ -1190,7 +1351,7 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
           await tgCall(cfg.botToken, "editMessageText", {
             chat_id: draft.chatId,
             message_id: draft.messageId,
-            text: `✅ <b>Archived in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ${escHtml(draft.villageCode)} — ${escHtml(draft.villageDescription)}`,
+            text: `✅ <b>Archived in Accounting Village</b>\n📅 ${escHtml(draft.dateIso)} · <b>${escHtml(fmtThb(draft.amountThb))}</b>\n🏷️ ORDINARY — ${escHtml(draft.villageDescription)}`,
             parse_mode: "HTML",
           });
           return res.status(200).json({ ok: true });
@@ -1365,11 +1526,13 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       referenceId: parsed.referenceId,
       memo: parsed.memo,
       caption,
-      villageCode: vClass.code,
+      villageCode: "ORDINARY",
+      villageTarget: "cost",
       villageDescription: vClass.description,
+      appliedRestOutCostAmount: 0,
       pizzaMethod: pClass.method,
       pizzaDescription: pClass.description,
-      matchedRule: branch === "village" ? vClass.matchedRule : pClass.matchedRule,
+      matchedRule: branch === "village" ? "Default: ORDINARY" : pClass.matchedRule,
       duplicateWarning: "",
       createdAt: new Date().toISOString(),
     };
