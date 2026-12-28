@@ -993,8 +993,26 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                       <div className="val">{fmtB(totalIncomesMonth)}</div>
                     </div>
                     <div className="fp-kpi">
+                      <div className="fp-sub">Net Profit</div>
+                      <div
+                        className="val"
+                        style={{
+                          color:
+                            totalIncomesMonth - totalCostsMonth - salarySplitTotals.grandTotal >= 0
+                              ? "#4ade80"
+                              : "#f87171",
+                        }}
+                      >
+                        {fmtB(totalIncomesMonth - totalCostsMonth - salarySplitTotals.grandTotal)}
+                      </div>
+                    </div>
+                    <div className="fp-kpi">
                       <div className="fp-sub">Total Costs</div>
                       <div className="val">{fmtB(totalCostsMonth)}</div>
+                    </div>
+                    <div className="fp-kpi">
+                      <div className="fp-sub">Total Salaries</div>
+                      <div className="val">{fmtB(salarySplitTotals.grandTotal)}</div>
                     </div>
                   </div>
                 </div>
