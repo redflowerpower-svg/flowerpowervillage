@@ -126,12 +126,15 @@ export function MathNumberInput({
 
   const commit = () => {
     setFocused(false);
-    if (!hasMathOperator(value)) return;
     const evaluated = evalMathExpr(value);
-    if (evaluated !== null) {
+    if (hasMathOperator(value) && evaluated !== null) {
       const textVal = String(evaluated);
       onChangeText(textVal);
       onCommitNumber?.(evaluated);
+      return;
+    }
+    if (onCommitNumber) {
+      onCommitNumber(value.trim() === "" ? null : evaluated);
     }
   };
 
