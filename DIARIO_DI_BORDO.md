@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🧾 [28/12/2026 - ORE 19:22] · RICEVUTE VILLAGE: SOLO `ORDINARY` E `OUT COST REST.` (SOMMATO IN `acc_village_daily`)
+- Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts): nel topic **Flower Power Village** lasciate solo 2 opzioni (`ORDINARY` e `OUT COST REST.`). Selezionando `OUT COST REST.`, l'importo viene rimosso da `acc_village_costs` e sommato in modo idempotente a `acc_village_daily.restaurant.outCosts` della data della ricevuta (con traccia `[Slip:...]` nelle note e controllo antidoppione). `Delete` e `Move to Pizza` stornano automaticamente l'importo.
+- Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### ✅ [28/12/2026 - ORE 19:14] · ARCHIVIAZIONE AUTOMATICA & CONFERMA IMMEDIATA SU VILLAGE E PIZZA (WEBHOOK TELEGRAM)
 - Aggiornato [accounting-slip-webhook.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/accounting-slip-webhook.ts) (unico handler condiviso tra Village e Pizza): alla condivisione della ricevuta, dopo il controllo antidoppione, il sistema **archivia subito** il costo su Supabase (e Google Sheet per Pizza) e risponde con **`✅ ARCHIVED`**, mantenendo i pulsanti rapidi per modifica live, spostamento (`🔀 Move`), `✅ Done` e `🗑️ Delete`.
 - Verifica: `npm run api:check` (**OK**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npx tsc --noEmit` (**0 errori**).
