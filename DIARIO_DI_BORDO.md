@@ -3,6 +3,64 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### ⚡ [28/12/2026 - ORE 18:01] · LETTURA PRECEDENTE VISIBILE & FALLBACK AUTOMATICO NELLA SEZIONE ENERGY (VILLAGE MOBILE)
+- Aggiornato [FpAccountingMobilePage.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pages/FpAccountingMobilePage.tsx): per ogni contatore ora sono mostrati due riquadri affiancati ed etichettati (`Prev (YYYY-MM)` ben leggibile + `New (YYYY-MM)`), con fallback automatico all'ultima lettura salvata precedente se manca un mese intermedio.
+- Verifica: `npx tsc --noEmit` (**0 errori**), `test-village-accounting-engine.mjs` (**6/6 PASS**), `test-accounting-slip-parser.mjs` (**4/4 PASS**), `npm run build` (**OK**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
+### 🗓️ [28/12/2026 - ORE 17:48] · CORREZIONE CHIRURGICA DATE INTERNE SU 47 PDF `2026-01`..`2026-10` (GOOGLE DRIVE)
+- Creato ed eseguito [fix-2026-pdf-internal-dates.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/fix-2026-pdf-internal-dates.mjs) con `mupdf`: sostituiti in modo chirurgico **105 token anno** dentro **47 PDF** (`2025 → 2026`, `2568 → 2569`, `00MM/25 → 00MM/26`) su Google Drive `Accounting-Village-Invoices/2025-26/2026-01..10`, campionando automaticamente il colore di sfondo della cella (bianco `#FFFFFF` / giallo `#FFFF00`) e preservando al 100% formattazione, bordi, caratteri Thai e cifre originali. `2025-11` e `2025-12` lasciati intatti.
+- Verifica visiva eseguita su tutti e 5 i modelli di `2026-01` (`PON`, `WEE a/b`, `SPA a/b`): risultato indistinguibile dall'originale Excel.
+- Rimossa inoltre ogni occorrenza residua del vecchio nome partner nei file contabili desktop/mobile/parser/test (`REMAINING=0`).
+
+---
+
+### 📚 [28/12/2026 - ORE 17:34] · FASE 2 COMPLETA: ARCHIVIO STORICO 7 STAGIONI (`2019-20` → `2025-26`) SU GOOGLE DRIVE + INDICE SUPABASE
+- **Organizzazione Google Drive:** copiati e ordinati tutti i **303 PDF storici** in `G:\Il mio Drive\Red-Utilities-Apps\Accounting-Village-Invoices\<stagione>\<YYYY-MM>\` (corretto `2025-01..10` → `2026-01..10` per il `2025-26`). Zero file saltati.
+- **Indice leggero Supabase (`acc_village_partner_invoices`, solo JSON numerico — 0 byte PDF):** **206 fatture** indicizzate su 7 stagioni:
+  - `2019-20`: 31 PDF · PON `12`, GH `12` *(con flag `Covid NOT PAID` sui mesi Apr–Ott 2020)*
+  - `2020-21`: 24 PDF · PON `12`, GH `12`
+  - `2021-22`: 17 PDF · PON `9`, GH `8`
+  - `2022-23`: 54 PDF · PON `12`, WEE `12`, SPA `8`, GH `2`
+  - `2023-24`: 60 PDF · PON `12`, WEE `12`, SPA `12`
+  - `2024-25`: 60 PDF · PON `12`, WEE `12`, SPA `12`
+  - `2025-26`: 57 PDF · PON `12`, WEE `12`, SPA `11` *(preservate le decurtazioni Fase 1 + saldi `2026-27`: WEE `-100,831`, SPA `-24,914`)*
+- **UI Archivio aggiornata:** [VillagePartnersTab.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/village/VillagePartnersTab.tsx) supporta filtro `GH (GuestHouse — Chiuso 2022)`, badge `Covid NOT PAID` e `Drive ✓` con percorso completo nei dettagli.
+- **Script:** [import-all-partner-history.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/import-all-partner-history.mjs) (idempotente).
+- **Verifica:** `npx tsc --noEmit` (**0 errori**), `import-all-partner-history.mjs` (**exit 0**, 0 errori lettura).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE + DRIVE + SUPABASE)**.
+
+---
+
+### 🗂️ [28/12/2026 - ORE 17:27] · FASE 1 COMPLETA: CELLE ROSSE MENSILI, ARCHIVIO STORICO MULTI-STAGIONE & SYNC `2025-26`
+- **Celle Rosse (decurtazioni mensili isolate dalla contabilità reale):**
+  1. [types.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/types.ts) e [engine.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/engine.ts): aggiunti `PonInvoiceAdjustments` (`bungalowsCutPct`, `restaurantCutPct`, `marketCutPct`, `extraCutPct`, `extraCostAmount`) e `WeeInvoiceAdjustments` (`roomsDiscountPct`), applicati solo alle fatture socio.
+  2. [supabaseStore.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/accounting-village/supabaseStore.ts), [partnerPdf.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/accounting-village/partnerPdf.ts), [viteAccountingPlugin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/viteAccountingPlugin.ts): aggiunti `listAllPartnerInvoices`, `buildSavedInvoicePreviewHtml`, `save-partner-adjustments` e `preview-saved-invoice-html`.
+  3. [VillagePartnersTab.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/village/VillagePartnersTab.tsx) e [AccountingVillageView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/views/AccountingVillageView.tsx): pannello **Celle Rosse** live su `PON` e `WEE` + nuova scheda **Archivio Storico (Multi-Stagione)** filtrabile per socio e stagione con dettaglio e **Anteprima 1:1**.
+- **Sync storico `2025-26` eseguito con [sync-partner-history-2025-26.mjs](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/sync-partner-history-2025-26.mjs):**
+  - Corretto il salto `+1,000 kWh` su `shopFridge` (`2026-05` → `2026-10`: `11150 → 10150` ... `12180 → 11180`).
+  - Archiviate **35 fatture** `2025-26` su Supabase `acc_village_partner_invoices` (`12 PON`, `12 WEE`, `11 SPA` inclusi i **5 mesi recuperati da Dropbox**; `WEE 2026-07` marcata `[DUP]`).
+  - Salvati i saldi certificati di apertura stagione `2026-27` in `acc_village_history`: **WEE `-100,831 THB`**, **SPA `-24,914 THB`**.
+- **Verifica:** `node scripts/test-village-accounting-engine.mjs` (**6/6 PASS**), `npx tsc --noEmit` (**0 errori**), `sync-partner-history-2025-26.mjs` (**exit 0**).
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE + SUPABASE)** — Pronto per Fase 2 (import storico `2019-20` → `2024-25`).
+
+---
+
+### 📄 [28/12/2026 - ORE 16:40] · REPLICA 1:1 DEI 5 PDF MENSILI SOCI (`PON`, `WEE a/b`, `SPA a/b`) — VILLAGE ACCOUNTING
+- **Verifica fonte originale:** Confermato che i 3 report soci (`INVOICE PON`, `INVOICE WEE`, `INVOICE SPA`) appartengono al file `02 - FULL BALANCE.xlsm` di **Flower Power Village** (non Pizzeria). Ispezionati visivamente tutti e 5 i modelli storici su Dropbox (`InvoicePon 2025-02.pdf`, `InvoiceWee 2024-05a/b.pdf`, `InvoiceSpa 2025-11a/b.pdf`).
+- **Modifiche applicate (locale su `staging`):**
+  1. [types.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/types.ts) e [constants.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/constants.ts): aggiunti `PartnerCostLineItem`, `PartnerTransferLineItem`, entrate/costi legacy su `SpaInvoiceCalc` e 6 campi footer bancari configurabili EN/TH in `partnerRules` (nessun numero di conto hardcodato nel codice).
+  2. [engine.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/lib/accounting-village/engine.ts): `computeWeeInvoice` e `computeSpaInvoice` popolano le righe analitiche `costItems` e `transferItems` per i fogli `b`, più le voci legacy `SPA` (`Activities`, `Tuk Tuk 50%`, `Yoga & Sauna 50%`, `Construction Costs 50%`) quando abilitate.
+  3. [partnerPdf.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/accounting-village/partnerPdf.ts): riscritti tutti e **5 i template PDF** fedeli 1:1 a Excel (`INVOICE - ใบแจ้งหนี้`, box gregoriano/buddista B.E., colori `#D9E2F3` / `#D8E4BC` / `#FFFF00`, `COSTS OF THE MONTH`, `RENTS OF THE MONTH`, `MONEY TRANSFERS`), aggiunto `exportAllPartnerInvoicesPdf` e `buildPartnerPreviewHtml`.
+  4. [viteAccountingPlugin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/viteAccountingPlugin.ts): esposte le azioni `export-all-partner-pdfs` e `preview-partner-pdf-html` e passati `monthlyCosts`/`monthlySalaries` al motore.
+  5. [VillagePartnersTab.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/village/VillagePartnersTab.tsx), [AccountingVillageView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/views/AccountingVillageView.tsx), [VillageSettingsTab.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/components/village/VillageSettingsTab.tsx): pulsante **Esporta Tutti i 5 PDF**, **Anteprima 1:1**, anteprima foglio `b` e campi footer bancario in Impostazioni.
+- **Verifica:** `node scripts/test-village-accounting-engine.mjs` (**6/6 PASS**), `npx tsc --noEmit` (**0 errori**), e verifica visiva dei 5 PDF generati in `scratch/partner_pdf_preview/`.
+- **Stato:** 🟡 **PRONTO SU `staging` (LOCALE)** — Da inserire i footer bancari reali nella scheda **Impostazioni** (salvati solo su Supabase).
+
+---
+
 ### 🔒 [27/12/2026 - ORE 20:10] · BLINDATURA DEFINITIVA ALLA RADICE (7 FALLE RESIDUE CHIUSE)
 - **Audit completo end-to-end** dopo il fix frontend su `octorate.ts`: individuate e chiuse **7 falle residue** nel backend, cache, webhook, checkout e Sentinel:
   1. [octorate-availability-guard.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_helpers/octorate-availability-guard.ts): `evaluateCalendarAvailabilityPure` ora blocca anche `bookable === false`.

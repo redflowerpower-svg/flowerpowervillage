@@ -317,10 +317,12 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
   }, [period, costDate, editingCostId]);
 
   const prevEnergyPeriod = useMemo(() => getPreviousPeriod(period), [period]);
-  const prevEnergyReading = useMemo(
-    () => energyList.find((e) => e.period === prevEnergyPeriod) || null,
-    [energyList, prevEnergyPeriod]
-  );
+  const prevEnergyReading = useMemo(() => {
+    const exact = energyList.find((e) => e.period === prevEnergyPeriod);
+    if (exact) return exact;
+    const earlier = energyList.filter((e) => e.period < period);
+    return earlier.length > 0 ? earlier[earlier.length - 1] : null;
+  }, [energyList, prevEnergyPeriod, period]);
   const currEnergyReading = useMemo(
     () => energyList.find((e) => e.period === period) || null,
     [energyList, period]
@@ -1016,7 +1018,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                     <NumberField id="d-rest-cash" label="Cash (฿)" value={dailyDraft.restaurant.cash} onChange={(v) => setRestField("cash", v)} />
                     <NumberField id="d-rest-wholesale" label="Wholesale (฿)" value={dailyDraft.restaurant.wholesale} onChange={(v) => setRestField("wholesale", v)} />
                   </div>
-                  <NumberField id="d-rest-foodshop" label="Food Shop — Valerio (฿)" value={dailyDraft.restaurant.foodShop} onChange={(v) => setRestField("foodShop", v)} />
+                  <NumberField id="d-rest-foodshop" label="Food Shop — SPA (฿)" value={dailyDraft.restaurant.foodShop} onChange={(v) => setRestField("foodShop", v)} />
                 </div>
 
                 <div className="fp-card">
@@ -1571,34 +1573,52 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                               {hasDrop ? "⚠️ < prev." : prevEnergyReading ? `Δ +${delta} kWh` : "—"}
                             </span>
                           </div>
-                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                            <div
-                              className="fp-sub fp-num"
-                              style={{
-                                width: 84,
-                                textAlign: "right",
-                                padding: "8px",
-                                borderRadius: 8,
-                                background: "var(--fp-bg)",
-                                border: "1px solid var(--fp-border)",
-                              }}
-                            >
-                              {prevEnergyReading ? prevVal : "—"}
+                          <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                            <div style={{ width: 108, flexShrink: 0 }}>
+                              <div
+                                className="fp-sub"
+                                style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap" }}
+                              >
+                                {prevEnergyReading ? `Prev (${prevEnergyReading.period})` : "Prev reading"}
+                              </div>
+                              <div
+                                className="fp-num"
+                                style={{
+                                  textAlign: "right",
+                                  padding: "9px 10px",
+                                  borderRadius: 8,
+                                  background: "var(--fp-bg)",
+                                  border: "1px solid var(--fp-border)",
+                                  fontWeight: 700,
+                                  fontSize: 14,
+                                  color: prevEnergyReading ? "var(--fp-text)" : "var(--fp-muted)",
+                                }}
+                              >
+                                {prevEnergyReading ? prevVal : "—"}
+                              </div>
                             </div>
-                            <input
-                              id={`m-${m.key}`}
-                              type="number"
-                              inputMode="decimal"
-                              step="any"
-                              placeholder="0"
-                              value={currVal === 0 ? "" : String(currVal)}
-                              onChange={(e) => {
-                                const v = numOrUndef(e.target.value) ?? 0;
-                                setEnergyDraft((d) => ({ ...d, [m.key]: v }));
-                              }}
-                              className={`fp-input ${hasDrop ? "fp-input-err" : ""}`}
-                              style={{ flex: 1, marginBottom: 0, fontWeight: 800 }}
-                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                className="fp-sub"
+                                style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, whiteSpace: "nowrap" }}
+                              >
+                                New ({period})
+                              </div>
+                              <input
+                                id={`m-${m.key}`}
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                placeholder="0"
+                                value={currVal === 0 ? "" : String(currVal)}
+                                onChange={(e) => {
+                                  const v = numOrUndef(e.target.value) ?? 0;
+                                  setEnergyDraft((d) => ({ ...d, [m.key]: v }));
+                                }}
+                                className={`fp-input ${hasDrop ? "fp-input-err" : ""}`}
+                                style={{ marginBottom: 0, fontWeight: 800 }}
+                              />
+                            </div>
                           </div>
                         </div>
                       );
@@ -1711,7 +1731,7 @@ function FpAccountingInner({ onLogout }: { onLogout: () => Promise<void> }) {
                         </strong>
                       </div>
                       <div className="fp-row">
-                        <span>Food Shop (Valerio)</span>
+                        <span>Food Shop (SPA)</span>
                         <strong className="fp-num">{fmtB(sectionTotals.restaurant.foodShop)}</strong>
                       </div>
                     </div>

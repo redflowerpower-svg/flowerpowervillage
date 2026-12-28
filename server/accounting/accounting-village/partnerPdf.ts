@@ -5,13 +5,27 @@ import type {
   PartnerCode,
   PonInvoiceCalc,
   SpaInvoiceCalc,
+  VillageSeasonConfig,
   WeeInvoiceCalc,
 } from "../../../src/admin/accounting/lib/accounting-village/types";
-import {
-  formatEnglishMonthYear,
-  renderHtmlToPdfFile,
-} from "../drive/archiveOutput";
+import { getMonthAbbr } from "../../../src/admin/accounting/lib/accounting-village/constants";
+import { renderHtmlToPdfFile } from "../drive/archiveOutput";
 import { resolveDriveSubpath } from "../drive/resolveDriveRoot";
+
+const MONTH_NAMES_EN = [
+  "JANUARY",
+  "FEBRUARY",
+  "MARCH",
+  "APRIL",
+  "MAY",
+  "JUNE",
+  "JULY",
+  "AUGUST",
+  "SEPTEMBER",
+  "OCTOBER",
+  "NOVEMBER",
+  "DECEMBER",
+];
 
 function esc(value: unknown): string {
   return String(value ?? "")
@@ -21,270 +35,1233 @@ function esc(value: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-function thb(n: number): string {
-  return `${Number(n || 0).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })} THB`;
+function getMonthFullEn(period: string): string {
+  const m = Number.parseInt(String(period || "").slice(5, 7), 10);
+  return MONTH_NAMES_EN[m - 1] || "JANUARY";
 }
 
-function baseStyles(): string {
+function getYearStr(period: string): string {
+  return String(period || "").slice(0, 4);
+}
+
+/**
+ * Formats integer Baht matching Excel invoice layout: ฿12,000 or -฿13,724
+ */
+function thbInt(n: number): string {
+  const num = Number(n || 0);
+  const rounded = Math.round(num);
+  const abs = Math.abs(rounded).toLocaleString("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
+  return rounded < 0 ? `-฿${abs}` : `฿${abs}`;
+}
+
+/**
+ * Formats Baht with 2 decimals only when fractional (e.g. ฿577.80, -฿64.20, ฿12,000).
+ */
+function thbSmart(n: number): string {
+  const num = Number(n || 0);
+  const hasCents = Math.abs(num - Math.round(num)) >= 0.005;
+  if (!hasCents) return thbInt(num);
+  const abs = Math.abs(num).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return num < 0 ? `-฿${abs}` : `฿${abs}`;
+}
+
+function numUnits(n: number): string {
+  const num = Number(n || 0);
+  if (Math.abs(num) < 0.005) return "0";
+  const isInt = Math.abs(num - Math.round(num)) < 0.005;
+  return isInt
+    ? Math.round(num).toLocaleString("en-US", { maximumFractionDigits: 0 })
+    : num.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+}
+
+function formatDmyShort(iso: string): string {
+  const clean = String(iso || "").slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return clean;
+  return `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`;
+}
+
+function lastDayOfMonthDmy(period: string): string {
+  const [yStr, mStr] = period.split("-");
+  const y = Number.parseInt(yStr || "2026", 10);
+  const m = Number.parseInt(mStr || "1", 10);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${String(lastDay).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y}`;
+}
+
+function legacyRoomLabel(code: string): string {
+  const upper = String(code || "").trim().toUpperCase();
+  if (upper === "JVL") return "J.VILLA L";
+  if (upper === "JVR") return "J.VILLA R";
+  if (upper === "JV") return "J.VILLA";
+  if (upper === "P&L") return "P & L";
+  return upper;
+}
+
+function invoiceStyles(): string {
   return `
-    @page { size: A4 portrait; margin: 12mm; }
+    @page { size: A4 portrait; margin: 12mm 14mm; }
     * { box-sizing: border-box; }
-    body {
-      font-family: "Segoe UI", "Tahoma", "Noto Sans Thai", Arial, sans-serif;
-      color: #0f172a;
-      font-size: 11px;
-      line-height: 1.4;
+    html, body {
       margin: 0;
+      padding: 0;
+      background: #fff;
+      color: #000;
+      font-family: "Verdana", "Tahoma", "Leelawadee UI", "Noto Sans Thai", Arial, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
-    .header {
+    .sheet { width: 100%; }
+    .inv-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 4px 10px 14px 10px;
+    }
+    .inv-title {
+      font-size: 27px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      line-height: 1.1;
+    }
+    .inv-partner {
+      font-size: 27px;
+      font-weight: 700;
+      padding-right: 18px;
+    }
+    .meta-row {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      border-bottom: 3px solid #0f766e;
-      padding-bottom: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 24px;
     }
-    .brand { font-size: 18px; font-weight: 900; color: #0f766e; margin: 0; }
-    .subtitle { font-size: 11px; color: #475569; margin: 2px 0 0; }
-    .meta { text-align: right; font-size: 11px; }
-    .meta strong { font-size: 13px; color: #0f172a; }
-    h2 {
+    .meta-box {
+      border-collapse: collapse;
+      border: 1.5px solid #000;
+    }
+    .meta-box td {
+      border: 1px solid #000;
+      padding: 3px 8px;
+      vertical-align: top;
+      font-size: 11px;
+      line-height: 1.25;
+    }
+    .meta-label {
+      background: #D9E2F3;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .meta-val {
+      background: #fff;
+      min-width: 104px;
+    }
+    .sec-title {
+      text-align: center;
+      font-size: 20px;
+      font-weight: 700;
+      margin: 22px 0 12px;
+      letter-spacing: 0.01em;
+    }
+    .inv-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1.5px solid #000;
+    }
+    .inv-table th {
+      background: #D9E2F3;
+      border: 1px solid #000;
+      padding: 8px 10px;
       font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: #0f766e;
-      border-bottom: 1px solid #cbd5e1;
-      padding-bottom: 3px;
-      margin: 14px 0 6px;
+      font-weight: 700;
+      text-align: center;
     }
-    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
-    th, td { border: 1px solid #e2e8f0; padding: 5px 7px; text-align: left; }
-    th { background: #f1f5f9; font-size: 10px; text-transform: uppercase; color: #334155; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .total-row td { background: #f0fdfa; font-weight: 800; border-top: 2px solid #0f766e; }
-    .highlight-box {
-      margin-top: 14px;
-      border: 2px solid #0f766e;
-      border-radius: 8px;
-      padding: 10px 14px;
-      background: #f0fdfa;
+    .inv-table td {
+      border: 1px solid #000;
+      padding: 4px 8px;
+      font-size: 11px;
+      line-height: 1.28;
+      vertical-align: middle;
+    }
+    .inv-table td.num {
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      width: 22%;
+      padding-right: 12px;
+    }
+    .inv-table td.unit {
+      text-align: center;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      width: 14%;
+    }
+    .inv-table tr.total-row td {
+      font-weight: 700;
+    }
+    .inv-table tr.tall td {
+      padding-top: 8px;
+      padding-bottom: 8px;
+    }
+    .th-sub {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 400;
+      color: #000;
+      margin-top: 1px;
+    }
+    .inv-footer {
+      margin-top: 22px;
+      font-size: 9.8px;
+      line-height: 1.45;
+      color: #000;
+      padding-left: 2px;
+    }
+    .dev-note {
+      margin-top: 12px;
+      font-size: 9px;
+      color: #334155;
+      border-top: 1px dashed #94a3b8;
+      padding-top: 6px;
+    }
+    .page-break {
+      page-break-before: always;
+      break-before: page;
+    }
+  `;
+}
+
+function accountingStyles(): string {
+  return `
+    @page { size: A4 portrait; margin: 10mm 8mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      color: #000;
+      font-family: "Verdana", "Tahoma", "Leelawadee UI", "Noto Sans Thai", Arial, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      font-size: 9.5px;
+      line-height: 1.25;
+    }
+    .acc-sheet { width: 100%; }
+    .acc-table {
+      border-collapse: collapse;
+      border: 1.5px solid #000;
+    }
+    .acc-table th, .acc-table td {
+      border: 1px solid #000;
+      padding: 3px 6px;
+      vertical-align: middle;
+    }
+    .green { background: #D8E4BC; }
+    .blue { background: #D9E2F3; }
+    .yellow { background: #FFFF00; }
+    .bold { font-weight: 700; }
+    .ctr { text-align: center; }
+    .num {
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .top-grid {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 14px;
     }
-    .highlight-box .label { font-size: 12px; font-weight: 800; color: #115e59; }
-    .highlight-box .val { font-size: 17px; font-weight: 900; color: #0f172a; }
-    .ledger { margin-top: 10px; width: 100%; }
-    .ledger td { font-size: 11px; }
-    .muted { color: #64748b; font-size: 10px; }
-    .small-table th, .small-table td { padding: 3px 5px; font-size: 9.5px; }
-    .footer { margin-top: 18px; border-top: 1px solid #cbd5e1; padding-top: 6px; font-size: 9.5px; color: #64748b; text-align: center; }
+    .sec-label {
+      font-size: 10px;
+      font-weight: 700;
+      margin: 12px 0 3px;
+      text-transform: uppercase;
+    }
+    .rent-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1.5px solid #000;
+      font-size: 8.8px;
+    }
+    .rent-table th {
+      background: #D8E4BC;
+      border: 1px solid #000;
+      padding: 4px 4px;
+      text-align: center;
+      font-weight: 700;
+      line-height: 1.15;
+    }
+    .rent-table td {
+      border: 1px solid #000;
+      padding: 2.5px 4px;
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .rent-table td.guest-col {
+      white-space: normal;
+      word-break: break-word;
+      max-width: 145px;
+    }
+    .total-inline td {
+      border: 1px solid #000;
+      padding: 2.5px 6px;
+    }
+    .no-border { border: none !important; }
+    .note-arrow {
+      font-size: 9px;
+      margin-top: 3px;
+      text-align: right;
+      padding-right: 4px;
+    }
+    .spa-top-left-head {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      margin-bottom: 0;
+    }
+    .spa-acc-title {
+      font-size: 13px;
+      font-weight: 700;
+      padding-bottom: 6px;
+      white-space: nowrap;
+    }
+  `;
+}
+
+function renderMetaBoxes(period: string, buddhistYear: number, invoiceNumber: string): string {
+  const yearStr = getYearStr(period);
+  const monthEn = getMonthFullEn(period);
+  return `
+    <div class="meta-row">
+      <table class="meta-box" style="width: 34%;">
+        <tr>
+          <td class="meta-label" style="width: 44%;">YEAR<span class="th-sub">ประจำปี</span></td>
+          <td class="meta-val">${esc(yearStr)}<br/>${esc(buddhistYear)}</td>
+        </tr>
+        <tr>
+          <td class="meta-label">MONTH<span class="th-sub">เดือน</span></td>
+          <td class="meta-val">${esc(monthEn)}</td>
+        </tr>
+      </table>
+      <table class="meta-box" style="width: 38%; margin-right: 12px;">
+        <tr>
+          <td class="meta-label" style="width: 48%;">INVOICE N°<span class="th-sub">หมายเลขใบกำกับ</span></td>
+          <td class="meta-val">${esc(invoiceNumber)}</td>
+        </tr>
+      </table>
+    </div>
+  `;
+}
+
+function renderPaymentFooter(en?: string, th?: string): string {
+  const cleanEn = String(en || "").trim();
+  const cleanTh = String(th || "").trim();
+  if (!cleanEn && !cleanTh) return "";
+  return `
+    <div class="inv-footer">
+      ${cleanEn ? `<div>${esc(cleanEn)}</div>` : ""}
+      ${cleanTh ? `<div>${esc(cleanTh)}</div>` : ""}
+    </div>
+  `;
+}
+
+function wrapHtml(title: string, styles: string, body: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(title)}</title>
+  <style>${styles}</style>
+</head>
+<body>${body}</body>
+</html>`;
+}
+
+// ============================================================
+// 1. PON — InvoicePon YYYY-MM.pdf
+// ============================================================
+function renderPonBody(
+  calc: PonInvoiceCalc,
+  config?: VillageSeasonConfig,
+  activeDevInvestments: DevInvestmentRecord[] = []
+): string {
+  const rules = config?.partnerRules;
+  const activeDevs = activeDevInvestments.filter(
+    (i) => i.active && i.recoveredAmount < i.totalCost
+  );
+  const devSummary =
+    calc.exemptDevAmount > 0 && activeDevs.length > 0
+      ? `<div class="dev-note"><strong>Exempt DEV Investments:</strong> ${activeDevs
+          .map((d) => `${esc(d.title)} (Residual ${thbInt(Math.max(0, d.totalCost - d.recoveredAmount))})`)
+          .join(" · ")}</div>`
+      : "";
+
+  return `
+    <div class="sheet">
+      <div class="inv-top">
+        <div class="inv-title">INVOICE - ใบแจ้งหนี้</div>
+        <div class="inv-partner">PON</div>
+      </div>
+      ${renderMetaBoxes(calc.period, calc.buddhistYear, calc.invoiceNumber)}
+
+      <div class="sec-title">INCOMES - รายรับ</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 78%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Gross Income Bungalows<span class="th-sub">รายได้รวมบังกะโล</span></td>
+            <td class="num">${thbInt(calc.incomes.bungalowsFp)}</td>
+          </tr>
+          <tr>
+            <td>Income Restaurant<span class="th-sub">รายได้รวมร้านอาหาร</span></td>
+            <td class="num">${thbInt(calc.incomes.restaurant)}</td>
+          </tr>
+          <tr>
+            <td>Income Market<span class="th-sub">รายได้รวมร้านค้า</span></td>
+            <td class="num">${thbInt(calc.incomes.market)}</td>
+          </tr>
+          <tr>
+            <td>Income SPA<span class="th-sub">รายได้รวมสปา</span></td>
+            <td class="num">${thbInt(calc.incomes.extra)}</td>
+          </tr>
+          <tr class="total-row">
+            <td>Total incomes<span class="th-sub">รายได้รวมทั้งหมด</span></td>
+            <td class="num">${thbInt(calc.incomes.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-title">COSTS - ต้นทุน</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 64%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 14%;">N - หน่วย</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Salary<span class="th-sub">เงินเดือน</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.salaryNet)}</td>
+          </tr>
+          <tr>
+            <td>Electricity Units<span class="th-sub">ค่าไฟฟ้า</span></td>
+            <td class="unit">${numUnits(calc.costs.electricityUnits)}</td>
+            <td class="num">${thbInt(calc.costs.electricityCost)}</td>
+          </tr>
+          <tr>
+            <td>Ordinary Costs<span class="th-sub">ค่าใช้จ่ายทั่วไป</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.ordinaryPlusFoodStaff)}</td>
+          </tr>
+          <tr>
+            <td>Maintenance and Extra Costs<span class="th-sub">ค่าบำรุงรักษาต่างๆ</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.maintenanceFp)}</td>
+          </tr>
+          <tr>
+            <td>Accounting Costs<span class="th-sub">ต้นทุนทางบัญชี</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.accountingCosts)}</td>
+          </tr>
+          <tr class="total-row">
+            <td>Total Costs<span class="th-sub">ยอดรวมทั้งหมด</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-title">BALANCE - ยอด ดุล</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 78%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Total Flower Power Village income<span class="th-sub">รายได้ทั้งหมดของ Flower Power</span></td>
+            <td class="num">${thbInt(calc.netVillageIncome)}</td>
+          </tr>
+          <tr class="total-row">
+            <td>Total Commission ${esc(calc.commissionPct)}%<span class="th-sub">คอมมิสชั่น ${esc(calc.commissionPct)}%</span></td>
+            <td class="num">${thbInt(calc.commissionAmount)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      ${renderPaymentFooter(rules?.ponPaymentFooterEn, rules?.ponPaymentFooterTh)}
+      ${devSummary}
+    </div>
   `;
 }
 
 export function buildPonInvoiceHtml(
   calc: PonInvoiceCalc,
-  activeDevInvestments: DevInvestmentRecord[] = []
+  activeDevInvestments: DevInvestmentRecord[] = [],
+  config?: VillageSeasonConfig
 ): string {
-  const monthEn = formatEnglishMonthYear(calc.period);
-  const devRows = activeDevInvestments
-    .filter((i) => i.active && i.recoveredAmount < i.totalCost)
-    .map(
-      (i) =>
-        `<tr><td>${esc(i.title)}</td><td>${esc(i.startPeriod)}</td><td class="num">${thb(i.totalCost)}</td><td class="num">${thb(i.recoveredAmount)}</td><td class="num">${thb(Math.max(0, i.totalCost - i.recoveredAmount))}</td></tr>`
-    )
-    .join("");
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8" /><title>PON Invoice ${esc(monthEn)}</title><style>${baseStyles()}</style></head>
-<body>
-  <div class="header">
-    <div>
-      <p class="brand">FLOWER POWER VILLAGE — ONLY PON CO., LTD.</p>
-      <p class="subtitle">Monthly Partner Statement · Koh Phayam, Ranong</p>
-    </div>
-    <div class="meta">
-      <strong>INVOICE ${esc(calc.invoiceNumber)}</strong><br/>
-      Period: ${esc(monthEn)} (B.E. ${calc.buddhistYear})<br/>
-      Season: ${esc(calc.season)}
-    </div>
-  </div>
-
-  <h2>1. Village Incomes</h2>
-  <table>
-    <thead><tr><th>Description</th><th class="num">Amount (THB)</th></tr></thead>
-    <tbody>
-      <tr><td>FP Bungalows &amp; Tents (Net Room Income)</td><td class="num">${thb(calc.incomes.bungalowsFp)}</td></tr>
-      <tr><td>Restaurant (Income minus costs &amp; help)</td><td class="num">${thb(calc.incomes.restaurant)}</td></tr>
-      <tr><td>Market (Net Gain)</td><td class="num">${thb(calc.incomes.market)}</td></tr>
-      <tr><td>Extra (Laundry, Motorbike, Tuk Tuk, Tickets, Ganja)</td><td class="num">${thb(calc.incomes.extra)}</td></tr>
-      <tr class="total-row"><td>TOTAL INCOMES</td><td class="num">${thb(calc.incomes.total)}</td></tr>
-    </tbody>
-  </table>
-
-  <h2>2. Village Costs</h2>
-  <table>
-    <thead><tr><th>Description</th><th class="num">Details</th><th class="num">Amount (THB)</th></tr></thead>
-    <tbody>
-      <tr><td>Salaries (Adjusted × ${calc.costs.salaryMultiplier})</td><td class="num">Raw: ${thb(calc.costs.salaryRaw)}</td><td class="num">${thb(calc.costs.salaryNet)}</td></tr>
-      <tr><td>Electricity (Solar + Gen + Public + JV)</td><td class="num">${calc.costs.electricityUnits.toFixed(2)} kWh</td><td class="num">${thb(calc.costs.electricityCost)}</td></tr>
-      <tr><td>Ordinary Costs + Staff Food</td><td class="num">Ord ${thb(calc.costs.ordinaryCosts)} / Food ${thb(calc.costs.foodStaff)}</td><td class="num">${thb(calc.costs.ordinaryPlusFoodStaff)}</td></tr>
-      <tr><td>Maintenance FP</td><td class="num">—</td><td class="num">${thb(calc.costs.maintenanceFp)}</td></tr>
-      <tr><td>Accounting &amp; Taxes</td><td class="num">—</td><td class="num">${thb(calc.costs.accountingCosts)}</td></tr>
-      <tr class="total-row"><td colspan="2">TOTAL COSTS</td><td class="num">${thb(calc.costs.total)}</td></tr>
-    </tbody>
-  </table>
-
-  ${
-    calc.exemptDevAmount > 0 && devRows
-      ? `<h2>3. Exempt Development Investments</h2>
-      <table class="small-table">
-        <thead><tr><th>Project</th><th>Start</th><th class="num">Total</th><th class="num">Recovered</th><th class="num">Residual</th></tr></thead>
-        <tbody>${devRows}</tbody>
-      </table>`
-      : ""
-  }
-
-  <div class="highlight-box">
-    <div>
-      <div class="label">NET VILLAGE INCOME: ${thb(calc.netVillageIncome)}</div>
-      <div class="muted">Commission Rate: ${calc.commissionPct}%${calc.exemptDevAmount > 0 ? ` · Exempt DEV: ${thb(calc.exemptDevAmount)}` : ""}</div>
-    </div>
-    <div class="val">PON COMMISSION: ${thb(calc.commissionAmount)}</div>
-  </div>
-
-  <div class="footer">Generated by Flower Power Village Accounting Engine · ${esc(new Date().toISOString().slice(0, 10))}</div>
-</body></html>`;
+  return wrapHtml(
+    `InvoicePon ${calc.period}`,
+    invoiceStyles(),
+    renderPonBody(calc, config, activeDevInvestments)
+  );
 }
 
-export function buildWeeInvoiceHtml(calc: WeeInvoiceCalc): string {
-  const monthEn = formatEnglishMonthYear(calc.period);
-  const detailRows =
-    calc.details.length === 0
-      ? `<tr><td colspan="8" class="muted" style="text-align:center;">No Jungle Villas bookings in ${esc(monthEn)}</td></tr>`
-      : calc.details
+// ============================================================
+// 2. WEE (a) — InvoiceWee YYYY-MMa.pdf
+// ============================================================
+function renderWeeInvoiceBody(calc: WeeInvoiceCalc, config?: VillageSeasonConfig): string {
+  const rules = config?.partnerRules;
+  const roomPct = rules?.weeRoomSharePct ?? 50;
+  const elecPct = rules?.weeElectricitySharePct ?? 50;
+  const waterPct = rules?.weeWaterSharePct ?? 20;
+  const ordPct = rules?.weeOrdinarySharePct ?? 50;
+  const constPct = rules?.weeConstructionSharePct ?? 50;
+
+  return `
+    <div class="sheet">
+      <div class="inv-top">
+        <div class="inv-title">INVOICE - ใบแจ้งหนี้</div>
+        <div class="inv-partner">WEE</div>
+      </div>
+      ${renderMetaBoxes(calc.period, calc.buddhistYear, calc.invoiceNumber)}
+
+      <div class="sec-title">INCOMES - รายรับ</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 78%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Rooms Rental ${esc(roomPct)}%<span class="th-sub">ค่าเช่าห้องพัก</span></td>
+            <td class="num">${thbInt(calc.roomsRentalShare)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-title">COSTS - ต้นทุน</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 64%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 14%;">N - หน่วย</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Salary<span class="th-sub">เงินเดือน</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.salaryShare)}</td>
+          </tr>
+          <tr>
+            <td>Electricity ${esc(elecPct)}%<span class="th-sub">ค่าไฟฟ้า ${esc(elecPct)}%</span></td>
+            <td class="unit">${numUnits(calc.costs.electricityUnitsShare)}</td>
+            <td class="num">${thbInt(calc.costs.electricityCost)}</td>
+          </tr>
+          <tr>
+            <td>Water ${esc(waterPct)}%<span class="th-sub">ค่าน้ำ ${esc(waterPct)}%</span></td>
+            <td class="unit">${numUnits(calc.costs.waterUnitsShare)}</td>
+            <td class="num">${thbInt(calc.costs.waterCost)}</td>
+          </tr>
+          <tr class="tall">
+            <td>Ordinary Costs ${esc(ordPct)}%</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.ordinaryShare)}</td>
+          </tr>
+          <tr class="tall">
+            <td>Construction Costs ${esc(constPct)}%</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.constructionShare)}</td>
+          </tr>
+          <tr class="total-row">
+            <td>Total Costs<span class="th-sub">รวมต้นทุนทั้งหมด</span></td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-title">BALANCE - ยอด ดุล</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 78%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Total Cash Available<span class="th-sub">เงินที่มีอยู่ทั้งหมด</span></td>
+            <td class="num">${thbInt(calc.closingCashBalance)}</td>
+          </tr>
+          <tr class="tall">
+            <td>Total Gain without Constructions</td>
+            <td class="num">${thbInt(calc.gainWithoutConstructions)}</td>
+          </tr>
+          <tr class="tall total-row">
+            <td>Total Net Gain</td>
+            <td class="num">${thbInt(calc.totalNetGain)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      ${renderPaymentFooter(rules?.weePaymentFooterEn, rules?.weePaymentFooterTh)}
+    </div>
+  `;
+}
+
+export function buildWeeInvoiceHtml(
+  calc: WeeInvoiceCalc,
+  config?: VillageSeasonConfig
+): string {
+  return wrapHtml(`InvoiceWee ${calc.period}a`, invoiceStyles(), renderWeeInvoiceBody(calc, config));
+}
+
+// ============================================================
+// 3. WEE (b) — InvoiceWee YYYY-MMb.pdf
+// ============================================================
+function renderWeeAccountingBody(calc: WeeInvoiceCalc): string {
+  const yearStr = getYearStr(calc.period);
+  const monthAbbr = getMonthAbbr(calc.period);
+  const costItems = calc.costItems || [];
+  const costTotal100 = costItems.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const costTotal50 = costTotal100 * 0.5;
+  const totalDeposit = calc.totalNetGain - calc.transfersOut + calc.transfersIn;
+  const summaryDate = lastDayOfMonthDmy(calc.period);
+
+  const costRows =
+    costItems.length === 0
+      ? `<tr><td colspan="3" class="ctr" style="color:#64748b;">No JV cost entries for this month</td></tr>`
+      : costItems
           .map(
-            (d) => `<tr>
-              <td>${esc(d.channelLabel)}</td>
-              <td>${esc(d.roomCode)}</td>
-              <td>${esc(d.checkIn)}</td>
-              <td>${esc(d.checkOut)}</td>
-              <td>${esc(d.bookingCode)}</td>
-              <td>${esc(d.guestName)}</td>
-              <td class="num">${d.days}</td>
-              <td class="num">${thb(d.netGain)}</td>
-            </tr>`
+            (r) => `
+          <tr>
+            <td class="ctr" style="width: 22%;">${esc(r.date)}</td>
+            <td style="width: 56%;">${esc(r.description)}</td>
+            <td class="num" style="width: 22%;">${r.amount > 0 ? thbInt(r.amount) : ""}</td>
+          </tr>`
           )
           .join("");
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8" /><title>WEE Invoice ${esc(monthEn)}</title><style>${baseStyles()}</style></head>
-<body>
-  <div class="header">
-    <div>
-      <p class="brand">FLOWER POWER VILLAGE — JUNGLE VILLAS (WEE)</p>
-      <p class="subtitle">Monthly Partner Statement · Mode: ${esc(calc.mode)}${calc.invoiceDiscountPct ? ` · Discount ${calc.invoiceDiscountPct}%` : ""}</p>
+  const transferRows = (calc.transferItems || [])
+    .map(
+      (t) => `
+        <tr>
+          <td class="ctr">${esc(t.date)}</td>
+          <td class="num">${t.direction === "in" ? thbInt(Math.abs(t.amount)) : ""}</td>
+          <td class="num">${t.direction === "out" ? thbInt(-Math.abs(t.amount)) : ""}</td>
+          <td class="num">${thbInt(t.amount)}</td>
+        </tr>`
+    )
+    .join("");
+
+  const rentRows =
+    calc.details.length === 0
+      ? `<tr><td colspan="9" class="ctr" style="color:#64748b;">No Jungle Villas bookings in ${esc(getMonthFullEn(calc.period))}</td></tr>`
+      : calc.details
+          .map(
+            (d) => `
+          <tr>
+            <td>${esc(d.channelLabel)}</td>
+            <td class="ctr">${esc(formatDmyShort(d.checkIn))}</td>
+            <td class="ctr">${esc(formatDmyShort(d.checkOut))}</td>
+            <td>${esc(legacyRoomLabel(d.roomCode))}</td>
+            <td>${esc(d.bookingCode)}</td>
+            <td class="guest-col">${esc(d.guestName)}</td>
+            <td class="ctr">${d.days}</td>
+            <td class="num">${thbInt(d.dailyGross)}</td>
+            <td class="num">${thbInt(d.netGain)}</td>
+          </tr>`
+          )
+          .join("");
+
+  return `
+    <div class="acc-sheet">
+      <div class="top-grid">
+        <table class="acc-table" style="width: 49%;">
+          <thead>
+            <tr class="green">
+              <th style="width: 24%;">DATE</th>
+              <th style="width: 26%;">MONTLY<br/>INCOME</th>
+              <th style="width: 25%;">MONEY<br/>TRANSF OUT</th>
+              <th style="width: 25%;">TOTAL<br/>DEPOSIT</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="ctr">${esc(summaryDate)}</td>
+              <td class="num">${thbInt(calc.totalNetGain)}</td>
+              <td class="num">${calc.transfersOut > 0 ? thbInt(calc.transfersOut) : ""}</td>
+              <td class="num">${thbInt(totalDeposit)}</td>
+            </tr>
+            ${transferRows}
+          </tbody>
+        </table>
+
+        <table class="acc-table" style="width: 11%; margin-top: 0;">
+          <tr>
+            <td class="yellow ctr bold" style="padding: 5px 4px; font-size: 11px;">
+              ${esc(yearStr)}<br/><span style="font-size: 9px;">${esc(monthAbbr)}</span>
+            </td>
+          </tr>
+        </table>
+
+        <div style="width: 37%;">
+          <table class="acc-table" style="width: 100%;">
+            <tr>
+              <td class="green" style="width: 68%; font-size: 8.8px;">TOTAL CASH AVAILABLE BEFORE</td>
+              <td class="num" style="width: 32%;">${thbInt(calc.openingCashBalance)}</td>
+            </tr>
+            <tr>
+              <td class="green bold" style="font-size: 8.8px;">TOTAL CASH AVAILABLE NOW</td>
+              <td class="yellow num bold">${thbInt(calc.closingCashBalance)}</td>
+            </tr>
+          </table>
+          <div class="note-arrow">&lt;-- Disponibilità contanti di questo mese</div>
+        </div>
+      </div>
+
+      <div class="sec-label">COSTS OF THE MONTH:</div>
+      <table class="acc-table" style="width: 50%;">
+        <thead>
+          <tr class="green">
+            <th style="width: 22%;">DATE</th>
+            <th style="width: 56%;">DESCRIPTION</th>
+            <th style="width: 22%;">COST</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${costRows}
+          <tr class="total-inline">
+            <td class="no-border" colspan="2" style="text-align: right; font-weight: 700;">TOTAL:</td>
+            <td class="num bold">${thbInt(costTotal100)}</td>
+          </tr>
+          <tr class="total-inline">
+            <td class="no-border" colspan="2" style="text-align: right; font-weight: 700;">TOTAL 50% :</td>
+            <td class="num bold">${thbInt(costTotal50)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-label">RENTS OF THE MONTH:</div>
+      <table class="rent-table">
+        <thead>
+          <tr>
+            <th style="width: 15%;">ONLINE<br/>AGENCY</th>
+            <th style="width: 9%;">CHECK<br/>IN</th>
+            <th style="width: 9%;">CHECK<br/>OUT</th>
+            <th style="width: 10%;">LOCATION<br/>NAME</th>
+            <th style="width: 11%;">GUEST<br/>CODE</th>
+            <th style="width: 23%;">GUEST<br/>NAME</th>
+            <th style="width: 5%;">TOT<br/>DAYS</th>
+            <th style="width: 9%;">DAILY<br/>GROSS</th>
+            <th style="width: 9%;">NET<br/>GAIN</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rentRows}
+        </tbody>
+      </table>
     </div>
-    <div class="meta">
-      <strong>INVOICE ${esc(calc.invoiceNumber)}</strong><br/>
-      Period: ${esc(monthEn)} (B.E. ${calc.buddhistYear})<br/>
-      Season: ${esc(calc.season)}
-    </div>
-  </div>
-
-  <h2>1. Jungle Villas Bookings Detail</h2>
-  <table class="small-table">
-    <thead><tr><th>Channel</th><th>Room</th><th>Check-In</th><th>Check-Out</th><th>Code</th><th>Guest</th><th class="num">Days</th><th class="num">Net Gain</th></tr></thead>
-    <tbody>
-      ${detailRows}
-      <tr class="total-row"><td colspan="7">TOTAL RENTALS (100%)</td><td class="num">${thb(calc.roomsRentalFull)}</td></tr>
-      <tr class="total-row"><td colspan="7">WEE SHARE (50%)</td><td class="num">${thb(calc.roomsRentalShare)}</td></tr>
-    </tbody>
-  </table>
-
-  <h2>2. Shared Costs (WEE Share)</h2>
-  <table>
-    <thead><tr><th>Description</th><th class="num">Full (100%)</th><th class="num">WEE Share</th></tr></thead>
-    <tbody>
-      <tr><td>Staff Salaries (JV)</td><td class="num">${thb(calc.costs.salaryFull)}</td><td class="num">${thb(calc.costs.salaryShare)}</td></tr>
-      <tr><td>Electricity (JV + Garden + Pool kWh)</td><td class="num">${calc.costs.electricityUnitsFull.toFixed(2)} kWh</td><td class="num">${thb(calc.costs.electricityCost)} (${calc.costs.electricityUnitsShare.toFixed(2)} kWh)</td></tr>
-      <tr><td>Water</td><td class="num">${calc.costs.waterUnitsFull.toFixed(2)} u</td><td class="num">${thb(calc.costs.waterCost)} (${calc.costs.waterUnitsShare.toFixed(2)} u)</td></tr>
-      <tr><td>Ordinary Costs JV</td><td class="num">${thb(calc.costs.ordinaryFull)}</td><td class="num">${thb(calc.costs.ordinaryShare)}</td></tr>
-      <tr><td>Construction / DEV JV</td><td class="num">${thb(calc.costs.constructionFull)}</td><td class="num">${thb(calc.costs.constructionShare)}</td></tr>
-      <tr class="total-row"><td colspan="2">TOTAL WEE COSTS</td><td class="num">${thb(calc.costs.total)}</td></tr>
-    </tbody>
-  </table>
-
-  <h2>3. Perpetual Cash Balance</h2>
-  <table class="ledger">
-    <tbody>
-      <tr><td>Opening Cash Balance</td><td class="num">${thb(calc.openingCashBalance)}</td></tr>
-      <tr><td>Monthly Net Gain (excl. DEV: ${thb(calc.gainWithoutConstructions)})</td><td class="num">${thb(calc.totalNetGain)}</td></tr>
-      <tr><td>Transfers OUT (paid to Wee)</td><td class="num">- ${thb(calc.transfersOut)}</td></tr>
-      <tr><td>Transfers IN (received from Wee)</td><td class="num">+ ${thb(calc.transfersIn)}</td></tr>
-      <tr class="total-row"><td>CLOSING CASH BALANCE</td><td class="num">${thb(calc.closingCashBalance)}</td></tr>
-    </tbody>
-  </table>
-
-  <div class="footer">Generated by Flower Power Village Accounting Engine · ${esc(new Date().toISOString().slice(0, 10))}</div>
-</body></html>`;
+  `;
 }
 
-export function buildSpaInvoiceHtml(calc: SpaInvoiceCalc): string {
-  const monthEn = formatEnglishMonthYear(calc.period);
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8" /><title>SPA Invoice ${esc(monthEn)}</title><style>${baseStyles()}</style></head>
-<body>
-  <div class="header">
-    <div>
-      <p class="brand">FLOWER POWER VILLAGE — SPA / VALERIO</p>
-      <p class="subtitle">Monthly Partner Statement · Koh Phayam, Ranong</p>
-    </div>
-    <div class="meta">
-      <strong>INVOICE ${esc(calc.invoiceNumber)}</strong><br/>
-      Period: ${esc(monthEn)} (B.E. ${calc.buddhistYear})<br/>
-      Season: ${esc(calc.season)}
-    </div>
-  </div>
-
-  <h2>1. Monthly Expenses Breakdown</h2>
-  <table>
-    <thead><tr><th>Description</th><th class="num">Full (100%)</th><th class="num">SPA Share</th></tr></thead>
-    <tbody>
-      <tr><td>Staff Salaries (SPA)</td><td class="num">${thb(calc.costs.salaryFull)}</td><td class="num">${thb(calc.costs.salaryShare)}</td></tr>
-      <tr><td>Water</td><td class="num">${calc.costs.waterUnitsFull.toFixed(2)} u</td><td class="num">${thb(calc.costs.waterCost)} (${calc.costs.waterUnitsShare.toFixed(2)} u)</td></tr>
-      <tr><td>Shop Electricity</td><td class="num">${calc.costs.shopUnitsFull.toFixed(2)} kWh</td><td class="num">${thb(calc.costs.shopCost50)} (${calc.costs.shopUnitsShare.toFixed(2)} kWh)</td></tr>
-      <tr><td>Shop Fridge Electricity (net of 50% Ice Machine: -${thb(calc.costs.iceCost50)})</td><td class="num">${calc.costs.fridgeUnitsFull.toFixed(2)} kWh</td><td class="num">${thb(calc.costs.fridgeNetCost)}</td></tr>
-      <tr><td>Ordinary Costs SPA</td><td class="num">${thb(calc.costs.ordinaryFull)}</td><td class="num">${thb(calc.costs.ordinaryShare)}</td></tr>
-      <tr><td>Food Shop</td><td class="num">${thb(calc.costs.foodFull)}</td><td class="num">${thb(calc.costs.foodShare)}</td></tr>
-      <tr class="total-row"><td colspan="2">TOTAL SPA COSTS</td><td class="num">${thb(calc.costs.total)}</td></tr>
-    </tbody>
-  </table>
-
-  <h2>2. Perpetual Cash Balance</h2>
-  <table class="ledger">
-    <tbody>
-      <tr><td>Opening Cash Balance</td><td class="num">${thb(calc.openingCashBalance)}</td></tr>
-      <tr><td>Monthly Net Position (excl. utilities: ${thb(calc.totalWithoutUtilities)})</td><td class="num">${thb(calc.totalNetGain)}</td></tr>
-      <tr><td>Transfers IN (received from Valerio)</td><td class="num">+ ${thb(calc.transfersIn)}</td></tr>
-      <tr><td>Transfers OUT (paid to Valerio)</td><td class="num">- ${thb(calc.transfersOut)}</td></tr>
-      <tr class="total-row"><td>CLOSING CASH BALANCE</td><td class="num">${thb(calc.closingCashBalance)}</td></tr>
-    </tbody>
-  </table>
-
-  <div class="footer">Generated by Flower Power Village Accounting Engine · ${esc(new Date().toISOString().slice(0, 10))}</div>
-</body></html>`;
+export function buildWeeAccountingHtml(calc: WeeInvoiceCalc): string {
+  return wrapHtml(`InvoiceWee ${calc.period}b`, accountingStyles(), renderWeeAccountingBody(calc));
 }
 
+// ============================================================
+// 4. SPA (a) — InvoiceSpa YYYY-MMa.pdf
+// ============================================================
+function renderSpaInvoiceBody(calc: SpaInvoiceCalc, config?: VillageSeasonConfig): string {
+  const rules = config?.partnerRules;
+  const waterPct = rules?.spaWaterSharePct ?? 10;
+  const icePct = rules?.spaIceSharePct ?? 50;
+  const shopPct = rules?.spaShopSharePct ?? 50;
+  const fridgePct = rules?.spaFridgeSharePct ?? 100;
+  const ordPct = rules?.spaOrdinarySharePct ?? 50;
+  const foodPct = rules?.spaFoodSharePct ?? 100;
+
+  return `
+    <div class="sheet">
+      <div class="inv-top">
+        <div class="inv-title">INVOICE - ใบแจ้งหนี้</div>
+        <div class="inv-partner">SPA</div>
+      </div>
+      ${renderMetaBoxes(calc.period, calc.buddhistYear, calc.invoiceNumber)}
+
+      <div class="sec-title">INCOMES - รายรับ</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 78%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Income Activities</td>
+            <td class="num">${thbInt(calc.incomes.activities)}</td>
+          </tr>
+          <tr>
+            <td>Income Retreats</td>
+            <td class="num">${thbInt(calc.incomes.retreats)}</td>
+          </tr>
+          <tr>
+            <td>Income Tuk Tuk 50%</td>
+            <td class="num">${thbInt(calc.incomes.tukTuk50)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-title">COSTS - ต้นทุน</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 64%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 14%;">N - หน่วย</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Salary</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.salaryShare)}</td>
+          </tr>
+          <tr>
+            <td>Water ${esc(waterPct)}%</td>
+            <td class="unit">${numUnits(calc.costs.waterUnitsFull)}</td>
+            <td class="num">${thbInt(calc.costs.waterCost)}</td>
+          </tr>
+          <tr>
+            <td>Electricity Yoga and Sauna 50%</td>
+            <td class="unit">${numUnits(calc.costs.yogaSaunaUnitsShare)}</td>
+            <td class="num">${thbInt(calc.costs.yogaSaunaCost50)}</td>
+          </tr>
+          <tr>
+            <td>Electricity Ice Machine ${esc(icePct)}%</td>
+            <td class="unit">${numUnits(calc.costs.iceUnitsShare)}</td>
+            <td class="num">${thbInt(calc.costs.iceCost50)}</td>
+          </tr>
+          <tr>
+            <td>Electricity Shop ${esc(shopPct)}%</td>
+            <td class="unit">${numUnits(calc.costs.shopUnitsFull)}</td>
+            <td class="num">${thbSmart(calc.costs.shopCost50)}</td>
+          </tr>
+          <tr>
+            <td>Electricity Fridge Shop ${esc(fridgePct)}%</td>
+            <td class="unit">${numUnits(calc.costs.fridgeUnitsFull)}</td>
+            <td class="num">${thbSmart(calc.costs.fridgeNetCost)}</td>
+          </tr>
+          <tr class="tall">
+            <td>Ordinary Costs ${esc(ordPct)}%</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.ordinaryShare)}</td>
+          </tr>
+          <tr class="tall">
+            <td>Construction Costs 50%</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.constructionShare)}</td>
+          </tr>
+          <tr>
+            <td>Food ${esc(foodPct)}%</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.foodShare)}</td>
+          </tr>
+          <tr class="total-row">
+            <td>Total Costs</td>
+            <td class="unit"></td>
+            <td class="num">${thbInt(calc.costs.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="sec-title">BALANCE - ยอด ดุล</div>
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th style="width: 78%;">DESCRIPTION - รายละเอียด</th>
+            <th style="width: 22%;">TOTAL- ยอดรวม</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Total Cash Available<span class="th-sub">เงินที่มีอยู่ทั้งหมด</span></td>
+            <td class="num">${thbInt(calc.closingCashBalance)}</td>
+          </tr>
+          <tr class="tall">
+            <td>Total Gain without Constructions</td>
+            <td class="num">${thbInt(calc.gainWithoutConstructions)}</td>
+          </tr>
+          <tr class="tall total-row">
+            <td>Total Net Gain</td>
+            <td class="num">${thbInt(calc.totalNetGain)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      ${renderPaymentFooter(rules?.spaPaymentFooterEn, rules?.spaPaymentFooterTh)}
+    </div>
+  `;
+}
+
+export function buildSpaInvoiceHtml(
+  calc: SpaInvoiceCalc,
+  config?: VillageSeasonConfig
+): string {
+  return wrapHtml(`InvoiceSpa ${calc.period}a`, invoiceStyles(), renderSpaInvoiceBody(calc, config));
+}
+
+// ============================================================
+// 5. SPA (b) — InvoiceSpa YYYY-MMb.pdf
+// ============================================================
+function renderSpaAccountingBody(calc: SpaInvoiceCalc): string {
+  const yearStr = getYearStr(calc.period);
+  const monthEn = getMonthFullEn(calc.period);
+  const costItems = calc.costItems || [];
+  const transferItems = calc.transferItems || [];
+  const costTotal100 = costItems.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const costTotal50 = costTotal100 * 0.5;
+
+  const transferRows =
+    transferItems.length === 0
+      ? `<tr><td colspan="3" class="ctr" style="color:#64748b;">No transfers recorded</td></tr>`
+      : transferItems
+          .map(
+            (t) => `
+          <tr>
+            <td class="ctr" style="width: 28%;">${esc(t.date)}</td>
+            <td style="width: 48%;">${esc(t.description)}</td>
+            <td class="num" style="width: 24%;">${thbInt(t.amount)}</td>
+          </tr>`
+          )
+          .join("");
+
+  const costRows =
+    costItems.length === 0
+      ? `<tr><td colspan="3" class="ctr" style="color:#64748b;">No SPA cost entries for this month</td></tr>`
+      : costItems
+          .map(
+            (r) => `
+          <tr>
+            <td class="ctr" style="width: 26%;">${esc(r.date)}</td>
+            <td style="width: 52%;">${esc(r.description)}</td>
+            <td class="num" style="width: 22%;">${thbSmart(r.amount)}</td>
+          </tr>`
+          )
+          .join("");
+
+  return `
+    <div class="acc-sheet">
+      <div class="top-grid" style="align-items: flex-start;">
+        <div style="width: 54%;">
+          <div class="spa-top-left-head">
+            <table class="acc-table" style="width: 54%;">
+              <tr>
+                <td class="blue bold" style="width: 48%;">YEAR</td>
+                <td class="ctr" style="width: 52%;">${esc(yearStr)}</td>
+              </tr>
+              <tr>
+                <td class="blue bold">MONTH</td>
+                <td class="ctr">${esc(monthEn)}</td>
+              </tr>
+            </table>
+            <div class="spa-acc-title">ACCOUNTING SPA</div>
+          </div>
+
+          <table class="acc-table" style="width: 100%; border-top: none;">
+            <thead>
+              <tr class="green">
+                <th style="width: 28%; border-top: none;">DATE</th>
+                <th style="width: 48%; border-top: none;">DESCRIPTION</th>
+                <th style="width: 24%; border-top: none;">MONEY<br/>TRANSFERS</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${transferRows}
+            </tbody>
+          </table>
+        </div>
+
+        <table class="acc-table" style="width: 43%; margin-top: 14px;">
+          <tr>
+            <td class="green" style="width: 68%;">INCOME OF THE MONTH</td>
+            <td class="num" style="width: 32%;">${thbInt(calc.totalNetGain)}</td>
+          </tr>
+          <tr>
+            <td class="green">TOTAL CASH AVAILABLE BEFORE</td>
+            <td class="num">${thbInt(calc.openingCashBalance)}</td>
+          </tr>
+          <tr>
+            <td class="green bold">TOTAL CASH AVAILABLE NOW</td>
+            <td class="num bold">${thbInt(calc.closingCashBalance)}</td>
+          </tr>
+        </table>
+      </div>
+
+      <div class="sec-label" style="margin-top: 16px;">COSTS OF THE MONTH:</div>
+      <table class="acc-table" style="width: 54%;">
+        <thead>
+          <tr class="green">
+            <th style="width: 26%;">DATE</th>
+            <th style="width: 52%;">DESCRIPTION</th>
+            <th style="width: 22%;">COST</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${costRows}
+          <tr class="total-inline">
+            <td class="no-border" colspan="2" style="text-align: right; font-weight: 700;">TOTAL:</td>
+            <td class="num bold">${thbSmart(costTotal100)}</td>
+          </tr>
+          <tr class="total-inline">
+            <td class="no-border" colspan="2" style="text-align: right; font-weight: 700;">TOTAL 50%:</td>
+            <td class="num bold">${thbSmart(costTotal50)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+export function buildSpaAccountingHtml(calc: SpaInvoiceCalc): string {
+  return wrapHtml(`InvoiceSpa ${calc.period}b`, accountingStyles(), renderSpaAccountingBody(calc));
+}
+
+// ============================================================
+// Preview HTML (combined a + b for instant browser view)
+// ============================================================
+export function buildPartnerPreviewHtml(params: {
+  partner: PartnerCode;
+  ponInvoice?: PonInvoiceCalc;
+  weeInvoice?: WeeInvoiceCalc;
+  spaInvoice?: SpaInvoiceCalc;
+  config?: VillageSeasonConfig;
+  activeDevInvestments?: DevInvestmentRecord[];
+}): string {
+  if (params.partner === "PON" && params.ponInvoice) {
+    return buildPonInvoiceHtml(
+      params.ponInvoice,
+      params.activeDevInvestments || [],
+      params.config
+    );
+  }
+  if (params.partner === "WEE" && params.weeInvoice) {
+    const combinedStyles = `${invoiceStyles()}\n${accountingStyles().replace(/@page\s*\{[^}]*\}/g, "")}`;
+    return wrapHtml(
+      `InvoiceWee ${params.weeInvoice.period} (Preview a + b)`,
+      combinedStyles,
+      `${renderWeeInvoiceBody(params.weeInvoice, params.config)}
+       <div class="page-break"></div>
+       ${renderWeeAccountingBody(params.weeInvoice)}`
+    );
+  }
+  if (params.partner === "SPA" && params.spaInvoice) {
+    const combinedStyles = `${invoiceStyles()}\n${accountingStyles().replace(/@page\s*\{[^}]*\}/g, "")}`;
+    return wrapHtml(
+      `InvoiceSpa ${params.spaInvoice.period} (Preview a + b)`,
+      combinedStyles,
+      `${renderSpaInvoiceBody(params.spaInvoice, params.config)}
+       <div class="page-break"></div>
+       ${renderSpaAccountingBody(params.spaInvoice)}`
+    );
+  }
+  throw new Error(`Dati fattura mancanti per preview partner ${params.partner}.`);
+}
+
+export function buildSavedInvoicePreviewHtml(params: {
+  partner: PartnerCode;
+  period: string;
+  season: string;
+  invoiceNumber: string;
+  openingCashBalance: number;
+  monthlyNetGain: number;
+  monthlyTransfersNet: number;
+  closingCashBalance: number;
+  snapshot: Record<string, unknown>;
+  config?: VillageSeasonConfig;
+}): string {
+  const snap = params.snapshot || {};
+  // If full calc snapshot is already stored, reuse 1:1 builder directly
+  if (params.partner === "PON" && snap.incomes && snap.costs) {
+    return buildPonInvoiceHtml(snap as unknown as PonInvoiceCalc, [], params.config);
+  }
+  if (params.partner === "WEE" && Array.isArray(snap.details) && snap.costs) {
+    return buildPartnerPreviewHtml({
+      partner: "WEE",
+      weeInvoice: snap as unknown as WeeInvoiceCalc,
+      config: params.config,
+    });
+  }
+  if (params.partner === "SPA" && snap.incomes && snap.costs) {
+    return buildPartnerPreviewHtml({
+      partner: "SPA",
+      spaInvoice: snap as unknown as SpaInvoiceCalc,
+      config: params.config,
+    });
+  }
+
+  // Otherwise render archived legacy PDF summary snapshot in exact 1:1 invoice style
+  const pv = (snap.pdfValues as Record<string, unknown>) || snap;
+  const buddhistYear = Number.parseInt(params.period.slice(0, 4), 10) + 543;
+  const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+  if (params.partner === "PON") {
+    const calc: PonInvoiceCalc = {
+      partner: "PON",
+      period: params.period,
+      season: params.season,
+      invoiceNumber: params.invoiceNumber,
+      buddhistYear,
+      incomes: {
+        bungalowsFp: num(pv.bungalows),
+        restaurant: num(pv.restaurant),
+        market: num(pv.market),
+        extra: num(pv.spa),
+        total: num(pv.totIncomes),
+      },
+      costs: {
+        salaryRaw: 0,
+        salaryMultiplier: 0.82,
+        salaryNet: num(pv.salary),
+        electricityUnits: num(pv.elecUnits),
+        electricityCost: num(pv.elec),
+        ordinaryCosts: num(pv.ordinary),
+        foodStaff: 0,
+        ordinaryPlusFoodStaff: num(pv.ordinary),
+        maintenanceFp: num(pv.maint),
+        accountingCosts: num(pv.accounting),
+        total: num(pv.totCosts),
+      },
+      exemptDevAmount: 0,
+      netVillageIncome: num(pv.netIncome ?? params.monthlyNetGain),
+      commissionPct: 10,
+      commissionAmount: num(pv.commission ?? params.closingCashBalance),
+    };
+    return buildPonInvoiceHtml(calc, [], params.config);
+  }
+
+  if (params.partner === "WEE") {
+    const calc: WeeInvoiceCalc = {
+      partner: "WEE",
+      period: params.period,
+      season: params.season,
+      invoiceNumber: params.invoiceNumber,
+      buddhistYear,
+      mode: "checkin_month",
+      invoiceDiscountPct: 0,
+      details: [],
+      roomsRentalFull: num(pv.rooms50) * 2,
+      roomsRentalShare: num(pv.rooms50),
+      costs: {
+        salaryFull: 0,
+        salaryShare: num(pv.salary),
+        electricityUnitsFull: 0,
+        electricityUnitsShare: num(pv.elecUnits),
+        electricityCost: num(pv.elec),
+        waterUnitsFull: 0,
+        waterUnitsShare: num(pv.waterUnits),
+        waterCost: num(pv.water),
+        ordinaryFull: 0,
+        ordinaryShare: num(pv.ordinary),
+        constructionFull: 0,
+        constructionShare: num(pv.construction),
+        total: num(pv.totCosts),
+      },
+      gainWithoutConstructions: num(pv.gainNoConst ?? params.monthlyNetGain),
+      totalNetGain: num(pv.netGain ?? params.monthlyNetGain),
+      transfersOut: 0,
+      transfersIn: 0,
+      transfersNet: params.monthlyTransfersNet,
+      openingCashBalance: params.openingCashBalance,
+      closingCashBalance: num(pv.cashAvail ?? params.closingCashBalance),
+    };
+    return buildWeeInvoiceHtml(calc, params.config);
+  }
+
+  const calc: SpaInvoiceCalc = {
+    partner: "SPA",
+    period: params.period,
+    season: params.season,
+    invoiceNumber: params.invoiceNumber,
+    buddhistYear,
+    incomes: {
+      activities: num(pv.act),
+      retreats: num(pv.retreats),
+      tukTuk50: num(pv.tukTuk50),
+      total: num(pv.act) + num(pv.retreats) + num(pv.tukTuk50),
+    },
+    costs: {
+      salaryFull: 0,
+      salaryShare: num(pv.salary),
+      waterUnitsFull: num(pv.waterUnits),
+      waterUnitsShare: 0,
+      waterCost: num(pv.water),
+      yogaSaunaUnitsFull: 0,
+      yogaSaunaUnitsShare: num(pv.yogaUnits),
+      yogaSaunaCost50: num(pv.yogaSauna),
+      iceUnitsFull: 0,
+      iceUnitsShare: num(pv.iceUnits),
+      iceCost50: num(pv.ice),
+      shopUnitsFull: num(pv.shopUnits),
+      shopUnitsShare: 0,
+      shopCost50: num(pv.shop),
+      fridgeUnitsFull: num(pv.fridgeUnits),
+      fridgeUnitsShare: 0,
+      fridgeGrossCost: num(pv.fridge),
+      fridgeNetCost: num(pv.fridge),
+      ordinaryFull: 0,
+      ordinaryShare: num(pv.ordinary),
+      constructionFull: 0,
+      constructionShare: num(pv.construction),
+      foodFull: 0,
+      foodShare: num(pv.food),
+      total: num(pv.totCosts),
+    },
+    totalWithoutUtilities: 0,
+    gainWithoutConstructions: num(pv.gainNoConst ?? params.monthlyNetGain),
+    totalNetGain: num(pv.netGain ?? params.monthlyNetGain),
+    transfersIn: 0,
+    transfersOut: 0,
+    transfersNet: params.monthlyTransfersNet,
+    openingCashBalance: params.openingCashBalance,
+    closingCashBalance: num(pv.cashAvail ?? params.closingCashBalance),
+  };
+  return buildSpaInvoiceHtml(calc, params.config);
+}
+
+// ============================================================
+// PDF Export Helpers (writes exact legacy filenames to Drive)
+// ============================================================
 export function resolveVillageInvoicesBaseFolder(): string {
   return resolveDriveSubpath("Accounting-Village-Invoices", ["Accounting Flower Power Village"]);
+}
+
+export interface ExportedPdfFile {
+  fileName: string;
+  filePath: string;
 }
 
 export async function exportPartnerInvoicePdf(params: {
@@ -294,27 +1271,99 @@ export async function exportPartnerInvoicePdf(params: {
   ponInvoice?: PonInvoiceCalc;
   weeInvoice?: WeeInvoiceCalc;
   spaInvoice?: SpaInvoiceCalc;
+  config?: VillageSeasonConfig;
   activeDevInvestments?: DevInvestmentRecord[];
-}): Promise<{ fileName: string; filePath: string; folderPath: string }> {
-  const monthEn = formatEnglishMonthYear(params.period);
-  const folderPath = path.join(resolveVillageInvoicesBaseFolder(), params.season, params.period);
+  outputFolderOverride?: string;
+}): Promise<{
+  fileName: string;
+  filePath: string;
+  files: ExportedPdfFile[];
+  folderPath: string;
+}> {
+  const folderPath =
+    params.outputFolderOverride ||
+    path.join(resolveVillageInvoicesBaseFolder(), params.season, params.period);
   if (!fs.existsSync(folderPath)) {
     fs.mkdirSync(folderPath, { recursive: true });
   }
-  const fileName = `${params.partner}_Invoice_${monthEn}.pdf`;
-  const filePath = path.join(folderPath, fileName);
 
-  let html = "";
+  const jobs: Array<{ fileName: string; html: string }> = [];
+
   if (params.partner === "PON" && params.ponInvoice) {
-    html = buildPonInvoiceHtml(params.ponInvoice, params.activeDevInvestments || []);
+    jobs.push({
+      fileName: `InvoicePon ${params.period}.pdf`,
+      html: buildPonInvoiceHtml(
+        params.ponInvoice,
+        params.activeDevInvestments || [],
+        params.config
+      ),
+    });
   } else if (params.partner === "WEE" && params.weeInvoice) {
-    html = buildWeeInvoiceHtml(params.weeInvoice);
+    jobs.push({
+      fileName: `InvoiceWee ${params.period}a.pdf`,
+      html: buildWeeInvoiceHtml(params.weeInvoice, params.config),
+    });
+    jobs.push({
+      fileName: `InvoiceWee ${params.period}b.pdf`,
+      html: buildWeeAccountingHtml(params.weeInvoice),
+    });
   } else if (params.partner === "SPA" && params.spaInvoice) {
-    html = buildSpaInvoiceHtml(params.spaInvoice);
+    jobs.push({
+      fileName: `InvoiceSpa ${params.period}a.pdf`,
+      html: buildSpaInvoiceHtml(params.spaInvoice, params.config),
+    });
+    jobs.push({
+      fileName: `InvoiceSpa ${params.period}b.pdf`,
+      html: buildSpaAccountingHtml(params.spaInvoice),
+    });
   } else {
     throw new Error(`Dati fattura mancanti per partner ${params.partner}.`);
   }
 
-  await renderHtmlToPdfFile(html, filePath);
-  return { fileName, filePath, folderPath };
+  const files: ExportedPdfFile[] = [];
+  for (const job of jobs) {
+    const filePath = path.join(folderPath, job.fileName);
+    await renderHtmlToPdfFile(job.html, filePath);
+    files.push({ fileName: job.fileName, filePath });
+  }
+
+  return {
+    fileName: files[0].fileName,
+    filePath: files[0].filePath,
+    files,
+    folderPath,
+  };
+}
+
+export async function exportAllPartnerInvoicesPdf(params: {
+  season: string;
+  period: string;
+  ponInvoice: PonInvoiceCalc;
+  weeInvoice: WeeInvoiceCalc;
+  spaInvoice: SpaInvoiceCalc;
+  config?: VillageSeasonConfig;
+  activeDevInvestments?: DevInvestmentRecord[];
+  outputFolderOverride?: string;
+}): Promise<{
+  files: ExportedPdfFile[];
+  folderPath: string;
+}> {
+  const allFiles: ExportedPdfFile[] = [];
+  let folderPath = "";
+  for (const partner of ["PON", "WEE", "SPA"] as PartnerCode[]) {
+    const res = await exportPartnerInvoicePdf({
+      partner,
+      season: params.season,
+      period: params.period,
+      ponInvoice: params.ponInvoice,
+      weeInvoice: params.weeInvoice,
+      spaInvoice: params.spaInvoice,
+      config: params.config,
+      activeDevInvestments: params.activeDevInvestments,
+      outputFolderOverride: params.outputFolderOverride,
+    });
+    folderPath = res.folderPath;
+    allFiles.push(...res.files);
+  }
+  return { files: allFiles, folderPath };
 }

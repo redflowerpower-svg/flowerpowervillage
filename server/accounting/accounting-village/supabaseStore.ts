@@ -468,6 +468,16 @@ export async function listPartnerInvoices(
   return (data || []).map((r) => rowToInvoice(r as Record<string, unknown>));
 }
 
+export async function listAllPartnerInvoices(): Promise<PartnerInvoiceRecord[]> {
+  const sb = getSupabaseAdmin();
+  const { data, error } = await sb
+    .from("acc_village_partner_invoices")
+    .select("*")
+    .order("period", { ascending: false });
+  if (error) throw new Error(`Impossibile leggere storico acc_village_partner_invoices: ${error.message}`);
+  return (data || []).map((r) => rowToInvoice(r as Record<string, unknown>));
+}
+
 export async function upsertPartnerInvoice(inv: PartnerInvoiceRecord): Promise<PartnerInvoiceRecord> {
   const sb = getSupabaseAdmin();
   const now = new Date().toISOString();

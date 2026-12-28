@@ -41,6 +41,7 @@ export interface VillageAccountingPayload {
   weeInvoice: WeeInvoiceCalc;
   spaInvoice: SpaInvoiceCalc;
   savedInvoices: PartnerInvoiceRecord[];
+  allPartnerInvoices: PartnerInvoiceRecord[];
   devInvestments: DevInvestmentRecord[];
   history: HistoricalRecord[];
   kbankFpvPdf: {
