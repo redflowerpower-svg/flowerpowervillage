@@ -188,6 +188,28 @@ export function resolveBranchFromThread(
   return "pizza";
 }
 
+export function matchVillageRestOutCost(
+  text: string
+): { label: string } | null {
+  const s = String(text || "");
+  if (/\b(CP\s*AXTRA|CP\s*ASTRA|CPIASTRA|MAKRO|MACRO|MARKRO)\b|แม็คโคร/i.test(s)) {
+    return { label: "Makro" };
+  }
+  if (/\bZAINO\b/i.test(s)) {
+    return { label: "Zaino" };
+  }
+  if (/AOUYPORN\s*BOON/i.test(s)) {
+    return { label: "Aouyporn Boon" };
+  }
+  if (/THAI\s*ORGA/i.test(s)) {
+    return { label: "Thai Orga" };
+  }
+  if (/\bDAVID\b/i.test(s)) {
+    return { label: "David" };
+  }
+  return null;
+}
+
 export function classifyVillageSlip(
   parsed: ParsedSlip,
   caption: string,
@@ -1694,11 +1716,12 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
 
     const vClass = classifyVillageSlip(parsed, caption, suppliers);
     const pClass = classifyPizzaSlip(parsed, caption);
+    const combinedSlipText = `${caption} ${parsed.recipientName} ${parsed.memo} ${parsed.suggestedDescription}`;
     const isPjPower =
       vClass.code === "ENERGY-FP" &&
-      /P\.?\s*J\.?\s*POWER|พีเจ\s*เพาเวอร์/i.test(
-        `${caption} ${parsed.recipientName} ${parsed.memo} ${parsed.suggestedDescription}`
-      );
+      /P\.?\s*J\.?\s*POWER|พีเจ\s*เพาเวอร์/i.test(combinedSlipText);
+    const restOutMatch =
+      branch === "village" && !isPjPower ? matchVillageRestOutCost(combinedSlipText) : null;
 
     const draftId = crypto.randomBytes(5).toString("hex");
     const draft: SlipDraft = {
@@ -1716,14 +1739,25 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
       referenceId: parsed.referenceId,
       memo: parsed.memo,
       caption,
-      villageCode: isPjPower ? "ENERGY-FP" : vClass.code,
-      villageTarget: "cost",
-      villageDescription: isPjPower ? "Energy (select meter)" : vClass.description,
+      villageCode: isPjPower ? "ENERGY-FP" : restOutMatch ? "ORDINARY" : vClass.code,
+      villageTarget: restOutMatch ? "rest_out_cost" : "cost",
+      villageDescription: isPjPower
+        ? "Energy (select meter)"
+        : restOutMatch
+        ? restOutMatch.label
+        : vClass.description,
       isElectricity: isPjPower,
       appliedRestOutCostAmount: 0,
       pizzaMethod: pClass.method,
       pizzaDescription: pClass.description,
-      matchedRule: branch === "village" ? (isPjPower ? "Electricity: PJ Power (select meter)" : vClass.matchedRule) : pClass.matchedRule,
+      matchedRule:
+        branch === "village"
+          ? isPjPower
+            ? "Electricity: PJ Power (select meter)"
+            : restOutMatch
+            ? `Auto: Out Cost Restaurant (${restOutMatch.label})`
+            : vClass.matchedRule
+          : pClass.matchedRule,
       duplicateWarning: "",
       createdAt: new Date().toISOString(),
     };
@@ -1771,7 +1805,11 @@ export async function handleAccountingSlipWebhook(req: VercelRequest, res: Verce
     draft.duplicateWarning = dupCheck.warning;
     step = "auto_archive";
     if (draft.branch === "village") {
-      await commitVillageSlip(sb, draft);
+      if (draft.villageTarget === "rest_out_cost") {
+        await addVillageRestaurantOutCost(sb, draft);
+      } else {
+        await commitVillageSlip(sb, draft);
+      }
       draft.archived = true;
     } else {
       const { sheetSynced } = await commitPizzaSlipWithSheetSync(
