@@ -6,8 +6,8 @@
  * Serves monthly attachments for:
  *   1. LINE MAN Wongnai (REPORT_<MMM><YY>.csv or fallback daily Balance-Report-YYYY-MM-DD.csv)
  *   2. ShopeeFood (03_รายงานยอดขายสะสมประจำเดือน_*_<DD><Mmm><YY>.xlsx)
- *   3. K-Shop QR (KPSR_*.csv + KPSR_*.pdf, password 7820 unlocked locally by mupdf)
- *   4. KBank E-Statements (FPP 782-0 & FPV 786-7, password 09083 unlocked locally by mupdf)
+ *   3. K-Shop QR (KPSR_*.csv + KPSR_*.pdf, unlocked locally by mupdf via KSHOP_PDF_PASSWORD)
+ *   4. KBank E-Statements (FPP 782-0 & FPV 786-7, unlocked locally by mupdf via KBANK_PDF_PASSWORD)
  *      — works both with direct KBank emails and forwarded emails from redflowerpower@gmail.com
  */
 

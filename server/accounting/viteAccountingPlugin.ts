@@ -829,7 +829,7 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
       return true;
     }
 
-    // 5e. Pizzeria & KBank Gmail Bridge (K-Shop CSV+PDF 7820, LINE MAN, ShopeeFood, KBank FPP/FPV 09083)
+    // 5e. Pizzeria & KBank Gmail Bridge (K-Shop CSV+PDF, LINE MAN, ShopeeFood, KBank FPP/FPV)
     if (route === "gmail-bridge" && method === "POST") {
       const body = await readJsonBody<{
         action: "import-kshop" | "import-agencies" | "import-kbank";
@@ -854,7 +854,7 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
         }
         const result = await importKbankFromGmail(year, month, {
           slot: body.slot || "both",
-          password: body.password || "09083",
+          password: (body.password || getAccountingEnv("KBANK_PDF_PASSWORD")).trim(),
         });
         const ponStatus = await scanPonMonthStatus(year, month);
         sendJson(res, 200, { ok: true, result, status: ponStatus });
@@ -871,7 +871,7 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
 
       if (body.action === "import-kshop") {
         const result = await importKshopFromGmail(year, month, {
-          password: body.password || "7820",
+          password: (body.password || getAccountingEnv("KSHOP_PDF_PASSWORD")).trim(),
         });
         const ponStatus = await scanPonMonthStatus(year, month);
         sendJson(res, 200, { ok: true, result, status: ponStatus });
@@ -1320,7 +1320,7 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
           const formData = await readFormData(req);
           const file = formData.get("file");
           const slot = String(formData.get("slot") || "") as PonUploadSlot;
-          const password = String(formData.get("password") || "7820");
+          const password = String(formData.get("password") || "").trim();
           const { year, month } = parseYearMonth(
             formData.get("year") ? String(formData.get("year")) : null,
             formData.get("month") ? String(formData.get("month")) : null
@@ -1395,7 +1395,11 @@ async function handleAccountingRequest(req: IncomingMessage, res: ServerResponse
 
         if (body.action === "unlock-kpsr" || body.action === "unlock-pdf") {
           const slot: PonUploadSlot = body.slot || "kpsr";
-          const defaultPwd = slot === "kpsr" ? "7820" : "09083";
+          const defaultPwd = (
+            slot === "kpsr"
+              ? getAccountingEnv("KSHOP_PDF_PASSWORD")
+              : getAccountingEnv("KBANK_PDF_PASSWORD")
+          ).trim();
           const unlockResult = await unlockExistingPonPdf({
             year,
             month,

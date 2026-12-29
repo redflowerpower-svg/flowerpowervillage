@@ -3,6 +3,14 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🔐 [29/12/2026] · PULIZIA PASSWORD GENERICHE SEGNALATE DA GITGUARDIAN (COMMIT `ec8c7fa`)
+- Rimossi tutti i codici di sblocco PDF (`KBank`, `K-Shop`) e il PIN di fallback scritti in chiaro nei file sorgente e nei commenti della contabilità: [envLoader.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/envLoader.ts), [accountingPon.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/pon/accountingPon.ts), [pizzeriaGmailBridge.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/gmail/pizzeriaGmailBridge.ts), [viteAccountingPlugin.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/server/accounting/viteAccountingPlugin.ts), [PonAccountingView.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/admin/accounting/views/PonAccountingView.tsx), [Code.gs (gmail-bridge)](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/google-apps-script/pizzeria-gmail-bridge/Code.gs) e [Code.gs (accounting-pizza)](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/scripts/google-apps-script/accounting-pizza/Code.gs).
+- Introdotte le chiavi ambiente dedicate **`KBANK_PDF_PASSWORD`** e **`KSHOP_PDF_PASSWORD`** lette esclusivamente lato server tramite `getAccountingEnv(...)`. Nessuna password resta nel codice client o su Git.
+- Verifica: `Select-String` (**0 occorrenze residue**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🏠 **Salvataggio locale su `staging`** (in attesa di aggiunta delle due variabili in `.env.local` e di push quando vuoi).
+
+---
+
 ### 📈 [29/12/2026] · NUOVO REPARTO STAGNO GOOGLE ADS & MAPS MARKETING (`/marketing` + `/api/marketing-api`)
 - **Fase 1 (Google Cloud & MCC):** Scheda Google Maps aggiornata (HTTPS + nuova descrizione bilingue: autentica pizza tradizionale italiana, pasta fresca, zero Napoli, zero forno a legna). Progetto `flower-power-social-studio` (`129023399780`) con API Google Business Profile attive, Google Ads API approvata su **`EXPLORER`** (`2.880` op/giorno produzione), OAuth in produzione (`1/100`) con scope `business.manage` e `adwords`, e Account Manager MCC `702-239-9693` creato a costo zero (promozione nuovi inserzionisti intatta).
 - **Fase 2 (Supabase Isolato):** Creata ed eseguita migrazione [20261229000000_create_marketing_ads_tables.sql](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/supabase/migrations/20261229000000_create_marketing_ads_tables.sql) (`marketing_campaigns`, `marketing_metrics_daily`, `promo_attribution_events`) con RLS e `GRANT` espliciti per soli `authenticated` e `service_role`.
