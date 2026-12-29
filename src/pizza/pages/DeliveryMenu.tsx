@@ -655,7 +655,8 @@ import {
   getAppliedPizzaPromo,
   setAppliedPizzaPromo,
   clearAppliedPizzaPromo,
-  fetchCloudPizzaPromoCodes
+  fetchCloudPizzaPromoCodes,
+  captureMarketingUtmParams
 } from '../services/pizzaPromoService';
 import { useLanguageStore } from '../store/languageStore';
 import { i18n } from '../data/i18n';
@@ -1495,6 +1496,7 @@ export default function DeliveryMenu() {
 
     let isMounted = true;
     const initPromo = async () => {
+      captureMarketingUtmParams();
       const params = new URLSearchParams(window.location.search);
       const urlCode = params.get('promo') || params.get('coupon');
 
