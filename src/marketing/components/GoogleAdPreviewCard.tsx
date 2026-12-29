@@ -185,12 +185,12 @@ export function GoogleAdPreviewCard({
             {selectedPhotos.map((photo) => (
               <div
                 key={`price-${photo.id}`}
-                className="bg-stone-50 border border-stone-200 rounded-lg px-2 py-1 leading-tight"
+                className="bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 leading-snug"
               >
-                <div className="text-[11px] font-semibold text-[#1a0dab] truncate max-w-[140px]">
+                <div className="text-sm font-bold text-[#1a0dab]">
                   {lang === 'th' ? photo.labelTh : photo.label}
                 </div>
-                <div className="text-[11px] font-bold text-[#137333]">
+                <div className="text-base font-black text-[#137333]">
                   {photo.priceThb} ฿
                 </div>
               </div>
@@ -206,7 +206,7 @@ export function GoogleAdPreviewCard({
           </span>
           <span className="inline-flex items-center gap-1">
             <Phone className="w-3.5 h-3.5 text-[#1a73e8]" />
-            <span>094 980 0200</span>
+            <span>0949 800 200</span>
           </span>
           <span className="inline-flex items-center gap-1 text-[#137333]">
             <Tag className="w-3.5 h-3.5" />
@@ -265,15 +265,15 @@ export function GoogleAdPreviewCard({
                   alt={photo.label}
                   className="w-full aspect-square object-cover"
                 />
-                <span className="absolute top-1.5 left-1.5 bg-amber-500 text-stone-950 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow">
+                <span className="absolute top-1.5 left-1.5 bg-amber-500 text-stone-950 text-xs font-black px-2 py-0.5 rounded-md shadow">
                   #{idx + 1}
                 </span>
-                <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-md shadow">
+                <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-sm sm:text-base font-black px-2.5 py-0.5 rounded-md shadow">
                   {photo.priceThb} ฿
                 </span>
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-2 py-1.5 leading-tight">
-                  <div className="text-[10.5px] font-bold text-amber-300 truncate">{photo.labelTh}</div>
-                  <div className="text-[9.5px] font-semibold text-white truncate">{photo.label}</div>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-2.5 py-2 leading-snug">
+                  <div className="text-sm sm:text-base font-black text-amber-300 leading-snug">{photo.labelTh}</div>
+                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">{photo.label}</div>
                 </div>
               </button>
             ))}
@@ -289,7 +289,7 @@ export function GoogleAdPreviewCard({
             <p className="text-[11px] text-stone-400">
               Clicca un piatto per aggiungerlo o toglierlo (massimo <strong>4 foto</strong> — solo pizze e paste reali, zero bevande). Al clic su <strong>Crea Campagna Pulita</strong> vengono caricate su Google Ads in formato quadrato.
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
               {CURATED_PIZZA_PASTA_PHOTOS.map((photo) => {
                 const isSelected = selectedPhotoIds.includes(photo.id);
                 const disabled = !isSelected && selectedPhotoIds.length >= 4;
@@ -314,22 +314,22 @@ export function GoogleAdPreviewCard({
                       loading="lazy"
                       className="w-full aspect-square object-cover"
                     />
-                    <span className="absolute top-1 left-1 bg-emerald-600 text-white text-[9.5px] font-black px-1.5 py-0.5 rounded-md shadow">
+                    <span className="absolute top-1.5 left-1.5 bg-emerald-600 text-white text-sm font-black px-2 py-0.5 rounded-md shadow">
                       {photo.priceThb} ฿
                     </span>
                     {isSelected && (
-                      <span className="absolute top-1 right-1 bg-emerald-500 text-stone-950 rounded-full p-0.5 shadow">
-                        <Check className="w-3 h-3" />
+                      <span className="absolute top-1.5 right-1.5 bg-emerald-500 text-stone-950 rounded-full p-1 shadow">
+                        <Check className="w-3.5 h-3.5" />
                       </span>
                     )}
-                    <div className="bg-stone-950/90 px-1.5 py-1 leading-tight">
-                      <div className="text-[9.5px] font-bold text-amber-300 truncate">
+                    <div className="bg-stone-950/95 px-2.5 py-2 space-y-0.5">
+                      <div className="text-sm font-bold text-amber-300 leading-snug">
                         {photo.labelTh}
                       </div>
-                      <div className="text-[9px] font-semibold text-white truncate">
+                      <div className="text-xs font-semibold text-white leading-snug">
                         {photo.label}
                       </div>
-                      <div className="text-[8.5px] text-stone-400">{photo.category}</div>
+                      <div className="text-[11px] text-stone-400">{photo.category}</div>
                     </div>
                   </button>
                 );
