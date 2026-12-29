@@ -3398,6 +3398,68 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         }
       }
 
+      // Step G: Optional square JPEG AD_IMAGE assets (non-blocking)
+      let imagesAttached = 0;
+      const rawImages = Array.isArray(body.selectedImages) ? body.selectedImages : [];
+      const validImages = rawImages
+        .slice(0, 4)
+        .filter(
+          (img: any) =>
+            img &&
+            typeof img.base64Jpeg === "string" &&
+            img.base64Jpeg.length > 100 &&
+            img.base64Jpeg.length < 3_000_000
+        );
+
+      if (validImages.length > 0) {
+        const assetOps = validImages.map((img: any, idx: number) => ({
+          create: {
+            name: String(img.name || `FP_Pizza_Ad_${idx + 1}_${Date.now()}`).slice(0, 120),
+            type: "IMAGE",
+            imageAsset: { data: img.base64Jpeg },
+          },
+        }));
+        const assetRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/assets:mutate`,
+          { method: "POST", body: JSON.stringify({ operations: assetOps }) },
+          accessToken,
+          config,
+          true
+        );
+        if (!assetRes.ok) {
+          warnings.push(
+            `Foto annuncio non caricate: ${assetRes.data?.error?.message || `HTTP ${assetRes.status}`}`
+          );
+        } else {
+          const assetRns = (Array.isArray(assetRes.data?.results) ? assetRes.data.results : [])
+            .map((r: any) => String(r?.resourceName || ""))
+            .filter(Boolean);
+          if (assetRns.length > 0) {
+            const linkOps = assetRns.map((asset: string) => ({
+              create: {
+                campaign: campaignResourceName,
+                asset,
+                fieldType: "AD_IMAGE",
+              },
+            }));
+            const linkRes = await fetchGoogleAdsWithVersionFallback(
+              `customers/${customerDigits}/campaignAssets:mutate`,
+              { method: "POST", body: JSON.stringify({ operations: linkOps }) },
+              accessToken,
+              config,
+              true
+            );
+            if (linkRes.ok) {
+              imagesAttached = assetRns.length;
+            } else {
+              warnings.push(
+                `Foto caricate ma non collegate alla campagna: ${linkRes.data?.error?.message || `HTTP ${linkRes.status}`}`
+              );
+            }
+          }
+        }
+      }
+
       return res.status(200).json({
         ok: true,
         campaignResourceName,
@@ -3409,6 +3471,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         keywordsCreated,
         adsCreated,
         geoZonesSynced,
+        imagesAttached,
         warnings,
       });
     }

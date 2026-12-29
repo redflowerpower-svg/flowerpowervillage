@@ -362,6 +362,7 @@ function MarketingDashboardInner({
     dailyBudgetThb: number;
     maxCpcThb: number;
     useDefaultSurgicalZones: boolean;
+    selectedImages?: Array<{ name: string; base64Jpeg: string }>;
   }) => {
     setBusyAction('create-clean');
     try {
@@ -370,7 +371,7 @@ function MarketingDashboardInner({
         res.warnings.length > 0 ? ` · Avvisi: ${res.warnings.join(' | ')}` : '';
       showToast(
         res.warnings.length === 0,
-        `Campagna "${res.campaignName}" creata IN PAUSA (0 ฿): ${res.adGroupsCreated} gruppi EN/TH, ${res.keywordsCreated} parole chiave, ${res.adsCreated} annunci, ${res.geoZonesSynced} cerchi GPS.${warnText}`
+        `Campagna "${res.campaignName}" creata IN PAUSA (0 ฿): ${res.adGroupsCreated} gruppi EN/TH, ${res.keywordsCreated} parole chiave, ${res.adsCreated} annunci, ${res.geoZonesSynced} cerchi GPS, ${res.imagesAttached || 0} foto.${warnText}`
       );
       await handleInspectLiveAds();
       await loadDashboard(dateFrom, dateTo);
