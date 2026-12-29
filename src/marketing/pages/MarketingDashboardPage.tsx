@@ -890,18 +890,25 @@ function MarketingDashboardInner({
                 ) : (
                   <div className="h-44 flex items-end gap-1 pt-4 overflow-x-auto">
                     {dailyChart.map((d) => {
-                      const pct = Math.max(6, Math.round((d.impressions / maxChartImpressions) * 100));
+                      const barPx =
+                        d.impressions > 0
+                          ? Math.max(6, Math.round((d.impressions / maxChartImpressions) * 128))
+                          : 2;
                       return (
                         <div
                           key={d.date}
-                          className="flex-1 min-w-[10px] flex flex-col items-center gap-1 group"
+                          className="flex-1 min-w-[10px] h-full flex flex-col justify-end items-center gap-1 group"
                           title={`${d.date}: ${d.impressions} visualizzazioni · ${d.actions} azioni · ${formatThb(d.costThb)}`}
                         >
                           <div
-                            className="w-full rounded-t bg-amber-500/80 group-hover:bg-amber-400 transition-colors"
-                            style={{ height: `${pct}%` }}
+                            className={`w-full rounded-t transition-colors ${
+                              d.impressions > 0
+                                ? 'bg-amber-500/85 group-hover:bg-amber-400'
+                                : 'bg-stone-800'
+                            }`}
+                            style={{ height: `${barPx}px` }}
                           />
-                          <span className="text-[9px] text-stone-500 hidden sm:block">
+                          <span className="text-[9px] text-stone-500 hidden sm:block leading-none">
                             {d.date.slice(8)}
                           </span>
                         </div>
