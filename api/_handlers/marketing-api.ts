@@ -2784,6 +2784,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           campaign.id
         FROM campaign_criterion
         WHERE campaign_criterion.type IN ('PROXIMITY', 'LOCATION', 'KEYWORD', 'AD_SCHEDULE')
+          AND campaign.status != 'REMOVED'
       `;
       const adsQuery = `
         SELECT
@@ -3764,13 +3765,22 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (kwOps.length > 0) {
           const kwRes = await fetchGoogleAdsWithVersionFallback(
             `customers/${customerDigits}/adGroupCriteria:mutate`,
-            { method: "POST", body: JSON.stringify({ operations: kwOps }) },
+            { method: "POST", body: JSON.stringify({ operations: kwOps, partialFailure: true }) },
             accessToken,
             config,
             true
           );
           if (kwRes.ok) {
-            keywordsCreated = kwOps.length;
+            const createdList = Array.isArray(kwRes.data?.results)
+              ? kwRes.data.results.filter((r: any) => Boolean(r?.resourceName))
+              : [];
+            keywordsCreated = createdList.length;
+            if (kwRes.data?.partialFailureError) {
+              const skipped = Math.max(0, kwOps.length - keywordsCreated);
+              warnings.push(
+                `Parole chiave aggiunte: ${keywordsCreated}/${kwOps.length} (${skipped} saltate da Google per policy: ${String(kwRes.data.partialFailureError?.message || "POLICY_ERROR").slice(0, 140)}).`
+              );
+            }
           } else {
             warnings.push(`Parole chiave EN/TH non aggiunte: ${formatGoogleAdsError(kwRes.data, `HTTP ${kwRes.status}`)}`);
           }
@@ -3862,9 +3872,14 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
             if (linkRes.ok) {
               imagesAttached = assetRns.length;
             } else {
-              warnings.push(
-                `Foto caricate ma non collegate alla campagna: ${formatGoogleAdsError(linkRes.data, `HTTP ${linkRes.status}`)}`
-              );
+              const formattedErr = formatGoogleAdsError(linkRes.data, `HTTP ${linkRes.status}`);
+              if (formattedErr.includes("UNSUPPORTED_FIELD_TYPE")) {
+                warnings.push(
+                  `Le ${assetRns.length} foto sono salvate nella Libreria Asset di Google Ads, ma Google non ha ancora abilitato le estensioni Immagine (AD_IMAGE) su questo account nuovo (serve storico/idoneità account): la campagna Ricerca funziona comunque al 100% con i testi.`
+                );
+              } else {
+                warnings.push(`Foto caricate ma non collegate alla campagna: ${formattedErr}`);
+              }
             }
           }
         }
@@ -4114,7 +4129,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
 
       const resMut = await fetchGoogleAdsWithVersionFallback(
         `customers/${customerDigits}/adGroupCriteria:mutate`,
-        { method: "POST", body: JSON.stringify({ operations }) },
+        { method: "POST", body: JSON.stringify({ operations, partialFailure: true }) },
         accessToken,
         config,
         true
@@ -4122,10 +4137,18 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       if (!resMut.ok) {
         return res.status(resMut.status).json({
           ok: false,
-          error: resMut.data?.error?.message || `Errore aggiunta parole chiave (HTTP ${resMut.status})`,
+          error: formatGoogleAdsError(resMut.data, `Errore aggiunta parole chiave (HTTP ${resMut.status})`),
         });
       }
-      return res.status(200).json({ ok: true, addedCount: cleaned.length, keywords: cleaned });
+      const createdResults = Array.isArray(resMut.data?.results)
+        ? resMut.data.results.filter((r: any) => Boolean(r?.resourceName))
+        : [];
+      const addedCount = createdResults.length;
+      const skippedCount = Math.max(0, cleaned.length - addedCount);
+      const partialWarning = resMut.data?.partialFailureError
+        ? `${skippedCount} parole saltate da Google per policy (${String(resMut.data.partialFailureError?.message || "POLICY_ERROR").slice(0, 140)}).`
+        : undefined;
+      return res.status(200).json({ ok: true, addedCount, skippedCount, partialWarning, keywords: cleaned });
     }
 
     // -----------------------------------------------------------------------

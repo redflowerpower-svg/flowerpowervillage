@@ -242,6 +242,8 @@ export function addPositiveKeywordsToAds(payload: {
   return authFetch<{
     ok: true;
     addedCount: number;
+    skippedCount?: number;
+    partialWarning?: string;
     keywords: Array<{ text: string; matchType: 'EXACT' | 'PHRASE' }>;
   }>('/api/marketing-api', {
     method: 'POST',

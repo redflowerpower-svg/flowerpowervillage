@@ -31,6 +31,7 @@ import { AdminAuth } from '../../admin/common/AdminAuth';
 import { GoogleAdsRemotePanel } from '../components/GoogleAdsRemotePanel';
 import { MarketingAnalystPanel } from '../components/MarketingAnalystPanel';
 import { MarketingGeoMap } from '../components/MarketingGeoMap';
+import { CLEAN_AD_PREVIEW_GROUPS } from '../data/cleanCampaignPreset';
 import {
   addNegativeKeywordsToAds,
   addPositiveKeywordsToAds,
@@ -467,6 +468,27 @@ function MarketingDashboardInner({
       await handleInspectLiveAds();
     } catch (err: any) {
       showToast(false, err?.message || 'Errore aggiunta parole negative.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSeedPositiveKeywords = async (campaignResourceName: string) => {
+    setBusyAction('seed-pos-kw');
+    try {
+      const keywords = [
+        ...CLEAN_AD_PREVIEW_GROUPS.en.keywords,
+        ...CLEAN_AD_PREVIEW_GROUPS.th.keywords,
+      ].map((k) => ({ text: k.text, matchType: k.matchType }));
+      const res = await addPositiveKeywordsToAds({ campaignResourceName, keywords });
+      const warn = res.partialWarning ? ` · ${res.partialWarning}` : '';
+      showToast(
+        res.addedCount > 0,
+        `Caricate ${res.addedCount}/${keywords.length} parole chiave EN+TH.${warn}`
+      );
+      await handleInspectLiveAds();
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore caricamento parole chiave EN+TH.');
     } finally {
       setBusyAction(null);
     }
@@ -1271,6 +1293,7 @@ function MarketingDashboardInner({
             onCreateCleanCampaign={handleCreateCleanCampaign}
             onMutateLive={handleMutateLiveAds}
             onAddNegatives={handleAddNegatives}
+            onSeedPositiveKeywords={handleSeedPositiveKeywords}
             onSeedLocalStarters={handleSeedStarters}
             onDeleteLocalCampaign={handleDeleteLocalCampaign}
           />
