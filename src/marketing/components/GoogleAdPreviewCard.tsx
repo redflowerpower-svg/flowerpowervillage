@@ -18,11 +18,13 @@ import {
   CLEAN_AD_NEGATIVES,
   CLEAN_AD_PREVIEW_GROUPS,
   CURATED_PIZZA_PASTA_PHOTOS,
+  MAX_AD_PHOTOS,
   evaluatePriceBalance,
   filterEligibleAdDishes,
   getDishPriceTier,
-  rotateBalancedFourDishes,
-  selectBalancedFourDishes,
+  pickRepresentativePriceStrip,
+  rotateBalancedEightDishes,
+  selectBalancedEightDishes,
   sortAlternatingCategories,
   type AllowedAdCategory,
   type CuratedAdPhoto,
@@ -87,19 +89,20 @@ export function GoogleAdPreviewCard({
       .filter((p): p is CuratedAdPhoto => Boolean(p))
   );
 
-  const balance = evaluatePriceBalance(selectedPhotos);
+  const balance = evaluatePriceBalance(selectedPhotos, MAX_AD_PHOTOS);
+  const priceStripPhotos = pickRepresentativePriceStrip(selectedPhotos);
 
   const safeThumbIdx = selectedPhotos.length > 0 ? activeThumbIdx % selectedPhotos.length : 0;
   const activePhoto = selectedPhotos[safeThumbIdx] || null;
 
   const handleAutoBalance = () => {
-    const balanced = selectBalancedFourDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
+    const balanced = selectBalancedEightDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
     onChangeSelectedPhotoIds(balanced.map((d) => d.id));
     setActiveThumbIdx(0);
   };
 
   const handleRotateMix = () => {
-    const rotated = rotateBalancedFourDishes(
+    const rotated = rotateBalancedEightDishes(
       CURATED_PIZZA_PASTA_PHOTOS,
       soldOutDishIds,
       selectedPhotoIds
@@ -113,7 +116,7 @@ export function GoogleAdPreviewCard({
       const next = selectedPhotoIds.filter((x) => x !== id);
       onChangeSelectedPhotoIds(next);
       if (activeThumbIdx >= next.length) setActiveThumbIdx(0);
-    } else if (selectedPhotoIds.length < 4) {
+    } else if (selectedPhotoIds.length < MAX_AD_PHOTOS) {
       onChangeSelectedPhotoIds([...selectedPhotoIds, id]);
     }
   };
@@ -239,10 +242,10 @@ export function GoogleAdPreviewCard({
           )}
         </div>
 
-        {/* Price Strip (Google Price Extension Preview) */}
-        {selectedPhotos.length > 0 && (
+        {/* Price Strip (Google Price Extension Preview — always 4 balanced representative dishes) */}
+        {priceStripPhotos.length > 0 && (
           <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-200">
-            {selectedPhotos.map((photo) => (
+            {priceStripPhotos.map((photo) => (
               <div
                 key={`price-${photo.id}`}
                 className="bg-stone-50 border border-stone-200 rounded-lg px-2 py-1 leading-tight"
@@ -282,7 +285,10 @@ export function GoogleAdPreviewCard({
             <Images className="w-4 h-4 text-amber-400" />
             <span>
               Foto dell&apos;annuncio (selezionate:{' '}
-              <strong className="text-amber-300">{selectedPhotos.length}/4</strong>)
+              <strong className="text-amber-300">
+                {selectedPhotos.length}/{MAX_AD_PHOTOS}
+              </strong>
+              )
             </span>
             <span
               id="mkt-price-balance-badge"
@@ -302,7 +308,7 @@ export function GoogleAdPreviewCard({
                   : 'bg-amber-950/60 text-amber-300 border-amber-700/50'
               }`}
             >
-              {balance.hasCategoryVariety ? '✓' : '⚠️'} {balance.distinctCategories}/4 categorie diverse
+              {balance.hasCategoryVariety ? '✓' : '⚠️'} {balance.distinctCategories}/5 categorie
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -313,7 +319,7 @@ export function GoogleAdPreviewCard({
               className="inline-flex items-center gap-1 text-[11px] font-bold bg-sky-950/70 hover:bg-sky-900/80 text-sky-300 border border-sky-700/50 px-2.5 py-1.5 rounded-xl"
             >
               <Shuffle className="w-3.5 h-3.5" />
-              <span>Ruota mix 4 categorie</span>
+              <span>Ruota mix 8 piatti (5 cat.)</span>
             </button>
             {!balance.isBalanced && (
               <button
@@ -322,7 +328,7 @@ export function GoogleAdPreviewCard({
                 onClick={handleAutoBalance}
                 className="text-[11px] font-bold bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 px-2.5 py-1.5 rounded-xl"
               >
-                Bilancia 4
+                Bilancia 8
               </button>
             )}
             <button
@@ -394,14 +400,14 @@ export function GoogleAdPreviewCard({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] text-stone-400">
-                Solo le <strong>5 categorie ammesse</strong> (niente bevande, dessert o piatti sold out). Clicca per scegliere fino a <strong>4 foto</strong> equilibrate per prezzo.
+                Solo le <strong>5 categorie ammesse</strong> (niente bevande, dessert o piatti sold out). Clicca per scegliere fino a <strong>8 foto</strong> equilibrate per prezzo.
               </p>
               <button
                 type="button"
                 onClick={handleAutoBalance}
                 className="text-[11px] font-bold bg-stone-800 hover:bg-stone-700 text-emerald-300 border border-stone-700 px-2.5 py-1 rounded-lg"
               >
-                Auto-selezione equilibrata (4)
+                Auto-selezione equilibrata (8)
               </button>
             </div>
 
@@ -441,7 +447,7 @@ export function GoogleAdPreviewCard({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[520px] overflow-y-auto pr-1">
               {filteredGallery.map((photo) => {
                 const isSelected = selectedPhotoIds.includes(photo.id);
-                const disabled = !isSelected && selectedPhotoIds.length >= 4;
+                const disabled = !isSelected && selectedPhotoIds.length >= MAX_AD_PHOTOS;
                 const tier = TIER_LABEL[getDishPriceTier(photo.priceThb)];
                 return (
                   <button

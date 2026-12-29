@@ -22,7 +22,8 @@ import {
   CLEAN_AD_NEGATIVES,
   CURATED_PIZZA_PASTA_PHOTOS,
   convertImageUrlToSquareJpegBase64,
-  selectBalancedFourDishes,
+  selectBalancedEightDishes,
+  sortAlternatingCategories,
 } from '../data/cleanCampaignPreset';
 import { GoogleAdPreviewCard } from './GoogleAdPreviewCard';
 
@@ -89,7 +90,7 @@ export function GoogleAdsRemotePanel({
   const [cleanMaxCpc, setCleanMaxCpc] = useState<string>('5');
   const [useSurgicalZones, setUseSurgicalZones] = useState<boolean>(true);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>(() =>
-    selectBalancedFourDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds).map((p) => p.id)
+    selectBalancedEightDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds).map((p) => p.id)
   );
   const [preparingImages, setPreparingImages] = useState<boolean>(false);
 
@@ -134,12 +135,14 @@ export function GoogleAdsRemotePanel({
                   if (photoCount > 0) {
                     setPreparingImages(true);
                     try {
-                      const chosen = selectedPhotoIds
-                        .map((id) => CURATED_PIZZA_PASTA_PHOTOS.find((p) => p.id === id))
-                        .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                      const chosen = sortAlternatingCategories(
+                        selectedPhotoIds
+                          .map((id) => CURATED_PIZZA_PASTA_PHOTOS.find((p) => p.id === id))
+                          .filter((p): p is NonNullable<typeof p> => Boolean(p))
+                      );
                       const converted = await Promise.all(
                         chosen.map(async (p) => {
-                          const base64Jpeg = await convertImageUrlToSquareJpegBase64(p.url, 1024);
+                          const base64Jpeg = await convertImageUrlToSquareJpegBase64(p.url, 800, 0.85);
                           return base64Jpeg ? { name: `FP_${p.id}`, base64Jpeg } : null;
                         })
                       );
