@@ -1,0 +1,974 @@
+[
+  {
+    "id": "pizza-marinara-vegan",
+    "label": "Pizza Marinara Vegan",
+    "labelTh": "พิซซ่ามารีนาร่า มังสวิรัติ",
+    "priceThb": 170,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/01-pizza-marinara-vegan.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "pizza-margherita",
+    "label": "Pizza Margherita",
+    "labelTh": "พิซซ่ามาร์การิต้า",
+    "priceThb": 190,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/02-pizza-margherita.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "calzone",
+    "label": "Calzone",
+    "labelTh": "คัลโซเน่",
+    "priceThb": 210,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/04-calzone.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-mushrooms-and-tofu-vegan",
+    "label": "Pizza Mushrooms & Tofu Vegan",
+    "labelTh": "พิซซ่าเห็ดและเต้าหู้มังสวิรัติ",
+    "priceThb": 230,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/07-pizza-mushrooms-and-tofu-vegan.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-sweet-bell-pepper-vegan",
+    "label": "Pizza Sweet Bell Pepper Vegan",
+    "labelTh": "พิซซ่าพริกหวานมังสวิรัติ",
+    "priceThb": 230,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/03-pizza-sweet-bell-pepper-vegan.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-vegetables",
+    "label": "Pizza Vegetables",
+    "labelTh": "พิซซ่าผัก",
+    "priceThb": 230,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/09-pizza-vegetables.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-bismark",
+    "label": "Pizza Bismark",
+    "labelTh": "พิซซ่าบิสมาร์ก",
+    "priceThb": 240,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/05-pizza-bismark.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "calzone-ham-and-cheese",
+    "label": "Calzone Ham & Cheese",
+    "labelTh": "คัลโซเน่แฮมและชีส",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/15-calzone-ham-and-cheese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-artichokes",
+    "label": "Pizza Artichokes",
+    "labelTh": "พิซซ่าอาร์ติโชค",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/10-pizza-artichokes.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-bacon",
+    "label": "Pizza Bacon",
+    "labelTh": "พิซซ่าเบคอน",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/11-pizza-bacon.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-ham-and-cheese",
+    "label": "Pizza Ham & Cheese",
+    "labelTh": "พิซซ่าแฮมและชีส",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/06-pizza-ham-and-cheese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-nutella",
+    "label": "Pizza Nutella",
+    "labelTh": "พิซซ่านูเทลล่า",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/08-pizza-nutella.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-pineapple",
+    "label": "Pizza Pineapple",
+    "labelTh": "พิซซ่าสับปะรด",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/12-pizza-pineapple.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-salame",
+    "label": "Pizza Salame",
+    "labelTh": "พิซซ่าสลามี",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/16-pizza-salame.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "pizza-salame-calabrese",
+    "label": "Pizza Salame Calabrese",
+    "labelTh": "พิซซ่าสลามีคาลาเบรี",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/17-pizza-salame-calabrese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-wurstel",
+    "label": "Pizza Wurstel",
+    "labelTh": "พิซซ่าใส้กรอกเยอรมัน",
+    "priceThb": 250,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/14-pizza-wurstel.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-ham-and-mushrooms",
+    "label": "Pizza Ham & Mushrooms",
+    "labelTh": "พิซซ่าแฮมและเห็ด",
+    "priceThb": 260,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/20-pizza-ham-and-mushrooms.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-bacon-bismark",
+    "label": "Pizza Bacon Bismark",
+    "labelTh": "พิซซ่าเบคอนบิสมาร์ก",
+    "priceThb": 270,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/19-pizza-bacon-bismark.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-sweet-bell-pepper-cheese",
+    "label": "Pizza Sweet Bell Pepper Cheese",
+    "labelTh": "พิซซ่าพริกหวานและชีส",
+    "priceThb": 270,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/13-pizza-sweet-bell-pepper-cheese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-pesto",
+    "label": "Pizza Pesto",
+    "labelTh": "พิซซ่าเพสโต้",
+    "priceThb": 280,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/22-pizza-pesto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-tuna",
+    "label": "Pizza Tuna",
+    "labelTh": "พิซซ่าทูน่า",
+    "priceThb": 280,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/23-pizza-tuna.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-ham-and-artichokes",
+    "label": "Pizza Ham & Artichokes",
+    "labelTh": "พิซซ่าแฮมและอาร์ติโชค",
+    "priceThb": 290,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/18-pizza-ham-and-artichokes.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-ham-and-sweet-bell-pepper",
+    "label": "Pizza Ham & Sweet Bell Pepper",
+    "labelTh": "พิซซ่าแฮมและพริกหวาน",
+    "priceThb": 290,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/21-pizza-ham-and-sweet-bell-pepper.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-hawaiian",
+    "label": "Pizza Hawaiian",
+    "labelTh": "พิซซ่าฮาวายเอี้ยน",
+    "priceThb": 290,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/24-pizza-hawaiian.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-salame-and-gorgonzola",
+    "label": "Pizza Salame & Gorgonzola",
+    "labelTh": "พิซซ่าสลามีกอร์กอนโซล่า",
+    "priceThb": 320,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/25-pizza-salame-and-gorgonzola.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-4-formaggi",
+    "label": "Pizza 4 Formaggi",
+    "labelTh": "พิซซ่าชีสสี่ชนิด",
+    "priceThb": 330,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/26-pizza-4-formaggi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-con-polpa-di-granchio",
+    "label": "Crab Pizza",
+    "labelTh": "พิซซ่าปู",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/pizza-con-polpa-di-granchio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-4-stagioni",
+    "label": "Pizza 4 Stagioni",
+    "labelTh": "พิซซ่าคาโวร์สตาจิโอเน",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/27-pizza-4-stagioni.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-capricciosa",
+    "label": "Pizza Capricciosa",
+    "labelTh": "พิซซ่าคาปริโชซ่า",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/28-pizza-capricciosa.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-flower-power",
+    "label": "Pizza Flower Power",
+    "labelTh": "พิซซ่าฟลาวเวอร์พาวเวอร์",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/29-pizza-flower-power.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-puttanesca",
+    "label": "Pizza Puttanesca",
+    "labelTh": "พิซซ่าพุตตาเนสกา",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/30-pizza-puttanesca.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-seafood",
+    "label": "Pizza Seafood",
+    "labelTh": "พิซซ่าซีฟู้ด",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/31-pizza-seafood.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-stella",
+    "label": "Pizza Stella",
+    "labelTh": "พิซซ่าดาว",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/32-pizza-stella.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-capocollo-e-anacardi",
+    "label": "Pizza with Capocollo and Cashews",
+    "labelTh": "พิซซ่าคาโปคอลโลและเม็ดมะม่วงหิมพานต์",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/pizza-capocollo-e-anacardi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-rustica-con-salsiccia-e-stilacci",
+    "label": "Rustica Pizza",
+    "labelTh": "พิซซ่ารัสติก้า",
+    "priceThb": 350,
+    "category": "Italian Pizza",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/01-Pizza/pizza-rustica-con-salsiccia-e-stilacci.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-aglio-e-olio",
+    "label": "Penne Aglio e Olio",
+    "labelTh": "เพนเน่ อาลิโอ เอ โอลิโอ",
+    "priceThb": 110,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Garlic,%20Oil%20&%20Chili/02-penne-aglio-e-olio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-aglio-e-olio",
+    "label": "Spaghetti Aglio e Olio",
+    "labelTh": "สปาเกตตี้ อาลิโอ เอ โอลิโอ",
+    "priceThb": 110,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Garlic,%20Oil%20&%20Chili/01-spaghetti-aglio-e-olio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-aglio-e-olio",
+    "label": "Tagliatelle Aglio e Olio",
+    "labelTh": "ทาเกรียเทลล่า พริกกระเทียม",
+    "priceThb": 130,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Garlic,%20Oil%20&%20Chili/03-tagliatelle-aglio-e-olio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-aglio-e-olio",
+    "label": "Gnocchi Aglio e Olio",
+    "labelTh": "ญอคคี พริกกระเทียม",
+    "priceThb": 150,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Garlic,%20Oil%20&%20Chili/04-gnocchi-aglio-e-olio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-al-pesto",
+    "label": "Penne al Pesto",
+    "labelTh": "เพนเน่ อัล เพสโต้",
+    "priceThb": 150,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Pesto%20Genovese/12-penne-al-pesto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-al-pomodoro",
+    "label": "Penne al Pomodoro",
+    "labelTh": "เพนเน่ อัล โพโมโดโร่",
+    "priceThb": 150,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Tomato%20Sauce/07-penne-al-pomodoro.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-al-pesto",
+    "label": "Spaghetti al Pesto",
+    "labelTh": "สปาเกตตี้ อัล เพสโต้",
+    "priceThb": 150,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Pesto%20Genovese/11-spaghetti-al-pesto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-al-pomodoro",
+    "label": "Spaghetti al Pomodoro",
+    "labelTh": "สปาเกตตี้ อัล โพโมโดโร่",
+    "priceThb": 150,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Tomato%20Sauce/06-spaghetti-al-pomodoro.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "penne-amatriciana",
+    "label": "Penne Amatriciana",
+    "labelTh": "เพนเน่ อามาทริเซียน่า",
+    "priceThb": 160,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Amatriciana/17-penne-amatriciana.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-amatriciana",
+    "label": "Spaghetti Amatriciana",
+    "labelTh": "สปาเกตตี้ อามาทริเซียน่า",
+    "priceThb": 160,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Amatriciana/16-spaghetti-amatriciana.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-al-pesto",
+    "label": "Tagliatelle al Pesto",
+    "labelTh": "ทาเกรียเทลล่า อัล เพสโต้",
+    "priceThb": 170,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Pesto%20Genovese/13-tagliatelle-al-pesto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-al-pomodoro",
+    "label": "Tagliatelle al Pomodoro",
+    "labelTh": "ทาเกรียเทลล่า อัล มะเขือเทศ",
+    "priceThb": 170,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Tomato%20Sauce/08-tagliatelle-al-pomodoro.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-alla-bolognese",
+    "label": "Penne alla Bolognese",
+    "labelTh": "เพนเน่ อัลลา โบโลเนเซ่",
+    "priceThb": 180,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Bolognese%20Ragu/22-penne-alla-bolognese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-alla-carbonara",
+    "label": "Penne alla Carbonara",
+    "labelTh": "เพนเน่ อัลลา คาร์โบนารา",
+    "priceThb": 180,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Carbonara/27-penne-alla-carbonara.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-alla-bolognese",
+    "label": "Spaghetti alla Bolognese",
+    "labelTh": "สปาเกตตี้ อัลลา โบโลเนเซ่",
+    "priceThb": 180,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Bolognese%20Ragu/21-spaghetti-alla-bolognese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-alla-carbonara",
+    "label": "Spaghetti alla Carbonara",
+    "labelTh": "สปาเกตตี้ อัลลา คาร์โบนารา",
+    "priceThb": 180,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Carbonara/26-spaghetti-alla-carbonara.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-amatriciana",
+    "label": "Tagliatelle Amatriciana",
+    "labelTh": "ทาเกรียเทลล่า อามาทริเซียน่า",
+    "priceThb": 180,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Amatriciana/18-tagliatelle-amatriciana.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-al-pesto",
+    "label": "Gnocchi al Pesto",
+    "labelTh": "ญอคคี อัล เพสโต้",
+    "priceThb": 190,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Pesto%20Genovese/14-gnocchi-al-pesto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-al-pomodoro",
+    "label": "Gnocchi al Pomodoro",
+    "labelTh": "ญอคคี อัล มะเขือเทศ",
+    "priceThb": 190,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Tomato%20Sauce/09-gnocchi-al-pomodoro.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-aglio-e-olio",
+    "label": "Ravioli Aglio e Olio",
+    "labelTh": "ราวิโอลี พริกกระเทียม",
+    "priceThb": 190,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Garlic,%20Oil%20&%20Chili/05-ravioli-aglio-e-olio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-amatriciana",
+    "label": "Gnocchi Amatriciana",
+    "labelTh": "ญอคคี อามาทริเซียน่า",
+    "priceThb": 200,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Amatriciana/19-gnocchi-amatriciana.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-4-formaggi",
+    "label": "Penne 4 Formaggi",
+    "labelTh": "เพนเน่ 4 ชีส",
+    "priceThb": 200,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Four%20Cheeses/32-penne-4-formaggi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-4-formaggi",
+    "label": "Spaghetti 4 Formaggi",
+    "labelTh": "สปาเก็ตตี้ 4 ชีส",
+    "priceThb": 200,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Four%20Cheeses/31-spaghetti-4-formaggi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-alla-bolognese",
+    "label": "Tagliatelle alla Bolognese",
+    "labelTh": "ทาเกรียเทลล่า อัลลา โบโลเนส",
+    "priceThb": 200,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Bolognese%20Ragu/23-tagliatelle-alla-bolognese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-alla-carbonara",
+    "label": "Tagliatelle alla Carbonara",
+    "labelTh": "ทาเกรียเทลล่า อัลลา คาร์โบนารา",
+    "priceThb": 200,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Carbonara/28-tagliatelle-alla-carbonara.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-alla-bolognese",
+    "label": "Gnocchi alla Bolognese",
+    "labelTh": "ญอคคี อัลลา โบโลเนส",
+    "priceThb": 220,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Bolognese%20Ragu/24-gnocchi-alla-bolognese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-alla-carbonara",
+    "label": "Gnocchi alla Carbonara",
+    "labelTh": "ญอคคี อัลลา คาร์โบนารา",
+    "priceThb": 220,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Carbonara/29-gnocchi-alla-carbonara.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-4-formaggi",
+    "label": "Tagliatelle 4 Formaggi",
+    "labelTh": "ทาเกรียเทลล่า 4 ชีส",
+    "priceThb": 220,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Four%20Cheeses/33-tagliatelle-4-formaggi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-flower-power",
+    "label": "Penne Flower Power",
+    "labelTh": "เพนเน่ ฟลาวเวอร์ พาวเวอร์",
+    "priceThb": 230,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Flower%20Power/37-penne-flower-power.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-al-pesto",
+    "label": "Ravioli al Pesto",
+    "labelTh": "ราวิโอลี อัล เพสโต้",
+    "priceThb": 230,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Pesto%20Genovese/15-ravioli-al-pesto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-al-pomodoro",
+    "label": "Ravioli al Pomodoro",
+    "labelTh": "ราวิโอลี อัล มะเขือเทศ",
+    "priceThb": 230,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Tomato%20Sauce/10-ravioli-al-pomodoro.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-flower-power",
+    "label": "Spaghetti Flower Power",
+    "labelTh": "สปาเกตตี้ ฟลาวเวอร์ พาวเวอร์",
+    "priceThb": 230,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Flower%20Power/36-spaghetti-flower-power.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-4-formaggi",
+    "label": "Gnocchi 4 Formaggi",
+    "labelTh": "ญอคคี 4 ชีส",
+    "priceThb": 240,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Four%20Cheeses/34-gnocchi-4-formaggi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-amatriciana",
+    "label": "Ravioli Amatriciana",
+    "labelTh": "ราวิโอลี อามาทริเซียน่า",
+    "priceThb": 240,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Amatriciana/20-ravioli-amatriciana.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "baked-bolognese-lasagna",
+    "label": "Baked Bolognese Lasagna",
+    "labelTh": "ลาซานญ่าอบซอสโบโลเนส",
+    "priceThb": 250,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/03-Lasagne/01-baked-bolognese-lasagna.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-flower-power",
+    "label": "Tagliatelle Flower Power",
+    "labelTh": "ทาเกรียเทลล่า ฟลาวเวอร์ พาวเวอร์",
+    "priceThb": 250,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Flower%20Power/38-tagliatelle-flower-power.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tagliatelle-al-nero-di-seppia-e-calamari",
+    "label": "Tagliatelle with Squid Ink & Squid",
+    "labelTh": "ตัลยาเตลเล่ ซอสหมึกดำและปลาหมึก",
+    "priceThb": 250,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/tagliatelle-al-nero-di-seppia-e-calamari.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-al-sugo-di-noci",
+    "label": "Homemade Ravioli with Ligurian Walnut Sauce",
+    "labelTh": "ราวิโอลีโฮมเมดซอสครีมวอลนัทสไตล์ลิกูเรีย",
+    "priceThb": 260,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/ravioli-al-sugo-di-noci.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-alla-bolognese",
+    "label": "Ravioli alla Bolognese",
+    "labelTh": "ราวิโอลี อัลลา โบโลเนส",
+    "priceThb": 260,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Bolognese%20Ragu/25-ravioli-alla-bolognese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-alla-carbonara",
+    "label": "Ravioli alla Carbonara",
+    "labelTh": "ราวิโอลี อัลลา คาร์โบนารา",
+    "priceThb": 260,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Carbonara/30-ravioli-alla-carbonara.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "baked-pesto-lasagna",
+    "label": "Baked Pesto Lasagna",
+    "labelTh": "ลาซานญ่าอบเพสโต้",
+    "priceThb": 270,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/03-Lasagne/02-baked-pesto-lasagna.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "gnocchi-flower-power",
+    "label": "Gnocchi Flower Power",
+    "labelTh": "ญอคคี ฟลาวเวอร์ พาวเวอร์",
+    "priceThb": 270,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Flower%20Power/39-gnocchi-flower-power.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-4-formaggi",
+    "label": "Ravioli 4 Formaggi",
+    "labelTh": "ราวิโอลี 4 ชีส",
+    "priceThb": 280,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Four%20Cheeses/35-ravioli-4-formaggi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "baked-seafood-lasagna",
+    "label": "Baked Seafood Lasagna",
+    "labelTh": "ลาซานญ่าอบซีฟู้ด",
+    "priceThb": 290,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/03-Lasagne/03-baked-seafood-lasagna.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "penne-al-salmone",
+    "label": "Penne with Salmon Cream Sauce",
+    "labelTh": "เพนเน่ซอสครีมแซลมอน",
+    "priceThb": 290,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/penne-al-salmone.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-allo-scoglio",
+    "label": "Seafood Spaghetti (Allo Scoglio)",
+    "labelTh": "สปาเก็ตตี้ซีฟู้ดสไตล์อิตาเลียน (อัลโล สโกกลิโอ)",
+    "priceThb": 290,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/spaghetti-allo-scoglio.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "ravioli-alla-crema-di-gamberi",
+    "label": "Homemade Ravioli with Prawn Bisque Cream",
+    "labelTh": "ราวิโอลีโฮมเมดซอสครีมกุ้งและบิสก์",
+    "priceThb": 300,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/ravioli-alla-crema-di-gamberi.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "ravioli-flower-power",
+    "label": "Ravioli Flower Power",
+    "labelTh": "ราวิโอลี ฟลาวเวอร์ พาวเวอร์",
+    "priceThb": 310,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/Flower%20Power/40-ravioli-flower-power.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "spaghetti-alla-polpa-di-granchio",
+    "label": "Spaghetti with Real Crab Meat",
+    "labelTh": "สปาเก็ตตี้ เนื้อปูม้าสดและมะเขือเทศเชอร์รี่",
+    "priceThb": 320,
+    "category": "Pasta e Primi",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/02-Pasta/spaghetti-alla-polpa-di-granchio.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "french-fries",
+    "label": "French Fries",
+    "labelTh": "มันฝรั่งทอด",
+    "priceThb": 90,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/07-French-Fries/01-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "egg-and-vegetable-salad",
+    "label": "Egg and Vegetable Salad",
+    "labelTh": "สลัดไข่และผัก",
+    "priceThb": 130,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/04-Italian-Salads/01-egg-and-vegetable-salad.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "sausages-and-french-fries",
+    "label": "French Fries & Sausages",
+    "labelTh": "มันฝรั่งทอด & ไส้กรอก",
+    "priceThb": 160,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/07-French-Fries/02-sausages-and-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "potato-salad",
+    "label": "Potato Salad",
+    "labelTh": "สลัดมันฝรั่ง",
+    "priceThb": 160,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/04-Italian-Salads/02-potato-salad.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "torta-pasqualina-agli-spinaci-e-uova",
+    "label": "Torta Pasqualina with Spinach, Ricotta & Eggs",
+    "labelTh": "ตอร์ตา ปาสควาลินา ไส้ผักโขม ริคอตต้า และไข่ต้ม",
+    "priceThb": 180,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/07-French-Fries/torta-pasqualina-agli-spinaci-e-uova.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "chicken-salad",
+    "label": "Chicken Salad",
+    "labelTh": "สลัดไก่",
+    "priceThb": 190,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/04-Italian-Salads/03-chicken-salad.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "onion-rings-and-french-fries",
+    "label": "French Fries & Onion Rings",
+    "labelTh": "มันฝรั่งทอด & หอมทอดกรอบ",
+    "priceThb": 190,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/07-French-Fries/03-onion-rings-and-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "tuna-and-egg-salad",
+    "label": "Tuna and Egg Salad",
+    "labelTh": "สลัดทูน่าและไข่",
+    "priceThb": 190,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/04-Italian-Salads/04-tuna-and-egg-salad.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "chicken-nuggets-and-french-fries",
+    "label": "French Fries & Chicken Nuggets",
+    "labelTh": "มันฝรั่งทอด & นักเก็ตไก่",
+    "priceThb": 220,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/07-French-Fries/04-chicken-nuggets-and-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "fish-nuggets-and-french-fries",
+    "label": "French Fries & Fish Nuggets",
+    "labelTh": "มันฝรั่งทอด & นักเก็ตปลา",
+    "priceThb": 250,
+    "category": "Salad e Sides",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/07-French-Fries/05-fish-nuggets-and-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-con-capocollo",
+    "label": "Focaccia with Capocollo",
+    "labelTh": "โฟกัชชากับคาโปคอลโล",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-con-capocollo.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-pizza-sandwich-con-prosciutto-cotto",
+    "label": "Focaccia with Cooked Ham",
+    "labelTh": "ฟอคคาเซีย พร้อมแฮมสุก",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-pizza-sandwich-con-prosciutto-cotto.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-pizza-sandwich-con-finocchiona",
+    "label": "Focaccia with Finocchiona",
+    "labelTh": "ฟอคคาเซีย พร้อมฟินอคคิโอนา",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-pizza-sandwich-con-finocchiona.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-pizza-sandwich-con-pancetta-arrotolata",
+    "label": "Focaccia with Rolled Pancetta",
+    "labelTh": "ฟอคคาเซีย พร้อมปานเชตตาม้วน",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-pizza-sandwich-con-pancetta-arrotolata.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-pizza-sandwich-con-salame",
+    "label": "Focaccia with Salami",
+    "labelTh": "ฟอคคาเซีย พร้อมซาลามี่",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-pizza-sandwich-con-salame.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-sandwich-parma-ham",
+    "label": "Pizza Sandwich Parma Ham",
+    "labelTh": "พิตซ่าแซนด์วิช พาร์ม่าแฮม",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/01-pizza-sandwich-parma-ham.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "pizza-sandwich-salame",
+    "label": "Pizza Sandwich Salame",
+    "labelTh": "พิตซ่าแซนด์วิช ซาลามี",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/02-pizza-sandwich-salame.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "pizza-sandwich-spicy-salame",
+    "label": "Pizza Sandwich Spicy Salame",
+    "labelTh": "พิตซ่าแซนด์วิช ซาลามีรสเผ็ด",
+    "priceThb": 190,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/03-pizza-sandwich-spicy-salame.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-pizza-sandwich-con-milanese",
+    "label": "Focaccia with Milanese",
+    "labelTh": "ฟอคคาเซีย พร้อมมิลานีสคัตเล็ต",
+    "priceThb": 210,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-pizza-sandwich-con-milanese.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "focaccia-pizza-sandwich-con-porchetta",
+    "label": "Focaccia with Porchetta",
+    "labelTh": "ฟอคคาเซีย พร้อมพอร์เคตตา",
+    "priceThb": 210,
+    "category": "Focacce e Sandwich",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/05-Pizza-Sandwiches/focaccia-pizza-sandwich-con-porchetta.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "chicken-pizza-burger-with-french-fries",
+    "label": "Chicken Pizza Burger with French Fries",
+    "labelTh": "พิซซ่าเบอร์เกอร์ไก่พร้อมมันฝรั่งทอด",
+    "priceThb": 180,
+    "category": "Pizza Burgers",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/06-Pizza-Burgers/01-chicken-pizza-burger-with-french-fries.webp",
+    "defaultSelected": true
+  },
+  {
+    "id": "pork-pizza-burger-with-french-fries",
+    "label": "Pork Pizza Burger with French Fries",
+    "labelTh": "พิซซ่าเบอร์เกอร์หมูพร้อมมันฝรั่งทอด",
+    "priceThb": 180,
+    "category": "Pizza Burgers",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/06-Pizza-Burgers/02-pork-pizza-burger-with-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "fish-pizza-burger-with-french-fries",
+    "label": "Fish Pizza Burger with French Fries",
+    "labelTh": "พิซซ่าเบอร์เกอร์ปลา พร้อมมันฝรั่งทอด",
+    "priceThb": 210,
+    "category": "Pizza Burgers",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/06-Pizza-Burgers/04-fish-pizza-burger-with-french-fries.webp",
+    "defaultSelected": false
+  },
+  {
+    "id": "beef-pizza-burger-with-french-fries",
+    "label": "Beef Pizza Burger with French Fries",
+    "labelTh": "พิซซ่าเบอร์เกอร์เนื้อวัวพร้อมมันฝรั่งทอด",
+    "priceThb": 220,
+    "category": "Pizza Burgers",
+    "url": "https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food/06-Pizza-Burgers/03-beef-pizza-burger-with-french-fries.webp",
+    "defaultSelected": true
+  }
+]
