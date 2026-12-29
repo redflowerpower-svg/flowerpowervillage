@@ -3,7 +3,14 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Eye,
+  Images,
   Loader2,
+  MapPin,
   Pause,
   Play,
   Plus,
@@ -13,9 +20,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  LiveGoogleAdsAd,
   LiveGoogleAdsAdGroup,
   LiveGoogleAdsCampaign,
   LiveGoogleAdsCriterion,
+  LiveGoogleAdsImageAsset,
+  LiveGoogleAdsKeyword,
   MarketingCampaign,
 } from '../types';
 import {
@@ -33,10 +43,405 @@ function formatThb(value: number): string {
   return `${Math.round(value).toLocaleString('it-IT')} ฿`;
 }
 
+const DAY_LABELS_IT: Record<string, string> = {
+  MONDAY: 'Lun',
+  TUESDAY: 'Mar',
+  WEDNESDAY: 'Mer',
+  THURSDAY: 'Gio',
+  FRIDAY: 'Ven',
+  SATURDAY: 'Sab',
+  SUNDAY: 'Dom',
+};
+
+const MINUTE_MAP: Record<string, string> = {
+  ZERO: '00',
+  FIFTEEN: '15',
+  THIRTY: '30',
+  FORTY_FIVE: '45',
+};
+
+function getApprovalBadge(status: string): { label: string; cls: string } {
+  switch (status) {
+    case 'APPROVED':
+      return {
+        label: 'Approvato',
+        cls: 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50',
+      };
+    case 'APPROVED_LIMITED':
+      return {
+        label: 'Approvato (limitato)',
+        cls: 'bg-amber-950/60 text-amber-300 border-amber-700/50',
+      };
+    case 'DISAPPROVED':
+      return {
+        label: 'Non approvato',
+        cls: 'bg-red-950/60 text-red-300 border-red-700/50',
+      };
+    case 'AREA_OF_INTEREST_ONLY':
+      return {
+        label: 'Revisione area',
+        cls: 'bg-sky-950/60 text-sky-300 border-sky-700/50',
+      };
+    default:
+      return {
+        label: 'In revisione',
+        cls: 'bg-amber-950/60 text-amber-300 border-amber-700/50',
+      };
+  }
+}
+
+interface LiveCampaignPreviewSectionProps {
+  campaignId: string;
+  ads: LiveGoogleAdsAd[];
+  images: LiveGoogleAdsImageAsset[];
+  keywords: LiveGoogleAdsKeyword[];
+  criteria: LiveGoogleAdsCriterion[];
+  defaultOpen: boolean;
+}
+
+function LiveCampaignPreviewSection({
+  campaignId,
+  ads,
+  images,
+  keywords,
+  criteria,
+  defaultOpen,
+}: LiveCampaignPreviewSectionProps) {
+  const [open, setOpen] = useState<boolean>(defaultOpen);
+  const [selectedAdIdx, setSelectedAdIdx] = useState<number>(0);
+  const [comboIdx, setComboIdx] = useState<number>(0);
+  const [activeImgIdx, setActiveImgIdx] = useState<number>(0);
+
+  const safeAdIdx = ads.length > 0 ? selectedAdIdx % ads.length : 0;
+  const activeAd = ads[safeAdIdx] || null;
+  const safeImgIdx = images.length > 0 ? activeImgIdx % images.length : 0;
+  const activeImg = images[safeImgIdx] || null;
+
+  const proxCircles = criteria.filter((c) => c.type === 'PROXIMITY' && c.radiusKm);
+  const scheduleEntries = criteria.filter((c) => c.type === 'AD_SCHEDULE' && c.schedule);
+  const groupKeywords = activeAd
+    ? keywords.filter((k) => k.adGroupId === activeAd.adGroupId)
+    : keywords;
+
+  const approval = getApprovalBadge(activeAd?.approvalStatus || 'UNKNOWN');
+  const displayUrl = (() => {
+    const base = activeAd?.finalUrls?.[0] || 'https://www.flowerpowerpizza.com';
+    const cleanBase = base.split('?')[0].replace(/\/$/, '');
+    const parts = [cleanBase];
+    if (activeAd?.path1) parts.push(activeAd.path1);
+    if (activeAd?.path2) parts.push(activeAd.path2);
+    return parts.join(' › ');
+  })();
+
+  const hCount = activeAd?.headlines.length || 0;
+  const dCount = activeAd?.descriptions.length || 0;
+  const h1 = hCount > 0 ? activeAd!.headlines[comboIdx % hCount] : '';
+  const h2 = hCount > 1 ? activeAd!.headlines[(comboIdx + 1) % hCount] : '';
+  const h3 = hCount > 2 ? activeAd!.headlines[(comboIdx + 2) % hCount] : '';
+  const d1 = dCount > 0 ? activeAd!.descriptions[comboIdx % dCount] : '';
+  const d2 = dCount > 1 ? activeAd!.descriptions[(comboIdx + 1) % dCount] : '';
+
+  return (
+    <div
+      id={`mkt-live-preview-${campaignId}`}
+      className="pt-3 border-t border-stone-800 space-y-3"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex flex-wrap items-center justify-between gap-2 text-left"
+      >
+        <span className="inline-flex items-center gap-2 text-xs font-black text-amber-300">
+          <Eye className="w-4 h-4" />
+          <span>Anteprima Live Online</span>
+          <span className="text-[10.5px] font-semibold text-stone-400">
+            ({ads.length} annunci · {images.length} foto · {keywords.length} parole chiave)
+          </span>
+        </span>
+        <ChevronDown
+          className={`w-4 h-4 text-stone-400 transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {open && (
+        <div className="space-y-4">
+          {ads.length === 0 && images.length === 0 ? (
+            <p className="text-xs text-stone-400 bg-stone-900/70 border border-stone-800 rounded-xl px-3 py-2">
+              Nessun annuncio RSA o immagine restituiti per questa campagna. Premi{' '}
+              <strong>Carica Stato Live da Google Ads</strong> per aggiornare.
+            </p>
+          ) : (
+            <>
+              {ads.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ads.map((ad, idx) => (
+                        <button
+                          key={`${ad.adGroupId}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAdIdx(idx);
+                            setComboIdx(0);
+                          }}
+                          className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors ${
+                            idx === safeAdIdx
+                              ? 'bg-amber-500 text-stone-950 border-amber-400'
+                              : 'bg-stone-900 text-stone-300 border-stone-700 hover:border-stone-500'
+                          }`}
+                        >
+                          {ad.adGroupName || `Gruppo ${idx + 1}`}
+                        </button>
+                      ))}
+                      <span
+                        className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${approval.cls}`}
+                      >
+                        {approval.label}
+                      </span>
+                    </div>
+                    {hCount > 3 && (
+                      <button
+                        type="button"
+                        onClick={() => setComboIdx((i) => i + 1)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold bg-stone-900 hover:bg-stone-800 text-sky-300 border border-stone-700 px-2.5 py-1 rounded-lg"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Cambia combinazione</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Realistic light-mode Google SERP card built strictly from live Google Ads data */}
+                  {activeAd && (
+                    <div className="max-w-xl bg-white text-[#202124] rounded-2xl p-4 shadow-lg border border-stone-200 space-y-2">
+                      <div className="text-[11px] font-bold text-[#202124]">Sponsorizzato</div>
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src="/flower-power-pizza-logo-160.png"
+                          alt="Flower Power Pizza"
+                          className="w-7 h-7 rounded-full border border-stone-200 object-cover flex-shrink-0"
+                        />
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-[13px] font-medium text-[#202124]">
+                            Flower Power Pizza
+                          </div>
+                          <div className="text-[11px] text-[#4d5156] truncate">{displayUrl}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-start gap-3 pt-0.5">
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <h4 className="text-[16.5px] leading-snug font-normal text-[#1a0dab]">
+                            {[h1, h2, h3].filter(Boolean).join(' | ')}
+                          </h4>
+                          <p className="text-[12.5px] leading-relaxed text-[#4d5156]">
+                            {[d1, d2].filter(Boolean).join(' ')}
+                          </p>
+                        </div>
+                        {activeImg && (
+                          <div className="relative flex-shrink-0 w-[88px] h-[88px] rounded-xl overflow-hidden border border-stone-200 bg-stone-100">
+                            <img
+                              src={activeImg.url}
+                              alt={activeImg.name}
+                              className="w-full h-full object-cover"
+                            />
+                            {images.length > 1 && (
+                              <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/55 px-1 py-0.5">
+                                <button
+                                  type="button"
+                                  aria-label="Foto live precedente"
+                                  onClick={() =>
+                                    setActiveImgIdx(
+                                      (safeImgIdx - 1 + images.length) % images.length
+                                    )
+                                  }
+                                  className="text-white hover:text-amber-300"
+                                >
+                                  <ChevronLeft className="w-3.5 h-3.5" />
+                                </button>
+                                <span className="text-[9px] font-bold text-white">
+                                  {safeImgIdx + 1}/{images.length}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label="Foto live successiva"
+                                  onClick={() => setActiveImgIdx((safeImgIdx + 1) % images.length)}
+                                  className="text-white hover:text-amber-300"
+                                >
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Live AD_IMAGE grid */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-stone-200">
+                  <Images className="w-4 h-4 text-amber-400" />
+                  <span>Foto Live su Google Ads ({images.length})</span>
+                </div>
+                {images.length === 0 ? (
+                  <p className="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-700/40 rounded-xl px-3 py-2">
+                    Nessuna foto (AD_IMAGE) risulta collegata a questa campagna su Google Ads.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {images.map((img, idx) => (
+                      <button
+                        key={`${img.resourceName}-${idx}`}
+                        type="button"
+                        onClick={() => setActiveImgIdx(idx)}
+                        className={`relative rounded-xl overflow-hidden border text-left transition-all bg-stone-900 ${
+                          idx === safeImgIdx
+                            ? 'border-amber-400 ring-2 ring-amber-400/40'
+                            : 'border-stone-700 hover:border-stone-500'
+                        }`}
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.name}
+                          loading="lazy"
+                          className="w-full aspect-square object-cover"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-2 py-1.5 leading-tight">
+                          <div className="text-[10.5px] font-bold text-white truncate">
+                            {img.name || `Foto #${idx + 1}`}
+                          </div>
+                          {img.width > 0 && img.height > 0 && (
+                            <div className="text-[9.5px] text-stone-300">
+                              {img.width}×{img.height}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Collapsible full live details */}
+              <details className="bg-stone-900/70 border border-stone-800 rounded-xl px-3 py-2 text-xs">
+                <summary className="cursor-pointer font-bold text-stone-200 select-none">
+                  Dettagli completi live su Google ({activeAd?.headlines.length || 0} titoli ·{' '}
+                  {activeAd?.descriptions.length || 0} descrizioni · {groupKeywords.length} parole chiave ·{' '}
+                  {proxCircles.length} zone GPS · {scheduleEntries.length} fasce orarie)
+                </summary>
+                <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                  {activeAd && (
+                    <>
+                      <div className="space-y-1">
+                        <div className="font-bold text-amber-300">
+                          Titoli live ({activeAd.adGroupName})
+                        </div>
+                        <ul className="space-y-0.5 text-stone-300 list-disc pl-4">
+                          {activeAd.headlines.map((h, i) => (
+                            <li key={`${i}-${h}`}>{h}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="font-bold text-amber-300">
+                          Descrizioni live ({activeAd.adGroupName})
+                        </div>
+                        <ul className="space-y-1 text-stone-300 list-disc pl-4">
+                          {activeAd.descriptions.map((d, i) => (
+                            <li key={`${i}-${d}`}>{d}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  )}
+                  <div className="space-y-1">
+                    <div className="font-bold text-emerald-300">
+                      Parole chiave attive ({groupKeywords.length})
+                    </div>
+                    {groupKeywords.length === 0 ? (
+                      <p className="text-stone-400">Nessuna parola chiave positiva.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {groupKeywords.map((kw, i) => (
+                          <span
+                            key={`${kw.adGroupId}-${kw.text}-${i}`}
+                            className={`px-2 py-0.5 rounded-lg border ${
+                              kw.matchType === 'EXACT'
+                                ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200 font-semibold'
+                                : 'bg-sky-950/50 border-sky-700/40 text-sky-200'
+                            }`}
+                          >
+                            {kw.matchType === 'EXACT' ? `[${kw.text}]` : `"${kw.text}"`}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <div className="font-bold text-violet-300 inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>Zone GPS live ({proxCircles.length})</span>
+                      </div>
+                      {proxCircles.length === 0 ? (
+                        <p className="text-stone-400">Nessun cerchio GPS.</p>
+                      ) : (
+                        <ul className="space-y-0.5 text-stone-300">
+                          {proxCircles.map((p, i) => (
+                            <li key={`${p.resourceName}-${i}`}>
+                              • Raggio <strong>{p.radiusKm} km</strong>{' '}
+                              {p.lat && p.lng ? `(${p.lat.toFixed(4)}, ${p.lng.toFixed(4)})` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="font-bold text-sky-300 inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Orari attivi live ({scheduleEntries.length})</span>
+                      </div>
+                      {scheduleEntries.length === 0 ? (
+                        <p className="text-stone-400">Nessuna fascia oraria (attiva 24h).</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {scheduleEntries.map((s, i) => {
+                            const sc = s.schedule!;
+                            const day = DAY_LABELS_IT[sc.dayOfWeek] || sc.dayOfWeek;
+                            const start = `${String(sc.startHour).padStart(2, '0')}:${MINUTE_MAP[sc.startMinute] || '00'}`;
+                            const end = `${String(sc.endHour).padStart(2, '0')}:${MINUTE_MAP[sc.endMinute] || '00'}`;
+                            return (
+                              <span
+                                key={`${s.resourceName}-${i}`}
+                                className="px-2 py-0.5 rounded-lg border border-sky-700/40 bg-sky-950/40 text-sky-200"
+                              >
+                                {day} {start}–{end}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface GoogleAdsRemotePanelProps {
   liveCampaigns: LiveGoogleAdsCampaign[];
   liveAdGroups: LiveGoogleAdsAdGroup[];
   liveCriteria: LiveGoogleAdsCriterion[];
+  liveAds?: LiveGoogleAdsAd[];
+  liveImages?: LiveGoogleAdsImageAsset[];
+  liveKeywords?: LiveGoogleAdsKeyword[];
   localCampaigns: MarketingCampaign[];
   soldOutDishIds?: string[];
   busyAction: string | null;
@@ -67,6 +472,9 @@ export function GoogleAdsRemotePanel({
   liveCampaigns,
   liveAdGroups,
   liveCriteria,
+  liveAds = [],
+  liveImages = [],
+  liveKeywords = [],
   localCampaigns,
   soldOutDishIds = [],
   busyAction,
@@ -537,6 +945,16 @@ export function GoogleAdsRemotePanel({
                       Aggiorna Max CPC
                     </button>
                   </div>
+
+                  {/* Live Campaign Preview (pulled strictly from Google Ads API) */}
+                  <LiveCampaignPreviewSection
+                    campaignId={camp.id}
+                    ads={liveAds.filter((a) => a.campaignId === camp.id)}
+                    images={liveImages.filter((img) => img.campaignId === camp.id)}
+                    keywords={liveKeywords.filter((kw) => kw.campaignId === camp.id)}
+                    criteria={liveCriteria.filter((c) => c.campaignId === camp.id)}
+                    defaultOpen={camp.id === primaryCampaign?.id}
+                  />
                 </article>
               );
             })}

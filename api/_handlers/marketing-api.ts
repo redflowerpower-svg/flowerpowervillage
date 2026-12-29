@@ -1301,24 +1301,36 @@ async function loadPizzaTelegramBotToken(supabase: SupabaseClient): Promise<stri
   return (process.env.TELEGRAM_BOT_TOKEN || "").trim() || null;
 }
 
+function escapeHtml(value: string): string {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 async function sendMarketingTelegramAlert(
   supabase: SupabaseClient,
-  htmlText: string
+  htmlText: string,
+  replyMarkup?: Record<string, unknown>
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
   const botToken = await loadPizzaTelegramBotToken(supabase);
   if (!botToken) {
     return { ok: false, error: "Token bot Telegram non trovato (ACCOUNTING_TG_BOT_TOKEN / MARKETING_TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN)." };
   }
+  const payload: Record<string, unknown> = {
+    chat_id: FPP_DASHBOARD_CHAT_ID,
+    message_thread_id: FPP_GOOGLE_ADS_TOPIC_ID,
+    text: htmlText,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+
   const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: FPP_DASHBOARD_CHAT_ID,
-      message_thread_id: FPP_GOOGLE_ADS_TOPIC_ID,
-      text: htmlText,
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await tgRes.json().catch(() => ({}));
   if (!tgRes.ok || data?.ok === false) {
@@ -1328,6 +1340,54 @@ async function sendMarketingTelegramAlert(
     };
   }
   return { ok: true, messageId: data?.result?.message_id };
+}
+
+async function sendMarketingTelegramPhotos(
+  supabase: SupabaseClient,
+  photoUrls: string[],
+  caption?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanUrls = photoUrls.map((u) => String(u || "").trim()).filter((u) => u.startsWith("http")).slice(0, 8);
+  if (cleanUrls.length === 0) return { ok: true };
+
+  const botToken = await loadPizzaTelegramBotToken(supabase);
+  if (!botToken) return { ok: false, error: "Token bot Telegram non trovato." };
+
+  if (cleanUrls.length === 1) {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: FPP_DASHBOARD_CHAT_ID,
+        message_thread_id: FPP_GOOGLE_ADS_TOPIC_ID,
+        photo: cleanUrls[0],
+        ...(caption ? { caption, parse_mode: "HTML" } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data?.ok !== false
+      ? { ok: true }
+      : { ok: false, error: data?.description || `HTTP ${res.status}` };
+  }
+
+  const media = cleanUrls.map((url, idx) => ({
+    type: "photo",
+    media: url,
+    ...(idx === 0 && caption ? { caption, parse_mode: "HTML" } : {}),
+  }));
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMediaGroup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: FPP_DASHBOARD_CHAT_ID,
+      message_thread_id: FPP_GOOGLE_ADS_TOPIC_ID,
+      media,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return res.ok && data?.ok !== false
+    ? { ok: true }
+    : { ok: false, error: data?.description || `HTTP ${res.status}` };
 }
 
 function fmtThb(val: number): string {
@@ -2716,12 +2776,59 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           campaign_criterion.proximity.radius_units,
           campaign_criterion.proximity.geo_point.latitude_in_micro_degrees,
           campaign_criterion.proximity.geo_point.longitude_in_micro_degrees,
+          campaign_criterion.ad_schedule.day_of_week,
+          campaign_criterion.ad_schedule.start_hour,
+          campaign_criterion.ad_schedule.start_minute,
+          campaign_criterion.ad_schedule.end_hour,
+          campaign_criterion.ad_schedule.end_minute,
           campaign.id
         FROM campaign_criterion
-        WHERE campaign_criterion.type IN ('PROXIMITY', 'LOCATION', 'KEYWORD')
+        WHERE campaign_criterion.type IN ('PROXIMITY', 'LOCATION', 'KEYWORD', 'AD_SCHEDULE')
+      `;
+      const adsQuery = `
+        SELECT
+          campaign.id,
+          ad_group.id,
+          ad_group.name,
+          ad_group_ad.status,
+          ad_group_ad.policy_summary.approval_status,
+          ad_group_ad.ad.final_urls,
+          ad_group_ad.ad.responsive_search_ad.headlines,
+          ad_group_ad.ad.responsive_search_ad.descriptions,
+          ad_group_ad.ad.responsive_search_ad.path1,
+          ad_group_ad.ad.responsive_search_ad.path2
+        FROM ad_group_ad
+        WHERE ad_group_ad.status != 'REMOVED'
+          AND ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'
+      `;
+      const imagesQuery = `
+        SELECT
+          campaign.id,
+          campaign_asset.status,
+          asset.resource_name,
+          asset.name,
+          asset.image_asset.full_size.url,
+          asset.image_asset.full_size.width_pixels,
+          asset.image_asset.full_size.height_pixels
+        FROM campaign_asset
+        WHERE campaign_asset.field_type = 'AD_IMAGE'
+          AND campaign_asset.status != 'REMOVED'
+      `;
+      const posKeywordsQuery = `
+        SELECT
+          campaign.id,
+          ad_group.id,
+          ad_group.name,
+          ad_group_criterion.status,
+          ad_group_criterion.keyword.text,
+          ad_group_criterion.keyword.match_type
+        FROM ad_group_criterion
+        WHERE ad_group_criterion.type = 'KEYWORD'
+          AND ad_group_criterion.negative = FALSE
+          AND ad_group_criterion.status != 'REMOVED'
       `;
 
-      const [campRes, agRes, critRes] = await Promise.all([
+      const [campRes, agRes, critRes, adsRes, imgRes, posKwRes] = await Promise.all([
         fetchGoogleAdsWithVersionFallback(
           `customers/${customerDigits}/googleAds:search`,
           { method: "POST", body: JSON.stringify({ query: campQuery }) },
@@ -2739,6 +2846,27 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         fetchGoogleAdsWithVersionFallback(
           `customers/${customerDigits}/googleAds:search`,
           { method: "POST", body: JSON.stringify({ query: criteriaQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: adsQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: imagesQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: posKeywordsQuery }) },
           accessToken,
           config,
           true
@@ -2797,7 +2925,62 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         lng: r?.campaignCriterion?.proximity?.geoPoint?.longitudeInMicroDegrees
           ? Number(r.campaignCriterion.proximity.geoPoint.longitudeInMicroDegrees) / 1e6
           : null,
+        schedule: r?.campaignCriterion?.adSchedule?.dayOfWeek
+          ? {
+              dayOfWeek: String(r.campaignCriterion.adSchedule.dayOfWeek),
+              startHour: Number(r.campaignCriterion.adSchedule.startHour ?? 0),
+              startMinute: String(r.campaignCriterion.adSchedule.startMinute || "ZERO"),
+              endHour: Number(r.campaignCriterion.adSchedule.endHour ?? 0),
+              endMinute: String(r.campaignCriterion.adSchedule.endMinute || "ZERO"),
+            }
+          : null,
       }));
+
+      const ads = (adsRes.ok && Array.isArray(adsRes.data?.results) ? adsRes.data.results : []).map((r: any) => ({
+        campaignId: String(r?.campaign?.id || ""),
+        adGroupId: String(r?.adGroup?.id || ""),
+        adGroupName: String(r?.adGroup?.name || ""),
+        status: String(r?.adGroupAd?.status || "ENABLED"),
+        approvalStatus: String(r?.adGroupAd?.policySummary?.approvalStatus || "UNKNOWN"),
+        finalUrls: Array.isArray(r?.adGroupAd?.ad?.finalUrls)
+          ? r.adGroupAd.ad.finalUrls.map((u: unknown) => String(u))
+          : [],
+        path1: r?.adGroupAd?.ad?.responsiveSearchAd?.path1
+          ? String(r.adGroupAd.ad.responsiveSearchAd.path1)
+          : "",
+        path2: r?.adGroupAd?.ad?.responsiveSearchAd?.path2
+          ? String(r.adGroupAd.ad.responsiveSearchAd.path2)
+          : "",
+        headlines: Array.isArray(r?.adGroupAd?.ad?.responsiveSearchAd?.headlines)
+          ? r.adGroupAd.ad.responsiveSearchAd.headlines
+              .map((h: any) => String(h?.text || "").trim())
+              .filter(Boolean)
+          : [],
+        descriptions: Array.isArray(r?.adGroupAd?.ad?.responsiveSearchAd?.descriptions)
+          ? r.adGroupAd.ad.responsiveSearchAd.descriptions
+              .map((d: any) => String(d?.text || "").trim())
+              .filter(Boolean)
+          : [],
+      }));
+
+      const images = (imgRes.ok && Array.isArray(imgRes.data?.results) ? imgRes.data.results : []).map((r: any) => ({
+        campaignId: String(r?.campaign?.id || ""),
+        status: String(r?.campaignAsset?.status || "ENABLED"),
+        resourceName: String(r?.asset?.resourceName || ""),
+        name: String(r?.asset?.name || ""),
+        url: String(r?.asset?.imageAsset?.fullSize?.url || ""),
+        width: Number(r?.asset?.imageAsset?.fullSize?.widthPixels || 0),
+        height: Number(r?.asset?.imageAsset?.fullSize?.heightPixels || 0),
+      })).filter((img: any) => Boolean(img.url));
+
+      const keywords = (posKwRes.ok && Array.isArray(posKwRes.data?.results) ? posKwRes.data.results : []).map((r: any) => ({
+        campaignId: String(r?.campaign?.id || ""),
+        adGroupId: String(r?.adGroup?.id || ""),
+        adGroupName: String(r?.adGroup?.name || ""),
+        status: String(r?.adGroupCriterion?.status || "ENABLED"),
+        text: String(r?.adGroupCriterion?.keyword?.text || ""),
+        matchType: String(r?.adGroupCriterion?.keyword?.matchType || "PHRASE"),
+      })).filter((k: any) => Boolean(k.text));
 
       return res.status(200).json({
         ok: true,
@@ -2805,6 +2988,9 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         campaigns,
         adGroups,
         criteria,
+        ads,
+        images,
+        keywords,
       });
     }
 
@@ -3160,7 +3346,130 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         applied.push("ad_group.cpc_bid_micros");
       }
 
-      return res.status(200).json({ ok: true, applied });
+      // Automatic Telegram alert + live preview when a campaign is activated (fail-safe)
+      let telegramNotified = false;
+      if (body.status === "ENABLED") {
+        try {
+          const campaignIdMatch = campaignResourceName.match(/campaigns\/(\d+)/);
+          const campaignId = campaignIdMatch ? campaignIdMatch[1] : "";
+          let campName = String(body.rename || "ranong_unified_search").trim();
+          let dailyBudgetThb = Number(body.dailyBudgetThb || 0);
+          let maxCpcThb = Number(body.maxCpcThb || 0);
+          const adPreviewLines: string[] = [];
+          const photoUrls: string[] = [];
+
+          if (campaignId) {
+            const [cInfoRes, adInfoRes, imgInfoRes] = await Promise.all([
+              fetchGoogleAdsWithVersionFallback(
+                `customers/${customerDigits}/googleAds:search`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    query: `SELECT campaign.name, campaign_budget.amount_micros FROM campaign WHERE campaign.id = ${campaignId}`,
+                  }),
+                },
+                accessToken,
+                config,
+                true
+              ),
+              fetchGoogleAdsWithVersionFallback(
+                `customers/${customerDigits}/googleAds:search`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    query: `SELECT ad_group.name, ad_group.cpc_bid_micros, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions FROM ad_group_ad WHERE campaign.id = ${campaignId} AND ad_group_ad.status != 'REMOVED' AND ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'`,
+                  }),
+                },
+                accessToken,
+                config,
+                true
+              ),
+              fetchGoogleAdsWithVersionFallback(
+                `customers/${customerDigits}/googleAds:search`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    query: `SELECT asset.name, asset.image_asset.full_size.url FROM campaign_asset WHERE campaign.id = ${campaignId} AND campaign_asset.field_type = 'AD_IMAGE' AND campaign_asset.status != 'REMOVED'`,
+                  }),
+                },
+                accessToken,
+                config,
+                true
+              ),
+            ]);
+
+            const cRow = Array.isArray(cInfoRes.data?.results) ? cInfoRes.data.results[0] : null;
+            if (cRow?.campaign?.name) campName = String(cRow.campaign.name);
+            if (cRow?.campaignBudget?.amountMicros) {
+              dailyBudgetThb = Math.round((Number(cRow.campaignBudget.amountMicros) / 1_000_000) * 100) / 100;
+            }
+
+            const adRows = Array.isArray(adInfoRes.data?.results) ? adInfoRes.data.results : [];
+            for (const row of adRows.slice(0, 3)) {
+              const agName = String(row?.adGroup?.name || "Gruppo annunci");
+              const cpcMicros = Number(row?.adGroup?.cpcBidMicros || 0);
+              if (cpcMicros > 0) {
+                const cpcVal = Math.round((cpcMicros / 1_000_000) * 100) / 100;
+                if (cpcVal > maxCpcThb) maxCpcThb = cpcVal;
+              }
+              const hls = Array.isArray(row?.adGroupAd?.ad?.responsiveSearchAd?.headlines)
+                ? row.adGroupAd.ad.responsiveSearchAd.headlines
+                    .map((h: any) => String(h?.text || "").trim())
+                    .filter(Boolean)
+                    .slice(0, 3)
+                : [];
+              const dsc = Array.isArray(row?.adGroupAd?.ad?.responsiveSearchAd?.descriptions)
+                ? String(row.adGroupAd.ad.responsiveSearchAd.descriptions[0]?.text || "").trim()
+                : "";
+              if (hls.length > 0 || dsc) {
+                adPreviewLines.push(
+                  `📌 <b>${escapeHtml(agName)}</b>\n` +
+                    (hls.length > 0 ? `<i>${escapeHtml(hls.join(" | "))}</i>\n` : "") +
+                    (dsc ? `${escapeHtml(dsc)}` : "")
+                );
+              }
+            }
+
+            const imgRows = Array.isArray(imgInfoRes.data?.results) ? imgInfoRes.data.results : [];
+            for (const row of imgRows) {
+              const u = String(row?.asset?.imageAsset?.fullSize?.url || "").trim();
+              if (u.startsWith("http")) photoUrls.push(u);
+            }
+          }
+
+          const previewUrl = "https://www.flowerpowerpizza.com/marketing?tab=remote&inspect=1";
+          const lines = [
+            `🚀 <b>CAMPAGNA GOOGLE ADS ATTIVATA!</b>`,
+            ``,
+            `📣 <b>${escapeHtml(campName)}</b>`,
+            `🏪 Flower Power Pizza Ranong · Account <code>734-924-9864</code>`,
+            `💰 Budget giornaliero: <b>${dailyBudgetThb > 0 ? fmtThb(dailyBudgetThb) : "N/D"}</b>`,
+            `🎯 Max CPC: <b>${maxCpcThb > 0 ? fmtThb(maxCpcThb) : "N/D"}</b>`,
+            `🖼️ Foto allegate: <b>${photoUrls.length}</b>`,
+          ];
+          if (adPreviewLines.length > 0) {
+            lines.push(``, `<b>Anteprima annunci live:</b>`, adPreviewLines.join("\n\n"));
+          }
+          lines.push(``, `🔗 <a href="${previewUrl}">Apri Anteprima Live completa</a>`);
+
+          const alertRes = await sendMarketingTelegramAlert(supabase, lines.join("\n"), {
+            inline_keyboard: [[{ text: "👁️ Apri Anteprima Live", url: previewUrl }]],
+          });
+          telegramNotified = alertRes.ok;
+
+          if (photoUrls.length > 0) {
+            await sendMarketingTelegramPhotos(
+              supabase,
+              photoUrls.slice(0, 8),
+              `📸 Anteprima foto live (${photoUrls.slice(0, 8).length}) — ${escapeHtml(campName)}`
+            );
+          }
+        } catch {
+          // Fail-safe: never block campaign activation response if Telegram preview fails
+        }
+      }
+
+      return res.status(200).json({ ok: true, applied, telegramNotified });
     }
 
     // -----------------------------------------------------------------------
