@@ -1,3 +1,5 @@
+import rawCatalog from './marketingMenuCatalog.json';
+
 export const ALLOWED_AD_CATEGORIES = [
   'Italian Pizza',
   'Pasta e Primi',
@@ -149,183 +151,9 @@ export const CLEAN_AD_PREVIEW_GROUPS = {
   },
 } as const;
 
-const SUPABASE_FOOD_BASE =
-  'https://gjqevgkbjkharczhikcl.supabase.co/storage/v1/object/public/delivery_food';
-
-// Strictly ONLY the 5 allowed categories (zero beverages, zero desserts, zero forbidden brand terms)
-export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
-  // --- Italian Pizza ---
-  {
-    id: 'pizza-marinara',
-    label: 'Pizza Marinara (Vegan)',
-    labelTh: 'พิซซ่ามารินาร่า (เจ)',
-    priceThb: 170,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/01-pizza-marinara-vegan.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'pizza-margherita',
-    label: 'Pizza Margherita',
-    labelTh: 'พิซซ่ามาร์การิต้า',
-    priceThb: 190,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/02-pizza-margherita.webp`,
-    defaultSelected: true,
-  },
-  {
-    id: 'calzone',
-    label: 'Calzone Classico',
-    labelTh: 'คัลโซเน่',
-    priceThb: 210,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/04-calzone.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'pizza-salame',
-    label: 'Pizza Salame',
-    labelTh: 'พิซซ่าสลามี',
-    priceThb: 250,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/16-pizza-salame.webp`,
-    defaultSelected: true,
-  },
-  {
-    id: 'pizza-ham-cheese',
-    label: 'Pizza Ham & Cheese',
-    labelTh: 'พิซซ่าแฮมและชีส',
-    priceThb: 250,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/06-pizza-ham-and-cheese.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'pizza-capocollo',
-    label: 'Pizza Capocollo & Anacardi',
-    labelTh: 'พิซซ่าคาโปคอลโล',
-    priceThb: 350,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/pizza-capocollo-e-anacardi.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'pizza-rustica',
-    label: 'Pizza Rustica Salsiccia',
-    labelTh: 'พิซซ่าไส้กรอกอิตาเลียน',
-    priceThb: 350,
-    category: 'Italian Pizza',
-    url: `${SUPABASE_FOOD_BASE}/01-Pizza/pizza-rustica-con-salsiccia-e-stilacci.webp`,
-    defaultSelected: false,
-  },
-
-  // --- Pasta e Primi ---
-  {
-    id: 'spaghetti-al-pomodoro',
-    label: 'Spaghetti al Pomodoro',
-    labelTh: 'สปาเกตตี้ อัล โพโมโดโร่',
-    priceThb: 150,
-    category: 'Pasta e Primi',
-    url: `${SUPABASE_FOOD_BASE}/02-Pasta/Tomato%20Sauce/06-spaghetti-al-pomodoro.webp`,
-    defaultSelected: true,
-  },
-  {
-    id: 'ravioli-noci',
-    label: 'Ravioli al Sugo di Noci',
-    labelTh: 'ราวิโอลีซอสครีมวอลนัท',
-    priceThb: 260,
-    category: 'Pasta e Primi',
-    url: `${SUPABASE_FOOD_BASE}/02-Pasta/ravioli-al-sugo-di-noci.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'spaghetti-scoglio',
-    label: 'Spaghetti allo Scoglio',
-    labelTh: 'สปาเก็ตตี้ซีฟู้ด',
-    priceThb: 290,
-    category: 'Pasta e Primi',
-    url: `${SUPABASE_FOOD_BASE}/02-Pasta/spaghetti-allo-scoglio.webp`,
-    defaultSelected: true,
-  },
-  {
-    id: 'ravioli-gamberi',
-    label: 'Ravioli Crema di Gamberi',
-    labelTh: 'ราวิโอลีซอสครีมกุ้ง',
-    priceThb: 300,
-    category: 'Pasta e Primi',
-    url: `${SUPABASE_FOOD_BASE}/02-Pasta/ravioli-alla-crema-di-gamberi.webp`,
-    defaultSelected: false,
-  },
-
-  // --- Salad e Sides ---
-  {
-    id: 'egg-and-vegetable-salad',
-    label: 'Egg & Vegetable Salad',
-    labelTh: 'สลัดไข่และผัก',
-    priceThb: 130,
-    category: 'Salad e Sides',
-    url: `${SUPABASE_FOOD_BASE}/04-Italian-Salads/01-egg-and-vegetable-salad.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'sausages-and-french-fries',
-    label: 'French Fries & Sausages',
-    labelTh: 'มันฝรั่งทอด & ไส้กรอก',
-    priceThb: 160,
-    category: 'Salad e Sides',
-    url: `${SUPABASE_FOOD_BASE}/07-French-Fries/02-sausages-and-french-fries.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'chicken-salad',
-    label: 'Chicken Salad',
-    labelTh: 'สลัดไก่',
-    priceThb: 190,
-    category: 'Salad e Sides',
-    url: `${SUPABASE_FOOD_BASE}/04-Italian-Salads/03-chicken-salad.webp`,
-    defaultSelected: false,
-  },
-
-  // --- Focacce e Sandwich ---
-  {
-    id: 'pizza-sandwich-parma-ham',
-    label: 'Pizza Sandwich Parma Ham',
-    labelTh: 'พิตซ่าแซนด์วิช พาร์ม่าแฮม',
-    priceThb: 190,
-    category: 'Focacce e Sandwich',
-    url: `${SUPABASE_FOOD_BASE}/05-Pizza-Sandwiches/01-pizza-sandwich-parma-ham.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'pizza-sandwich-salame',
-    label: 'Pizza Sandwich Salame',
-    labelTh: 'พิตซ่าแซนด์วิช ซาลามี',
-    priceThb: 190,
-    category: 'Focacce e Sandwich',
-    url: `${SUPABASE_FOOD_BASE}/05-Pizza-Sandwiches/02-pizza-sandwich-salame.webp`,
-    defaultSelected: false,
-  },
-
-  // --- Pizza Burgers ---
-  {
-    id: 'chicken-pizza-burger',
-    label: 'Chicken Pizza Burger + Fries',
-    labelTh: 'พิซซ่าเบอร์เกอร์ไก่พร้อมเฟรนช์ฟรายส์',
-    priceThb: 180,
-    category: 'Pizza Burgers',
-    url: `${SUPABASE_FOOD_BASE}/06-Pizza-Burgers/01-chicken-pizza-burger-with-french-fries.webp`,
-    defaultSelected: false,
-  },
-  {
-    id: 'beef-pizza-burger',
-    label: 'Beef Pizza Burger + Fries',
-    labelTh: 'พิซซ่าเบอร์เกอร์เนื้อพร้อมเฟรนช์ฟรายส์',
-    priceThb: 220,
-    category: 'Pizza Burgers',
-    url: `${SUPABASE_FOOD_BASE}/06-Pizza-Burgers/03-beef-pizza-burger-with-french-fries.webp`,
-    defaultSelected: false,
-  },
-];
+// All 108 real dishes across ONLY the 5 allowed categories (generated by scripts/sync-marketing-menu-catalog.mjs)
+// ZERO bytes added to Supabase DB or Storage — only reuses existing public .webp URLs.
+export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = rawCatalog as CuratedAdPhoto[];
 
 export function filterEligibleAdDishes(
   dishes: CuratedAdPhoto[],
@@ -343,48 +171,116 @@ export function filterEligibleAdDishes(
   });
 }
 
-function preferDefault(items: CuratedAdPhoto[]): CuratedAdPhoto[] {
+const CAROUSEL_CATEGORY_ORDER: AllowedAdCategory[] = [
+  'Italian Pizza',
+  'Pasta e Primi',
+  'Pizza Burgers',
+  'Salad e Sides',
+  'Focacce e Sandwich',
+];
+
+function orderAlternatingCategories(items: CuratedAdPhoto[]): CuratedAdPhoto[] {
   return [...items].sort((a, b) => {
-    if (a.defaultSelected !== b.defaultSelected) return a.defaultSelected ? -1 : 1;
+    const idxA = CAROUSEL_CATEGORY_ORDER.indexOf(a.category);
+    const idxB = CAROUSEL_CATEGORY_ORDER.indexOf(b.category);
+    if (idxA !== idxB) return idxA - idxB;
     return a.priceThb - b.priceThb;
   });
 }
 
+function pickCandidate(
+  pool: CuratedAdPhoto[],
+  category: AllowedAdCategory,
+  preferredTier: DishPriceTier,
+  usedIds: Set<string>,
+  avoidIds: Set<string> = new Set()
+): CuratedAdPhoto | undefined {
+  const inCat = pool.filter((d) => d.category === category && !usedIds.has(d.id));
+  const rank = (d: CuratedAdPhoto) => {
+    const isAvoided = avoidIds.has(d.id) ? 1 : 0;
+    const tierMismatch = getDishPriceTier(d.priceThb) === preferredTier ? 0 : 1;
+    const notDefault = d.defaultSelected ? 0 : 1;
+    return isAvoided * 100 + tierMismatch * 10 + notDefault;
+  };
+  return [...inCat].sort((a, b) => rank(a) - rank(b) || a.priceThb - b.priceThb)[0];
+}
+
 /**
- * Selects a balanced mix of 4 eligible dishes (never only expensive dishes):
- * target 2 entry (<= 190 ฿) + 1 mid (191–260 ฿) + 1 premium (> 260 ฿),
- * sorted harmoniously ascending by price.
+ * Selects 4 eligible dishes enforcing BOTH:
+ * 1) 4 DISTINCT categories alternating for carousel variety:
+ *    Italian Pizza -> Pasta e Primi -> Pizza Burgers -> Salad e Sides (or Focacce e Sandwich)
+ * 2) Balanced price mix: 2 entry (<= 190 ฿) + 1 mid (191–260 ฿) + 1 premium (> 260 ฿)
  */
 export function selectBalancedFourDishes(
   dishes: CuratedAdPhoto[],
-  soldOutIds: string[] = []
+  soldOutIds: string[] = [],
+  avoidIds: string[] = []
 ): CuratedAdPhoto[] {
   const eligible = filterEligibleAdDishes(dishes, soldOutIds);
-  const entries = preferDefault(eligible.filter((d) => getDishPriceTier(d.priceThb) === 'entry'));
-  const mids = preferDefault(eligible.filter((d) => getDishPriceTier(d.priceThb) === 'mid'));
-  const premiums = preferDefault(eligible.filter((d) => getDishPriceTier(d.priceThb) === 'premium'));
-
+  const usedIds = new Set<string>();
+  const avoidSet = new Set(avoidIds);
   const picked: CuratedAdPhoto[] = [];
-  const addUnique = (item?: CuratedAdPhoto) => {
-    if (item && picked.length < 4 && !picked.some((p) => p.id === item.id)) {
+
+  const add = (item?: CuratedAdPhoto) => {
+    if (item && picked.length < 4 && !usedIds.has(item.id)) {
+      usedIds.add(item.id);
       picked.push(item);
     }
   };
 
-  // Preferred balanced mix: 2 entry + 1 mid + 1 premium
-  entries.slice(0, 2).forEach(addUnique);
-  addUnique(mids[0]);
-  addUnique(premiums[0]);
+  // Decide whether slot 4 is Salad e Sides or Focacce e Sandwich (alternate when rotating!)
+  const hadSalad = avoidIds.some((id) =>
+    eligible.some((d) => d.id === id && d.category === 'Salad e Sides')
+  );
+  const fourthCategory: AllowedAdCategory = hadSalad ? 'Focacce e Sandwich' : 'Salad e Sides';
 
-  // Fallback fill if a tier is short (e.g. sold out)
+  // Target alternating 4-category carousel + balanced prices (2 entry + 1 mid + 1 premium):
+  // 1) Italian Pizza (entry, e.g. Margherita 190 ฿)
+  add(pickCandidate(eligible, 'Italian Pizza', 'entry', usedIds, avoidSet));
+  // 2) Pasta e Primi (premium, e.g. Spaghetti allo Scoglio 290 ฿ or Seafood Lasagna 290 ฿)
+  add(pickCandidate(eligible, 'Pasta e Primi', 'premium', usedIds, avoidSet));
+  // 3) Pizza Burgers (mid, e.g. Beef Pizza Burger 220 ฿ — or Fish 210 ฿)
+  add(pickCandidate(eligible, 'Pizza Burgers', 'mid', usedIds, avoidSet));
+  // 4) Salad e Sides / Focacce e Sandwich (entry, e.g. Egg Salad 130 ฿ or Focaccia 190 ฿)
+  add(pickCandidate(eligible, fourthCategory, 'entry', usedIds, avoidSet));
+
+  // Fallback if fourthCategory is empty (e.g. sold out)
   if (picked.length < 4) {
-    for (const item of [...mids, ...entries, ...premiums]) {
-      addUnique(item);
+    const fallbackCat: AllowedAdCategory =
+      fourthCategory === 'Salad e Sides' ? 'Focacce e Sandwich' : 'Salad e Sides';
+    add(pickCandidate(eligible, fallbackCat, 'entry', usedIds, avoidSet));
+  }
+
+  // Final fallback fill from any remaining eligible dish avoiding duplicate categories first
+  if (picked.length < 4) {
+    const usedCats = new Set(picked.map((p) => p.category));
+    for (const d of eligible) {
+      if (!usedCats.has(d.category)) {
+        add(d);
+        usedCats.add(d.category);
+      }
+      if (picked.length >= 4) break;
+    }
+  }
+  if (picked.length < 4) {
+    for (const d of eligible) {
+      add(d);
       if (picked.length >= 4) break;
     }
   }
 
-  return picked.sort((a, b) => a.priceThb - b.priceThb);
+  return orderAlternatingCategories(picked);
+}
+
+/**
+ * Rotates to a fresh alternating 4-category + balanced-price combo (different dishes from currentIds).
+ */
+export function rotateBalancedFourDishes(
+  dishes: CuratedAdPhoto[],
+  soldOutIds: string[] = [],
+  currentIds: string[] = []
+): CuratedAdPhoto[] {
+  return selectBalancedFourDishes(dishes, soldOutIds, currentIds);
 }
 
 export function evaluatePriceBalance(selected: CuratedAdPhoto[]): {
@@ -392,37 +288,63 @@ export function evaluatePriceBalance(selected: CuratedAdPhoto[]): {
   entryCount: number;
   midCount: number;
   premiumCount: number;
+  distinctCategories: number;
+  hasCategoryVariety: boolean;
   message: string;
 } {
   let entryCount = 0;
   let midCount = 0;
   let premiumCount = 0;
+  const catSet = new Set<string>();
   for (const d of selected) {
+    catSet.add(d.category);
     const tier = getDishPriceTier(d.priceThb);
     if (tier === 'entry') entryCount += 1;
     else if (tier === 'mid') midCount += 1;
     else premiumCount += 1;
   }
 
-  const isBalanced =
+  const distinctCategories = catSet.size;
+  const hasCategoryVariety = distinctCategories >= Math.min(4, selected.length);
+
+  const isPriceOk =
     selected.length === 4 &&
     entryCount >= 1 &&
     premiumCount <= 2 &&
     ((entryCount >= 2 && midCount + premiumCount >= 2) ||
       (entryCount >= 1 && midCount >= 2 && premiumCount >= 1));
 
-  let message = 'Mix equilibrato (economici + medi/premium)';
+  const isBalanced = isPriceOk && hasCategoryVariety;
+
+  let message = 'Mix equilibrato (4 categorie alternate + prezzi bilanciati)';
   if (selected.length !== 4) {
-    message = `Seleziona 4 piatti (${selected.length}/4) per bilanciare i prezzi`;
+    message = `Seleziona 4 piatti (${selected.length}/4) per completare il carosello`;
   } else if (entryCount === 0) {
     message = 'Troppi piatti costosi: aggiungi almeno 1-2 opzioni economiche (≤ 190 ฿)';
   } else if (premiumCount >= 3) {
     message = 'Troppi piatti premium: bilancia con opzioni economiche o medie';
-  } else if (!isBalanced) {
-    message = 'Mix sbilanciato: usa almeno 2 economici + 2 medi/premium (o 1+2+1)';
+  } else if (!isPriceOk) {
+    message = 'Mix prezzi sbilanciato: usa almeno 2 economici + 2 medi/premium (o 1+2+1)';
+  } else if (!hasCategoryVariety) {
+    message = 'Ripetizione di categoria: alterna 4 categorie diverse (Pizza, Pasta, Burger, Salad/Focaccia)';
   }
 
-  return { isBalanced, entryCount, midCount, premiumCount, message };
+  return {
+    isBalanced,
+    entryCount,
+    midCount,
+    premiumCount,
+    distinctCategories,
+    hasCategoryVariety,
+    message,
+  };
+}
+
+/**
+ * Preserves alternating category display order for a list of chosen dishes.
+ */
+export function sortAlternatingCategories(dishes: CuratedAdPhoto[]): CuratedAdPhoto[] {
+  return orderAlternatingCategories(dishes);
 }
 
 export interface SearchTermInput {
@@ -444,7 +366,7 @@ const OFF_TOPIC_RE =
   /\b(bangkok|phuket|chiang mai|pattaya|samui|hotel|resort|bungalow|ferry|boat|job|jobs|hiring|recipe|how to make|free|gratis)\b|โรงแรม|รีสอร์ท|เกาะพยาม|เรือ|สมัครงาน|หางาน|สูตร|วิธีทำ|แจกฟรี/i;
 
 const HIGH_INTENT_RE =
-  /\b(pizza|pasta|italian|spaghetti|ravioli|calzone|delivery|ranong|restaurant|dinner|lunch|burger)\b|พิซซ่า|พาสต้า|อิตาเลียน|ระนอง|เดลิเวอรี่|สั่ง|ร้านอาหาร/i;
+  /\b(pizza|pasta|italian|spaghetti|ravioli|calzone|delivery|ranong|restaurant|dinner|lunch|burger|focaccia|lasagna)\b|พิซซ่า|พาสต้า|อิตาเลียน|ระนอง|เดลิเวอรี่|สั่ง|ร้านอาหาร/i;
 
 /**
  * Deterministic Search Terms analyzer (0 AI tokens):

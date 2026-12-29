@@ -8,6 +8,8 @@ import {
   MapPin,
   Phone,
   RefreshCw,
+  Search,
+  Shuffle,
   Tag,
 } from 'lucide-react';
 import {
@@ -19,7 +21,9 @@ import {
   evaluatePriceBalance,
   filterEligibleAdDishes,
   getDishPriceTier,
+  rotateBalancedFourDishes,
   selectBalancedFourDishes,
+  sortAlternatingCategories,
   type AllowedAdCategory,
   type CuratedAdPhoto,
 } from '../data/cleanCampaignPreset';
@@ -46,6 +50,7 @@ export function GoogleAdPreviewCard({
   const [activeThumbIdx, setActiveThumbIdx] = useState<number>(0);
   const [showGallery, setShowGallery] = useState<boolean>(false);
   const [activeCategory, setActiveCategory] = useState<'ALL' | AllowedAdCategory>('ALL');
+  const [searchTerm, setSearchTerm] = useState<string>('');
 
   const group = CLEAN_AD_PREVIEW_GROUPS[lang];
   const hCount = group.headlines.length;
@@ -58,15 +63,29 @@ export function GoogleAdPreviewCard({
   const d2 = group.descriptions[(comboIdx + 1) % dCount];
 
   const eligibleDishes = filterEligibleAdDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
-  const filteredGallery =
-    activeCategory === 'ALL'
-      ? eligibleDishes
-      : eligibleDishes.filter((d) => d.category === activeCategory);
+  const countsByCategory = ALLOWED_AD_CATEGORIES.reduce((acc, cat) => {
+    acc[cat] = eligibleDishes.filter((d) => d.category === cat).length;
+    return acc;
+  }, {} as Record<AllowedAdCategory, number>);
 
-  const selectedPhotos: CuratedAdPhoto[] = selectedPhotoIds
-    .map((id) => eligibleDishes.find((p) => p.id === id))
-    .filter((p): p is CuratedAdPhoto => Boolean(p))
-    .sort((a, b) => a.priceThb - b.priceThb);
+  const q = searchTerm.trim().toLowerCase();
+  const filteredGallery = eligibleDishes.filter((d) => {
+    if (activeCategory !== 'ALL' && d.category !== activeCategory) return false;
+    if (q) {
+      return (
+        d.label.toLowerCase().includes(q) ||
+        d.labelTh.toLowerCase().includes(q) ||
+        d.category.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const selectedPhotos: CuratedAdPhoto[] = sortAlternatingCategories(
+    selectedPhotoIds
+      .map((id) => eligibleDishes.find((p) => p.id === id))
+      .filter((p): p is CuratedAdPhoto => Boolean(p))
+  );
 
   const balance = evaluatePriceBalance(selectedPhotos);
 
@@ -76,6 +95,16 @@ export function GoogleAdPreviewCard({
   const handleAutoBalance = () => {
     const balanced = selectBalancedFourDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
     onChangeSelectedPhotoIds(balanced.map((d) => d.id));
+    setActiveThumbIdx(0);
+  };
+
+  const handleRotateMix = () => {
+    const rotated = rotateBalancedFourDishes(
+      CURATED_PIZZA_PASTA_PHOTOS,
+      soldOutDishIds,
+      selectedPhotoIds
+    );
+    onChangeSelectedPhotoIds(rotated.map((d) => d.id));
     setActiveThumbIdx(0);
   };
 
@@ -265,8 +294,27 @@ export function GoogleAdPreviewCard({
             >
               {balance.isBalanced ? '✓' : '⚠️'} {balance.entryCount} econ. · {balance.midCount} medi · {balance.premiumCount} prem.
             </span>
+            <span
+              id="mkt-category-variety-badge"
+              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                balance.hasCategoryVariety
+                  ? 'bg-sky-950/60 text-sky-300 border-sky-700/50'
+                  : 'bg-amber-950/60 text-amber-300 border-amber-700/50'
+              }`}
+            >
+              {balance.hasCategoryVariety ? '✓' : '⚠️'} {balance.distinctCategories}/4 categorie diverse
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              id="mkt-btn-rotate-mix"
+              type="button"
+              onClick={handleRotateMix}
+              className="inline-flex items-center gap-1 text-[11px] font-bold bg-sky-950/70 hover:bg-sky-900/80 text-sky-300 border border-sky-700/50 px-2.5 py-1.5 rounded-xl"
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              <span>Ruota mix 4 categorie</span>
+            </button>
             {!balance.isBalanced && (
               <button
                 id="mkt-btn-autobalance-prices"
@@ -274,7 +322,7 @@ export function GoogleAdPreviewCard({
                 onClick={handleAutoBalance}
                 className="text-[11px] font-bold bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 px-2.5 py-1.5 rounded-xl"
               >
-                Bilancia 4 prezzi
+                Bilancia 4
               </button>
             )}
             <button
@@ -357,25 +405,40 @@ export function GoogleAdPreviewCard({
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {(['ALL', ...ALLOWED_AD_CATEGORIES] as const).map((cat) => (
-                <button
-                  key={cat}
-                  id={`mkt-cat-filter-${cat.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                  type="button"
-                  onClick={() => setActiveCategory(cat)}
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors ${
-                    activeCategory === cat
-                      ? 'bg-amber-500 text-stone-950 border-amber-400'
-                      : 'bg-stone-950 text-stone-300 border-stone-700 hover:border-stone-500'
-                  }`}
-                >
-                  {cat === 'ALL' ? `Tutte (${eligibleDishes.length})` : cat}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="mkt-photo-search-input"
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Cerca piatto (es. focaccia, lasagna, margherita, burger...)"
+                  className="w-full bg-stone-950 border border-stone-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['ALL', ...ALLOWED_AD_CATEGORIES] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    id={`mkt-cat-filter-${cat.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                    type="button"
+                    onClick={() => setActiveCategory(cat)}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors ${
+                      activeCategory === cat
+                        ? 'bg-amber-500 text-stone-950 border-amber-400'
+                        : 'bg-stone-950 text-stone-300 border-stone-700 hover:border-stone-500'
+                    }`}
+                  >
+                    {cat === 'ALL'
+                      ? `Tutte (${eligibleDishes.length})`
+                      : `${cat} (${countsByCategory[cat]})`}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[520px] overflow-y-auto pr-1">
               {filteredGallery.map((photo) => {
                 const isSelected = selectedPhotoIds.includes(photo.id);
                 const disabled = !isSelected && selectedPhotoIds.length >= 4;
