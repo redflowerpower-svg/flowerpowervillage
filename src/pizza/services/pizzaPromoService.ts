@@ -407,3 +407,88 @@ export function createUniqueDiningPromoCode(customPrefix: string = 'DINE10'): Pi
   return newPromo;
 }
 
+export interface MarketingUtmParams {
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  capturedAt: string;
+}
+
+export const STORAGE_KEY_MARKETING_UTM = 'fp_pizza_marketing_utm';
+
+export function captureMarketingUtmParams(): MarketingUtmParams | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const utmSource = (params.get('utm_source') || '').trim();
+    const utmMedium = (params.get('utm_medium') || '').trim();
+    const utmCampaign = (params.get('utm_campaign') || '').trim();
+    if (!utmSource && !utmMedium && !utmCampaign) return getMarketingUtmParams();
+
+    const payload: MarketingUtmParams = {
+      utmSource: utmSource || undefined,
+      utmMedium: utmMedium || undefined,
+      utmCampaign: utmCampaign || undefined,
+      capturedAt: new Date().toISOString()
+    };
+    sessionStorage.setItem(STORAGE_KEY_MARKETING_UTM, JSON.stringify(payload));
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function getMarketingUtmParams(): MarketingUtmParams | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY_MARKETING_UTM);
+    if (!raw) return null;
+    return JSON.parse(raw) as MarketingUtmParams;
+  } catch {
+    return null;
+  }
+}
+
+export function clearMarketingUtmParams(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(STORAGE_KEY_MARKETING_UTM);
+  } catch {}
+}
+
+export async function recordPromoAttributionEvent(params: {
+  orderRef?: string;
+  promoCode?: string;
+  orderType?: string;
+  subtotalThb: number;
+  discountThb: number;
+  netTotalThb: number;
+}): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const utm = getMarketingUtmParams();
+  const cleanCode = (params.promoCode || '').trim().toUpperCase();
+  if (!cleanCode && !utm?.utmSource && !utm?.utmCampaign) return;
+
+  try {
+    await fetch('/api/marketing-attribution', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brand: 'pizza',
+        promoCode: cleanCode || undefined,
+        orderRef: params.orderRef,
+        orderType: params.orderType || 'delivery',
+        subtotalThb: params.subtotalThb,
+        discountThb: params.discountThb,
+        netTotalThb: params.netTotalThb,
+        utmSource: utm?.utmSource,
+        utmMedium: utm?.utmMedium,
+        utmCampaign: utm?.utmCampaign
+      })
+    });
+  } catch (err) {
+    console.warn('[PizzaPromoService] Attribution logging skipped:', err);
+  }
+}
+
+

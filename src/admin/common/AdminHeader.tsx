@@ -1,4 +1,4 @@
-import { LogOut, ArrowLeftRight, Shield, Pizza, Hotel, FileText, CreditCard, Tablet, Video, Sun, Moon, Calculator } from 'lucide-react';
+import { LogOut, ArrowLeftRight, Shield, Pizza, Hotel, FileText, CreditCard, Tablet, Video, Sun, Moon, Calculator, TrendingUp } from 'lucide-react';
 import type { AdminTheme } from '../AdminMain';
 
 interface AdminHeaderProps {
@@ -176,6 +176,16 @@ export function AdminHeader({ userEmail, activeDept, onSelectDept, onLogout, the
               <span className="hidden sm:inline">Chiaro</span>
             </button>
           </div>
+
+          <a
+            id="admin-header-marketing-link"
+            href="/marketing"
+            className="flex items-center gap-1.5 text-xs text-amber-300 hover:text-white bg-amber-950/40 hover:bg-amber-900/60 border border-amber-700/50 px-2.5 py-1.5 rounded-xl transition-all cursor-pointer font-bold shadow-sm"
+            title="Apri Dashboard Google Ads & Maps Marketing (MCC 702-239-9693)"
+          >
+            <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden sm:inline">Ads &amp; Maps</span>
+          </a>
 
           <a
             href="/social-studio"

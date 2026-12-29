@@ -675,7 +675,9 @@ import {
   validatePizzaPromoCode,
   getAppliedPizzaPromo,
   incrementPizzaPromoUsage,
-  clearAppliedPizzaPromo
+  clearAppliedPizzaPromo,
+  recordPromoAttributionEvent,
+  clearMarketingUtmParams
 } from '../services/pizzaPromoService';
 
 import { useLanguageStore } from '../store/languageStore';
@@ -2640,10 +2642,19 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
 
         // If a promo code was used, increment usage counter & clear session promo
         const promoToIncrement = activePromoCode || appliedPromo?.code || getAppliedPizzaPromo()?.code;
+        recordPromoAttributionEvent({
+          orderRef: orderIdStr,
+          promoCode: promoToIncrement,
+          orderType,
+          subtotalThb: subtotal,
+          discountThb: discountAmount,
+          netTotalThb: finalTotal
+        }).catch(() => {});
         if (promoToIncrement) {
           try {
             incrementPizzaPromoUsage(promoToIncrement).catch(e => console.warn('Failed incrementing cloud promo usage:', e));
             clearAppliedPizzaPromo();
+            clearMarketingUtmParams();
           } catch (e) {
             console.warn('Failed incrementing promo usage:', e);
           }

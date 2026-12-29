@@ -1,4 +1,4 @@
-import { Pizza, Hotel, MapPin, ArrowRight, ShieldCheck, Activity, BellRing, CalendarCheck, FileText, Sparkles, CreditCard, Video, ExternalLink, Calculator, HardDrive, FolderCheck } from 'lucide-react';
+import { Pizza, Hotel, MapPin, ArrowRight, ShieldCheck, Activity, BellRing, CalendarCheck, FileText, Sparkles, CreditCard, Video, ExternalLink, Calculator, HardDrive, FolderCheck, TrendingUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 interface AdminGatewayProps {
@@ -302,6 +302,37 @@ export function AdminGateway({ onSelectDepartment }: AdminGatewayProps) {
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
             </button>
           </div>
+
+          {/* Marketing Google Ads & Maps Isolated Compartment Card */}
+          <Link
+            id="gateway-card-marketing"
+            to="/marketing"
+            className="group relative bg-stone-900/70 hover:bg-stone-900 border border-stone-800 hover:border-amber-500/60 rounded-2xl p-4 sm:p-5 transition-all duration-300 shadow-lg cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden text-left"
+          >
+            <div className="flex items-center gap-4">
+              <div className="w-11 h-11 rounded-xl bg-amber-950/60 border border-amber-700/60 flex items-center justify-center text-amber-400 flex-shrink-0 group-hover:scale-105 transition-transform">
+                <TrendingUp className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm sm:text-base font-extrabold text-white group-hover:text-amber-300 transition-colors">
+                    📈 Google Ads &amp; Maps Marketing
+                  </h4>
+                  <span className="inline-flex items-center gap-1 bg-amber-950/80 border border-amber-700/60 text-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                    Ranong · MCC 702-239-9693
+                  </span>
+                </div>
+                <p className="text-stone-400 text-xs leading-relaxed max-w-3xl">
+                  KPI e azioni Google Maps, piano campagne Dine-in / Delivery / Hotel, link UTM tracciati a margine pieno e collegamento OAuth live (livello Explorer).
+                </p>
+              </div>
+            </div>
+
+            <div className="py-2 px-4 bg-stone-800 group-hover:bg-amber-500 text-stone-200 group-hover:text-stone-950 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all flex-shrink-0 self-end sm:self-auto">
+              <span>Apri Ads &amp; Maps</span>
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+            </div>
+          </Link>
 
           <div
             onClick={() => onSelectDepartment('docs')}

@@ -63,6 +63,8 @@ import { handleSyncKnowledgeFromSheet } from "./_handlers/sync-sheet.js";
 import { handleMetaWebhook } from "./_handlers/meta-webhook.js";
 import { handlePrivateOffer } from "./_handlers/private-offer.js";
 import { handleAccountingLocalGuard } from "./_handlers/accounting-local-guard.js";
+import { handleMarketingAttribution } from "./_handlers/marketing-attribution.js";
+import { handleMarketingApi } from "./_handlers/marketing-api.js";
 
 async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
   if (req.url?.includes('meta-webhook') || req.url?.includes('webhook/whatsapp')) {
@@ -116,6 +118,10 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
 
   if (cleanPath.startsWith('social-callback') || cleanPath.startsWith('social/callback') || cleanPath.startsWith('tiktok-callback')) {
     return handleSocialCallback(req, res);
+  }
+
+  if (cleanPath === 'marketing-api' || cleanPath === 'marketing-oauth-callback') {
+    return handleMarketingApi(req, res);
   }
 
   if (cleanPath.startsWith('ranong-flights') || cleanPath.startsWith('flights')) {
@@ -375,6 +381,13 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
     case 'private-offer':
     case 'resort/private-offer':
       return handlePrivateOffer(req, res);
+
+    case 'marketing-attribution':
+      return handleMarketingAttribution(req, res);
+
+    case 'marketing-api':
+    case 'marketing-oauth-callback':
+      return handleMarketingApi(req, res);
 
     default:
       return res.status(404).json({ error: `Route not found: /api/${cleanPath}` });
