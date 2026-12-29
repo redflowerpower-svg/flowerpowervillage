@@ -357,8 +357,8 @@ function getConfig() {
       .map((s) => s.trim())
       .filter(Boolean),
     geminiKey: (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim(),
-    sheetUrl: (process.env.GOOGLE_SHEET_SYNC_URL || "").trim(),
-    sheetSecret: (process.env.GOOGLE_SHEET_SYNC_SECRET || "").trim(),
+    sheetUrl: "",
+    sheetSecret: "",
   };
 }
 

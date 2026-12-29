@@ -307,6 +307,20 @@ function syncEnvFromReport(reportText) {
     (/^[A-Za-z0-9_-]{8,}$/.test(existingKbankBridgeSecret) ? existingKbankBridgeSecret : '') ||
     '';
 
+  // Local PDF unlock passwords (Pon / Gmail Bridge) — preserved from .env/.env.local or Vault
+  const existingKbankPdfPassword = readExistingEnvVal('KBANK_PDF_PASSWORD');
+  const existingKshopPdfPassword = readExistingEnvVal('KSHOP_PDF_PASSWORD');
+  const kbankPdfPassword =
+    extract(/\*\*KBANK_PDF_PASSWORD\s*:?\*\*\s*[:=]?\s*`?([^\s`]+)`?/) ||
+    extract(/KBANK_PDF_PASSWORD\s*[:=]\s*`?([^\s`]+)`?/) ||
+    existingKbankPdfPassword ||
+    '';
+  const kshopPdfPassword =
+    extract(/\*\*KSHOP_PDF_PASSWORD\s*:?\*\*\s*[:=]?\s*`?([^\s`]+)`?/) ||
+    extract(/KSHOP_PDF_PASSWORD\s*[:=]\s*`?([^\s`]+)`?/) ||
+    existingKshopPdfPassword ||
+    '';
+
   const masterVaultKey = getMasterKey();
 
   const envLines = [
@@ -403,7 +417,11 @@ function syncEnvFromReport(reportText) {
     ``,
     `# Optional KBank Gmail Bridge (FPP & FPV E-Statements on redflowerpower@gmail.com)`,
     `KBANK_GMAIL_BRIDGE_URL=${kbankGmailBridgeUrl}`,
-    `KBANK_GMAIL_BRIDGE_SECRET=${kbankGmailBridgeSecret}`
+    `KBANK_GMAIL_BRIDGE_SECRET=${kbankGmailBridgeSecret}`,
+    ``,
+    `# Password PDF Contabilità (Pon / Gmail Bridge)`,
+    `KBANK_PDF_PASSWORD=${kbankPdfPassword}`,
+    `KSHOP_PDF_PASSWORD=${kshopPdfPassword}`
   ].join('\n');
 
   fs.writeFileSync(ENV_PATH, envLines, 'utf8');

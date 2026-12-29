@@ -8,6 +8,7 @@ import {
   MapPin,
   Plane,
   Plus,
+  RotateCcw,
   Save,
   Ship,
   Trash2,
@@ -15,6 +16,36 @@ import {
 } from 'lucide-react';
 import { RANONG_DELIVERY_POLYGON } from '../../pizza/utils/geofence';
 import type { GeoZonePin, LiveGoogleAdsCampaign } from '../types';
+
+const SURGICAL_RANONG_ZONES: GeoZonePin[] = [
+  {
+    id: 'zone-restaurant',
+    label: 'Flower Power Pizza, Hot Springs & Centro/Bus',
+    kind: 'restaurant',
+    lat: 9.9579545,
+    lng: 98.6477837,
+    radiusKm: 5,
+    enabled: true,
+  },
+  {
+    id: 'zone-pier',
+    label: 'Moli Koh Phayam (Tai Kak + Speedboat) & Immigration',
+    kind: 'pier',
+    lat: 9.942,
+    lng: 98.5935,
+    radiusKm: 2,
+    enabled: true,
+  },
+  {
+    id: 'zone-airport',
+    label: 'Aeroporto di Ranong (UNN)',
+    kind: 'airport',
+    lat: 9.7776,
+    lng: 98.5855,
+    radiusKm: 1.5,
+    enabled: true,
+  },
+];
 
 const ZONE_COLORS: Record<GeoZonePin['kind'], string> = {
   restaurant: '#f59e0b',
@@ -144,6 +175,16 @@ export function MarketingGeoMap({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              id="mkt-geo-reset-surgical-btn"
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => setZones(SURGICAL_RANONG_ZONES)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold bg-stone-950 hover:bg-stone-800 text-sky-300 border border-sky-700/50 px-3 py-2 rounded-xl disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Ripristina 3 Zone Chirurgiche Ranong</span>
+            </button>
             <button
               id="mkt-geo-save-local-btn"
               type="button"

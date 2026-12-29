@@ -45,10 +45,7 @@ function getSupabaseAdmin() {
 }
 
 function getSheetConfig(): { url: string; secret: string } | null {
-  const url = (process.env.GOOGLE_SHEET_SYNC_URL || "").trim();
-  const secret = (process.env.GOOGLE_SHEET_SYNC_SECRET || "").trim();
-  if (!url || !secret) return null;
-  return { url, secret };
+  return null;
 }
 
 function getTelegramConfig() {
@@ -344,50 +341,7 @@ async function computePizzaStats(
   };
 }
 
-async function pullFreshPizzaMonthFromSheet(
-  period: string
-): Promise<{ month: RemotePizzaMonth | null; staff: Array<Record<string, unknown>> | null; ok: boolean }> {
-  const cfg = getSheetConfig();
-  if (!cfg) return { month: null, staff: null, ok: false };
-  try {
-    const url = `${cfg.url}?action=pull_month&period=${encodeURIComponent(period)}&secret=${encodeURIComponent(cfg.secret)}`;
-    const res = await fetch(url, { method: "GET" });
-    if (!res.ok) return { month: null, staff: null, ok: false };
-    const json = (await res.json()) as {
-      ok?: boolean;
-      month?: RemotePizzaMonth;
-      staff?: Array<Record<string, unknown>>;
-    };
-    if (!json?.ok) return { month: null, staff: null, ok: false };
-    return {
-      month: json.month || null,
-      staff: Array.isArray(json.staff) ? json.staff : null,
-      ok: true,
-    };
-  } catch {
-    return { month: null, staff: null, ok: false };
-  }
-}
-
-async function pushPizzaMonthToSheet(record: Record<string, unknown>): Promise<boolean> {
-  const cfg = getSheetConfig();
-  if (!cfg) return false;
-  try {
-    const res = await fetch(cfg.url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "push_month",
-        secret: cfg.secret,
-        record,
-      }),
-    });
-    const json = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-    return Boolean(res.ok && json?.ok !== false);
-  } catch {
-    return false;
-  }
-}
+// Legacy Google Apps Script sync removed (Flower Power Pizza is 100% Supabase-native).
 
 function parsePeriod(raw: unknown): { period: string; year: number; month: number } {
   const clean = String(raw || "").trim();
@@ -1221,24 +1175,8 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         },
       ];
 
-      let sheetSynced = false;
-      const sheetCfg = getSheetConfig();
-      if (sheetCfg) {
-        try {
-          const pushRes = await fetch(sheetCfg.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "push_staff",
-              secret: sheetCfg.secret,
-              staff: nextStaff,
-            }),
-          });
-          sheetSynced = pushRes.ok;
-        } catch {
-          sheetSynced = false;
-        }
-      }
+      const sheetSynced = false;
+      void nextStaff;
 
       await notifyAccountingTelegram(
         "pizza",
@@ -1320,24 +1258,8 @@ export async function handleAccountingMobileApi(req: VercelRequest, res: VercelR
         );
       }
 
-      let sheetSynced = false;
-      const sheetCfg = getSheetConfig();
-      if (sheetCfg) {
-        try {
-          const pushRes = await fetch(sheetCfg.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "push_staff",
-              secret: sheetCfg.secret,
-              staff: nextStaff,
-            }),
-          });
-          sheetSynced = pushRes.ok;
-        } catch {
-          sheetSynced = false;
-        }
-      }
+      const sheetSynced = false;
+      void nextStaff;
 
       return res.status(200).json({
         ok: true,
