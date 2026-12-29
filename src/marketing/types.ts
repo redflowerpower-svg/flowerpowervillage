@@ -164,6 +164,8 @@ export interface LiveGoogleAdsAdGroup {
   id: string;
   name: string;
   status: string;
+  resourceName?: string;
+  cpcBidThb?: number;
   campaignId: string;
   campaignName: string;
 }

@@ -370,6 +370,7 @@ function MarketingDashboardInner({
     rename?: string;
     status?: 'PAUSED' | 'ENABLED';
     dailyBudgetThb?: number;
+    maxCpcThb?: number;
     hardenSettings?: boolean;
     remove?: boolean;
   }) => {
