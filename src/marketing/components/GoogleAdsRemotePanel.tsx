@@ -464,6 +464,7 @@ interface GoogleAdsRemotePanelProps {
     remove?: boolean;
   }) => Promise<void>;
   onAddNegatives: (campaignResourceName: string, keywords: string[]) => Promise<void>;
+  onSeedPositiveKeywords?: (campaignResourceName: string) => Promise<void>;
   onSeedLocalStarters: () => Promise<void>;
   onDeleteLocalCampaign: (camp: MarketingCampaign) => Promise<void>;
 }
@@ -482,6 +483,7 @@ export function GoogleAdsRemotePanel({
   onCreateCleanCampaign,
   onMutateLive,
   onAddNegatives,
+  onSeedPositiveKeywords,
   onSeedLocalStarters,
   onDeleteLocalCampaign,
 }: GoogleAdsRemotePanelProps) {
@@ -503,7 +505,13 @@ export function GoogleAdsRemotePanel({
   const [preparingImages, setPreparingImages] = useState<boolean>(false);
 
   const primaryCampaign = liveCampaigns[0];
-  const existingNegatives = liveCriteria.filter((c) => c.type === 'KEYWORD' && c.negative && c.keywordText);
+  const existingNegatives = liveCriteria.filter(
+    (c) =>
+      c.type === 'KEYWORD' &&
+      c.negative &&
+      c.keywordText &&
+      (!primaryCampaign || c.campaignId === primaryCampaign.id)
+  );
 
   return (
     <div className="space-y-5">
@@ -714,6 +722,7 @@ export function GoogleAdsRemotePanel({
                 camp.positiveGeoTargetType === 'PRESENCE';
               const draftBudget = budgetDrafts[camp.id] ?? String(camp.dailyBudgetThb || 66);
               const campAdGroups = liveAdGroups.filter((ag) => ag.campaignId === camp.id);
+              const campKeywords = liveKeywords.filter((k) => k.campaignId === camp.id);
               const groupCount = campAdGroups.length;
               const liveMaxCpc = campAdGroups.reduce((max, ag) => Math.max(max, ag.cpcBidThb || 0), 0);
               const draftCpc = cpcDrafts[camp.id] ?? String(liveMaxCpc > 0 ? liveMaxCpc : 5);
@@ -784,6 +793,24 @@ export function GoogleAdsRemotePanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {campKeywords.length === 0 && groupCount > 0 && onSeedPositiveKeywords && (
+                        <button
+                          id={`mkt-btn-seed-pos-kw-${camp.id}`}
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() =>
+                            setConfirmAction({
+                              title: 'Caricare le 22 Parole Chiave EN + TH?',
+                              message: `Verranno aggiunte a "${camp.name}" le 12 parole chiave EN e 10 TH (solo EXACT e PHRASE, zero broad match). Se Google blocca 1-2 termini per policy, le altre verranno salvate lo stesso.`,
+                              onConfirm: () => onSeedPositiveKeywords(camp.resourceName),
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 px-3.5 py-2 rounded-xl disabled:opacity-50"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Carica Parole Chiave EN+TH (22)</span>
+                        </button>
+                      )}
                       {!isHardened && (
                         <button
                           id={`mkt-btn-harden-${camp.id}`}
