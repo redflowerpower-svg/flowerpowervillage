@@ -19,25 +19,14 @@ import type {
   MarketingCampaign,
 } from '../types';
 import {
+  CLEAN_AD_NEGATIVES,
   CURATED_PIZZA_PASTA_PHOTOS,
   convertImageUrlToSquareJpegBase64,
+  selectBalancedFourDishes,
 } from '../data/cleanCampaignPreset';
 import { GoogleAdPreviewCard } from './GoogleAdPreviewCard';
 
-const STARTER_NEGATIVE_KEYWORDS = [
-  'hotel',
-  'resort',
-  'bungalow',
-  'koh phayam',
-  'ferry',
-  'boat',
-  'job',
-  'jobs',
-  'recipe',
-  'how to make',
-  'free',
-  'gratis',
-];
+const STARTER_NEGATIVE_KEYWORDS = CLEAN_AD_NEGATIVES;
 
 function formatThb(value: number): string {
   return `${Math.round(value).toLocaleString('it-IT')} ฿`;
@@ -48,6 +37,7 @@ interface GoogleAdsRemotePanelProps {
   liveAdGroups: LiveGoogleAdsAdGroup[];
   liveCriteria: LiveGoogleAdsCriterion[];
   localCampaigns: MarketingCampaign[];
+  soldOutDishIds?: string[];
   busyAction: string | null;
   onInspectLive: () => Promise<void>;
   onCreateCleanCampaign: (payload: {
@@ -77,6 +67,7 @@ export function GoogleAdsRemotePanel({
   liveAdGroups,
   liveCriteria,
   localCampaigns,
+  soldOutDishIds = [],
   busyAction,
   onInspectLive,
   onCreateCleanCampaign,
@@ -98,7 +89,7 @@ export function GoogleAdsRemotePanel({
   const [cleanMaxCpc, setCleanMaxCpc] = useState<string>('5');
   const [useSurgicalZones, setUseSurgicalZones] = useState<boolean>(true);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>(() =>
-    CURATED_PIZZA_PASTA_PHOTOS.filter((p) => p.defaultSelected).map((p) => p.id)
+    selectBalancedFourDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds).map((p) => p.id)
   );
   const [preparingImages, setPreparingImages] = useState<boolean>(false);
 
@@ -137,7 +128,7 @@ export function GoogleAdsRemotePanel({
               const photoCount = selectedPhotoIds.length;
               setConfirmAction({
                 title: 'Creare Nuova Campagna Pulita (IN PAUSA)?',
-                message: `Verrà creata "${name}" su Google Ads (734-924-9864) con tetto ${dailyBudgetThb} ฿/giorno (max ${maxCpcThb} ฿/clic), 2 gruppi annunci EN + TH, ${photoCount} foto reali pizza/pasta, orari 10:30-21:30, 3 cerchi GPS chirurgici, 12 parole negative e link GOOGLE10. Stato iniziale: IN PAUSA (spesa 0 ฿).`,
+                message: `Verrà creata "${name}" su Google Ads (734-924-9864) con tetto ${dailyBudgetThb} ฿/giorno (max ${maxCpcThb} ฿/clic), 2 gruppi annunci EN + TH (12 EN + 10 TH in EXACT/PHRASE), ${photoCount} foto reali, orari 10:30-21:00, 3 cerchi GPS chirurgici, ${STARTER_NEGATIVE_KEYWORDS.length} parole negative (EN+TH) e link GOOGLE10. Stato iniziale: IN PAUSA (spesa 0 ฿).`,
                 onConfirm: async () => {
                   let selectedImages: Array<{ name: string; base64Jpeg: string }> = [];
                   if (photoCount > 0) {
@@ -229,7 +220,7 @@ export function GoogleAdsRemotePanel({
             Solo Presenza Fisica
           </span>
           <span className="px-2 py-0.5 rounded border border-sky-700/50 bg-sky-950/50 text-sky-300 font-semibold">
-            Orari 10:30–21:30
+            Orari 10:30–21:00
           </span>
           <span className="px-2 py-0.5 rounded border border-violet-700/50 bg-violet-950/50 text-violet-300 font-semibold">
             3 Cerchi GPS (5km · 2km · 1.5km)
@@ -238,7 +229,7 @@ export function GoogleAdsRemotePanel({
             2 Gruppi EN + TH
           </span>
           <span className="px-2 py-0.5 rounded border border-red-700/50 bg-red-950/50 text-red-300 font-semibold">
-            12 Negative Anti-Spreco
+            {STARTER_NEGATIVE_KEYWORDS.length} Negative EN+TH
           </span>
           <span className="px-2 py-0.5 rounded border border-fuchsia-700/50 bg-fuchsia-950/50 text-fuchsia-300 font-semibold">
             Link GOOGLE10 (-10%)
@@ -257,9 +248,10 @@ export function GoogleAdsRemotePanel({
           </span>
         </label>
 
-        {/* Realistic Google Search Ad Preview & Interactive 12-Photo Picker */}
+        {/* Realistic Google Search Ad Preview & Interactive Balanced Dish Picker */}
         <GoogleAdPreviewCard
           selectedPhotoIds={selectedPhotoIds}
+          soldOutDishIds={soldOutDishIds}
           onChangeSelectedPhotoIds={setSelectedPhotoIds}
         />
       </section>
@@ -565,7 +557,7 @@ export function GoogleAdsRemotePanel({
                     disabled={busyAction !== null}
                     onClick={() =>
                       setConfirmAction({
-                        title: 'Aggiungere 12 Parole Negative?',
+                        title: `Aggiungere ${STARTER_NEGATIVE_KEYWORDS.length} Parole Negative (EN+TH)?`,
                         message: `Verranno aggiunte a "${primaryCampaign.name}": ${STARTER_NEGATIVE_KEYWORDS.join(', ')}.`,
                         onConfirm: () =>
                           onAddNegatives(primaryCampaign.resourceName, STARTER_NEGATIVE_KEYWORDS),
@@ -574,7 +566,7 @@ export function GoogleAdsRemotePanel({
                     className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-700/50 px-3 py-1.5 rounded-xl"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Carica 12 Negative Anti-Spreco</span>
+                    <span>Carica {STARTER_NEGATIVE_KEYWORDS.length} Negative EN+TH</span>
                   </button>
                 </div>
 

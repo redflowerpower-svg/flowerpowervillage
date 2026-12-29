@@ -11,25 +11,41 @@ import {
   Tag,
 } from 'lucide-react';
 import {
+  AD_SCHEDULE_SUMMARY,
+  ALLOWED_AD_CATEGORIES,
   CLEAN_AD_NEGATIVES,
   CLEAN_AD_PREVIEW_GROUPS,
   CURATED_PIZZA_PASTA_PHOTOS,
+  evaluatePriceBalance,
+  filterEligibleAdDishes,
+  getDishPriceTier,
+  selectBalancedFourDishes,
+  type AllowedAdCategory,
   type CuratedAdPhoto,
 } from '../data/cleanCampaignPreset';
 
 interface GoogleAdPreviewCardProps {
   selectedPhotoIds: string[];
+  soldOutDishIds?: string[];
   onChangeSelectedPhotoIds: (nextIds: string[]) => void;
 }
 
+const TIER_LABEL: Record<'entry' | 'mid' | 'premium', { text: string; cls: string }> = {
+  entry: { text: 'Economico', cls: 'text-emerald-300 bg-emerald-950/60 border-emerald-700/50' },
+  mid: { text: 'Medio', cls: 'text-sky-300 bg-sky-950/60 border-sky-700/50' },
+  premium: { text: 'Premium', cls: 'text-amber-300 bg-amber-950/60 border-amber-700/50' },
+};
+
 export function GoogleAdPreviewCard({
   selectedPhotoIds,
+  soldOutDishIds = [],
   onChangeSelectedPhotoIds,
 }: GoogleAdPreviewCardProps) {
   const [lang, setLang] = useState<'en' | 'th'>('en');
   const [comboIdx, setComboIdx] = useState<number>(0);
   const [activeThumbIdx, setActiveThumbIdx] = useState<number>(0);
   const [showGallery, setShowGallery] = useState<boolean>(false);
+  const [activeCategory, setActiveCategory] = useState<'ALL' | AllowedAdCategory>('ALL');
 
   const group = CLEAN_AD_PREVIEW_GROUPS[lang];
   const hCount = group.headlines.length;
@@ -41,12 +57,27 @@ export function GoogleAdPreviewCard({
   const d1 = group.descriptions[comboIdx % dCount];
   const d2 = group.descriptions[(comboIdx + 1) % dCount];
 
+  const eligibleDishes = filterEligibleAdDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
+  const filteredGallery =
+    activeCategory === 'ALL'
+      ? eligibleDishes
+      : eligibleDishes.filter((d) => d.category === activeCategory);
+
   const selectedPhotos: CuratedAdPhoto[] = selectedPhotoIds
-    .map((id) => CURATED_PIZZA_PASTA_PHOTOS.find((p) => p.id === id))
-    .filter((p): p is CuratedAdPhoto => Boolean(p));
+    .map((id) => eligibleDishes.find((p) => p.id === id))
+    .filter((p): p is CuratedAdPhoto => Boolean(p))
+    .sort((a, b) => a.priceThb - b.priceThb);
+
+  const balance = evaluatePriceBalance(selectedPhotos);
 
   const safeThumbIdx = selectedPhotos.length > 0 ? activeThumbIdx % selectedPhotos.length : 0;
   const activePhoto = selectedPhotos[safeThumbIdx] || null;
+
+  const handleAutoBalance = () => {
+    const balanced = selectBalancedFourDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
+    onChangeSelectedPhotoIds(balanced.map((d) => d.id));
+    setActiveThumbIdx(0);
+  };
 
   const togglePhoto = (id: string) => {
     if (selectedPhotoIds.includes(id)) {
@@ -185,12 +216,12 @@ export function GoogleAdPreviewCard({
             {selectedPhotos.map((photo) => (
               <div
                 key={`price-${photo.id}`}
-                className="bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 leading-snug"
+                className="bg-stone-50 border border-stone-200 rounded-lg px-2 py-1 leading-tight"
               >
-                <div className="text-sm font-bold text-[#1a0dab]">
+                <div className="text-[11px] font-semibold text-[#1a0dab] truncate max-w-[125px]">
                   {lang === 'th' ? photo.labelTh : photo.label}
                 </div>
-                <div className="text-base font-black text-[#137333]">
+                <div className="text-[11px] font-bold text-[#137333]">
                   {photo.priceThb} ฿
                 </div>
               </div>
@@ -215,32 +246,59 @@ export function GoogleAdPreviewCard({
         </div>
       </article>
 
-      {/* Selected Photos Strip + Toggleable 12-Photo Menu Picker */}
+      {/* Selected Photos Strip + Toggleable 5-Category Menu Picker */}
       <div className="space-y-2.5 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-stone-200">
             <Images className="w-4 h-4 text-amber-400" />
             <span>
               Foto dell&apos;annuncio (selezionate:{' '}
               <strong className="text-amber-300">{selectedPhotos.length}/4</strong>)
             </span>
-          </div>
-          <button
-            id="mkt-btn-toggle-photo-gallery"
-            type="button"
-            onClick={() => setShowGallery((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-700 px-3 py-1.5 rounded-xl"
-          >
-            <span>
-              {showGallery
-                ? 'Chiudi galleria'
-                : `Cambia foto (${CURATED_PIZZA_PASTA_PHOTOS.length} piatti del menu)`}
+            <span
+              id="mkt-price-balance-badge"
+              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                balance.isBalanced
+                  ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                  : 'bg-amber-950/60 text-amber-300 border-amber-700/50'
+              }`}
+            >
+              {balance.isBalanced ? '✓' : '⚠️'} {balance.entryCount} econ. · {balance.midCount} medi · {balance.premiumCount} prem.
             </span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform ${showGallery ? 'rotate-180' : ''}`}
-            />
-          </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!balance.isBalanced && (
+              <button
+                id="mkt-btn-autobalance-prices"
+                type="button"
+                onClick={handleAutoBalance}
+                className="text-[11px] font-bold bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 px-2.5 py-1.5 rounded-xl"
+              >
+                Bilancia 4 prezzi
+              </button>
+            )}
+            <button
+              id="mkt-btn-toggle-photo-gallery"
+              type="button"
+              onClick={() => setShowGallery((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-700 px-3 py-1.5 rounded-xl"
+            >
+              <span>
+                {showGallery
+                  ? 'Chiudi galleria'
+                  : `Cambia foto (${eligibleDishes.length} piatti · 5 categorie)`}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${showGallery ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
         </div>
+        {!balance.isBalanced && (
+          <p className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded-xl px-3 py-1.5">
+            {balance.message}
+          </p>
+        )}
 
         {/* Active 4 thumbnails */}
         {selectedPhotos.length === 0 ? (
@@ -272,27 +330,56 @@ export function GoogleAdPreviewCard({
                   {photo.priceThb} ฿
                 </span>
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-2.5 py-2 leading-snug">
-                  <div className="text-sm sm:text-base font-black text-amber-300 leading-snug">{photo.labelTh}</div>
-                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">{photo.label}</div>
+                  <div className="text-sm sm:text-base font-black text-amber-300 leading-snug">🇹🇭 {photo.labelTh}</div>
+                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">🇮🇹 {photo.label}</div>
                 </div>
               </button>
             ))}
           </div>
         )}
 
-        {/* Full 12-photo swappable gallery */}
+        {/* 5-Category Swappable Gallery (zero beverages, zero desserts, zero sold-out) */}
         {showGallery && (
           <div
             id="mkt-photo-picker-gallery"
-            className="bg-stone-900 border border-stone-700 rounded-2xl p-3 space-y-2.5"
+            className="bg-stone-900 border border-stone-700 rounded-2xl p-3 space-y-3"
           >
-            <p className="text-[11px] text-stone-400">
-              Clicca un piatto per aggiungerlo o toglierlo (massimo <strong>4 foto</strong> — solo pizze e paste reali, zero bevande). Al clic su <strong>Crea Campagna Pulita</strong> vengono caricate su Google Ads in formato quadrato.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-stone-400">
+                Solo le <strong>5 categorie ammesse</strong> (niente bevande, dessert o piatti sold out). Clicca per scegliere fino a <strong>4 foto</strong> equilibrate per prezzo.
+              </p>
+              <button
+                type="button"
+                onClick={handleAutoBalance}
+                className="text-[11px] font-bold bg-stone-800 hover:bg-stone-700 text-emerald-300 border border-stone-700 px-2.5 py-1 rounded-lg"
+              >
+                Auto-selezione equilibrata (4)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(['ALL', ...ALLOWED_AD_CATEGORIES] as const).map((cat) => (
+                <button
+                  key={cat}
+                  id={`mkt-cat-filter-${cat.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                  type="button"
+                  onClick={() => setActiveCategory(cat)}
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors ${
+                    activeCategory === cat
+                      ? 'bg-amber-500 text-stone-950 border-amber-400'
+                      : 'bg-stone-950 text-stone-300 border-stone-700 hover:border-stone-500'
+                  }`}
+                >
+                  {cat === 'ALL' ? `Tutte (${eligibleDishes.length})` : cat}
+                </button>
+              ))}
+            </div>
+
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {CURATED_PIZZA_PASTA_PHOTOS.map((photo) => {
+              {filteredGallery.map((photo) => {
                 const isSelected = selectedPhotoIds.includes(photo.id);
                 const disabled = !isSelected && selectedPhotoIds.length >= 4;
+                const tier = TIER_LABEL[getDishPriceTier(photo.priceThb)];
                 return (
                   <button
                     key={photo.id}
@@ -322,14 +409,19 @@ export function GoogleAdPreviewCard({
                         <Check className="w-3.5 h-3.5" />
                       </span>
                     )}
-                    <div className="bg-stone-950/95 px-2.5 py-2 space-y-0.5">
+                    <div className="bg-stone-950/95 px-2.5 py-2 space-y-1">
                       <div className="text-sm font-bold text-amber-300 leading-snug">
-                        {photo.labelTh}
+                        🇹🇭 {photo.labelTh}
                       </div>
                       <div className="text-xs font-semibold text-white leading-snug">
-                        {photo.label}
+                        🇮🇹 {photo.label}
                       </div>
-                      <div className="text-[11px] text-stone-400">{photo.category}</div>
+                      <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                        <span className="text-[10.5px] text-stone-400">{photo.category}</span>
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${tier.cls}`}>
+                          {tier.text}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 );
@@ -362,20 +454,29 @@ export function GoogleAdPreviewCard({
             </ul>
           </div>
           <div className="space-y-1.5">
-            <div className="font-bold text-emerald-300">Parole cercate ({group.langLabel})</div>
+            <div className="font-bold text-emerald-300">
+              Parole cercate ({group.langLabel} · solo EXACT &amp; PHRASE)
+            </div>
             <div className="flex flex-wrap gap-1">
               {group.keywords.map((kw) => (
                 <span
-                  key={kw}
-                  className="bg-emerald-950/50 border border-emerald-700/40 text-emerald-200 px-2 py-0.5 rounded-lg"
+                  key={`${kw.matchType}-${kw.text}`}
+                  className={`px-2 py-0.5 rounded-lg border ${
+                    kw.matchType === 'EXACT'
+                      ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200 font-semibold'
+                      : 'bg-sky-950/50 border-sky-700/40 text-sky-200'
+                  }`}
                 >
-                  {kw}
+                  {kw.matchType === 'EXACT' ? `[${kw.text}]` : `"${kw.text}"`}
                 </span>
               ))}
             </div>
+            <div className="text-[10.5px] text-stone-400 pt-1">
+              Orari attivi: <strong className="text-stone-200">{AD_SCHEDULE_SUMMARY.activeStart}–{AD_SCHEDULE_SUMMARY.activeEnd}</strong> ({AD_SCHEDULE_SUMMARY.daysLabel})
+            </div>
           </div>
           <div className="space-y-1.5">
-            <div className="font-bold text-red-300">12 Parole Negative (bloccate)</div>
+            <div className="font-bold text-red-300">{CLEAN_AD_NEGATIVES.length} Parole Negative EN + TH (bloccate)</div>
             <div className="flex flex-wrap gap-1">
               {CLEAN_AD_NEGATIVES.map((neg) => (
                 <span
