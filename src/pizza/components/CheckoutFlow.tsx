@@ -2648,8 +2648,23 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
           orderType,
           subtotalThb: subtotal,
           discountThb: discountAmount,
-          netTotalThb: finalTotal
+          netTotalThb: finalTotal,
+          customerLang: lang
         }).catch(() => {});
+        try {
+          const dl = (window as unknown as { dataLayer?: Array<Record<string, unknown>> }).dataLayer;
+          if (Array.isArray(dl)) {
+            dl.push({
+              event: 'pizza_order_purchase',
+              value: finalTotal,
+              currency: 'THB',
+              transaction_id: orderIdStr,
+              coupon: promoToIncrement || undefined,
+            });
+          }
+        } catch {
+          // non-blocking GTM push
+        }
         if (promoToIncrement) {
           try {
             incrementPizzaPromoUsage(promoToIncrement).catch(e => console.warn('Failed incrementing cloud promo usage:', e));

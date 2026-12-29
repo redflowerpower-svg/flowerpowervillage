@@ -4,8 +4,58 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 const CONFIG_ROW_ID = "marketing_google_config";
 const TOKEN_ROW_ID = "marketing_google_token";
+const DEEP_SNAPSHOT_ROW_ID = "marketing_ads_deep_snapshot";
 const LEGACY_GBP_CONFIG_ROW_ID = "google_business_config";
 const LEGACY_GBP_TOKEN_ROW_ID = "google_business_token";
+
+interface GeoZonePin {
+  id: string;
+  label: string;
+  kind: "restaurant" | "transit" | "pier" | "airport" | "custom";
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  enabled: boolean;
+}
+
+const DEFAULT_GEO_ZONES: GeoZonePin[] = [
+  {
+    id: "zone-restaurant",
+    label: "Flower Power Pizza & Rak Sawarin Hot Spring",
+    kind: "restaurant",
+    lat: 9.9579545,
+    lng: 98.6477837,
+    radiusKm: 5,
+    enabled: true,
+  },
+  {
+    id: "zone-bus",
+    label: "Ranong Bus Terminal",
+    kind: "transit",
+    lat: 9.9462,
+    lng: 98.6345,
+    radiusKm: 2,
+    enabled: true,
+  },
+  {
+    id: "zone-pier",
+    label: "Molo Barche Koh Phayam (Ranong Pier)",
+    kind: "pier",
+    lat: 9.9565,
+    lng: 98.5985,
+    radiusKm: 3,
+    enabled: true,
+  },
+  {
+    id: "zone-airport",
+    label: "Aeroporto di Ranong (UNN)",
+    kind: "airport",
+    lat: 9.7776,
+    lng: 98.5855,
+    radiusKm: 5,
+    enabled: false,
+  },
+];
 
 const DEFAULT_GCP_PROJECT_ID = "flower-power-social-studio";
 const DEFAULT_MCC_ID = "702-239-9693";
@@ -41,6 +91,7 @@ interface MarketingGoogleConfig {
   developerToken: string;
   oauthState?: string | null;
   oauthStateExpiresAt?: number | null;
+  geoZones?: GeoZonePin[];
   updatedAt?: string;
 }
 
@@ -228,6 +279,7 @@ async function loadConfig(supabase: SupabaseClient, req: VercelRequest): Promise
     developerToken,
     oauthState: parsed.oauthState || null,
     oauthStateExpiresAt: parsed.oauthStateExpiresAt || null,
+    geoZones: Array.isArray(parsed.geoZones) && parsed.geoZones.length > 0 ? parsed.geoZones : DEFAULT_GEO_ZONES,
     updatedAt: parsed.updatedAt || row?.updated_at || undefined,
   };
 }
@@ -569,6 +621,358 @@ function validatePizzaBrandCopy(text: string | undefined | null, fieldLabel: str
   return null;
 }
 
+function shiftDateIso(dateIso: string, deltaDays: number): string {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function daysBetweenInclusive(from: string, to: string): number {
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  const a = Date.UTC(fy, fm - 1, fd);
+  const b = Date.UTC(ty, tm - 1, td);
+  return Math.max(1, Math.round((b - a) / 86_400_000) + 1);
+}
+
+function pctDelta(current: number, previous: number): number | null {
+  if (previous <= 0) return current > 0 ? 100 : null;
+  return Math.round(((current - previous) / previous) * 1000) / 10;
+}
+
+function extractCustomerLangFromMedium(utmMedium: string | null | undefined): string {
+  const raw = String(utmMedium || "");
+  const m = raw.match(/\|lang:([A-Z]{2})/i);
+  return m ? m[1].toUpperCase() : "UNKNOWN";
+}
+
+function sanitizeGeoZones(rawZones: unknown): GeoZonePin[] {
+  if (!Array.isArray(rawZones)) return DEFAULT_GEO_ZONES;
+  const cleaned: GeoZonePin[] = [];
+  for (const item of rawZones.slice(0, 20)) {
+    const lat = Number((item as any)?.lat);
+    const lng = Number((item as any)?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const kindRaw = String((item as any)?.kind || "custom");
+    const kind: GeoZonePin["kind"] =
+      kindRaw === "restaurant" || kindRaw === "transit" || kindRaw === "pier" || kindRaw === "airport"
+        ? kindRaw
+        : "custom";
+    const radiusKm = Math.min(25, Math.max(1, Math.round(Number((item as any)?.radiusKm || 3) * 10) / 10));
+    cleaned.push({
+      id: String((item as any)?.id || `zone-${Date.now()}-${cleaned.length}`).trim().slice(0, 64),
+      label: String((item as any)?.label || "Zona Ranong").trim().slice(0, 100),
+      kind,
+      lat: Math.round(lat * 1e6) / 1e6,
+      lng: Math.round(lng * 1e6) / 1e6,
+      radiusKm,
+      enabled: Boolean((item as any)?.enabled),
+    });
+  }
+  return cleaned.length > 0 ? cleaned : DEFAULT_GEO_ZONES;
+}
+
+async function readDeepSnapshot(supabase: SupabaseClient): Promise<any | null> {
+  try {
+    const row = await readTelegramConfigRow(supabase, DEEP_SNAPSHOT_ROW_ID);
+    if (!row?.chat_id) return null;
+    return safeJsonParse<any>(row.chat_id, null);
+  } catch {
+    return null;
+  }
+}
+
+async function saveDeepSnapshot(supabase: SupabaseClient, snapshot: any): Promise<void> {
+  await supabase.from("telegram_config").upsert({
+    id: DEEP_SNAPSHOT_ROW_ID,
+    bot_token: "snapshot",
+    chat_id: JSON.stringify(snapshot),
+    updated_at: new Date().toISOString(),
+  });
+}
+
+function getOverlappingPeriods(from: string, to: string): string[] {
+  const periods = new Set<string>();
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  let y = fy;
+  let m = fm;
+  let guard = 0;
+  while ((y < ty || (y === ty && m <= tm)) && guard < 24) {
+    periods.add(`${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    guard += 1;
+  }
+  return Array.from(periods);
+}
+
+async function computePizzaRevenueOverlay(
+  supabase: SupabaseClient,
+  from: string,
+  to: string
+): Promise<{
+  websiteOrdersCount: number;
+  websiteRevenueThb: number;
+  accountingTotalThb: number;
+  accountingBreakdown: { hotSpringThb: number; linemanNetThb: number; shopeeNetThb: number };
+}> {
+  let websiteOrdersCount = 0;
+  let websiteRevenueThb = 0;
+  try {
+    const { data: orders } = await supabase
+      .from("pizza_orders")
+      .select("total, status")
+      .gte("created_at", `${from}T00:00:00.000Z`)
+      .lte("created_at", `${to}T23:59:59.999Z`)
+      .neq("status", "cancelled")
+      .neq("status", "rejected")
+      .limit(2000);
+    if (Array.isArray(orders)) {
+      for (const o of orders) {
+        websiteOrdersCount += 1;
+        websiteRevenueThb += Number((o as any)?.total || 0);
+      }
+    }
+  } catch {
+    // read-only graceful fallback
+  }
+
+  let hotSpringThb = 0;
+  let linemanNetThb = 0;
+  let shopeeNetThb = 0;
+  try {
+    const periods = getOverlappingPeriods(from, to);
+    if (periods.length > 0) {
+      const { data: months } = await supabase
+        .from("acc_pizza_months")
+        .select("period, daily_hot_spring, lineman, shopee")
+        .in("period", periods);
+      if (Array.isArray(months)) {
+        for (const row of months as any[]) {
+          const period = String(row.period || "");
+          const daily = row.daily_hot_spring || {};
+          for (const [dayKey, rawVal] of Object.entries(daily)) {
+            const dayNum = String(dayKey).padStart(2, "0");
+            const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(dayKey) ? dayKey : `${period}-${dayNum}`;
+            if (dateIso >= from && dateIso <= to) {
+              const num = Number(rawVal);
+              if (Number.isFinite(num)) hotSpringThb += num;
+            }
+          }
+          linemanNetThb += Number(row.lineman?.net || 0);
+          shopeeNetThb += Number(row.shopee?.net || 0);
+        }
+      }
+    }
+  } catch {
+    // read-only graceful fallback
+  }
+
+  return {
+    websiteOrdersCount,
+    websiteRevenueThb: Math.round(websiteRevenueThb * 100) / 100,
+    accountingTotalThb: Math.round((hotSpringThb + linemanNetThb + shopeeNetThb) * 100) / 100,
+    accountingBreakdown: {
+      hotSpringThb: Math.round(hotSpringThb * 100) / 100,
+      linemanNetThb: Math.round(linemanNetThb * 100) / 100,
+      shopeeNetThb: Math.round(shopeeNetThb * 100) / 100,
+    },
+  };
+}
+
+function computeNationalityBreakdown(events: any[]) {
+  let thaiOrders = 0;
+  let thaiNetThb = 0;
+  let foreignOrders = 0;
+  let foreignNetThb = 0;
+  const byLangMap = new Map<string, { lang: string; orders: number; netThb: number }>();
+
+  for (const ev of events) {
+    const lang = extractCustomerLangFromMedium(ev.utm_medium);
+    const net = Number(ev.net_total_thb || 0);
+    if (lang === "TH") {
+      thaiOrders += 1;
+      thaiNetThb += net;
+    } else if (lang !== "UNKNOWN") {
+      foreignOrders += 1;
+      foreignNetThb += net;
+    }
+    const cur = byLangMap.get(lang) || { lang, orders: 0, netThb: 0 };
+    cur.orders += 1;
+    cur.netThb += net;
+    byLangMap.set(lang, cur);
+  }
+
+  return {
+    thaiOrders,
+    thaiNetThb: Math.round(thaiNetThb * 100) / 100,
+    foreignOrders,
+    foreignNetThb: Math.round(foreignNetThb * 100) / 100,
+    byLang: Array.from(byLangMap.values()).sort((a, b) => b.orders - a.orders),
+  };
+}
+
+interface MarketShareSummary {
+  impressionSharePct: number | null;
+  topImpressionSharePct: number | null;
+  budgetLostPct: number | null;
+  rankLostPct: number | null;
+  sampleDays: number;
+}
+
+function toSharePct(val: unknown): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 1000) / 10;
+}
+
+function computeMarketShareSummary(metrics: any[]): MarketShareSummary {
+  const adsRows = metrics.filter((m) => String(m.source) === "google_ads");
+  const fields = [
+    ["search_impression_share", "impressionSharePct"],
+    ["search_top_impression_share", "topImpressionSharePct"],
+    ["search_budget_lost_impression_share", "budgetLostPct"],
+    ["search_rank_lost_impression_share", "rankLostPct"],
+  ] as const;
+
+  let sampleDays = 0;
+  const result: MarketShareSummary = {
+    impressionSharePct: null,
+    topImpressionSharePct: null,
+    budgetLostPct: null,
+    rankLostPct: null,
+    sampleDays: 0,
+  };
+
+  for (const row of adsRows) {
+    const p = row?.raw_payload || {};
+    if (
+      (typeof p.search_impression_share === "number" && Number.isFinite(p.search_impression_share)) ||
+      (typeof p.search_top_impression_share === "number" && Number.isFinite(p.search_top_impression_share)) ||
+      (typeof p.search_budget_lost_impression_share === "number" && Number.isFinite(p.search_budget_lost_impression_share)) ||
+      (typeof p.search_rank_lost_impression_share === "number" && Number.isFinite(p.search_rank_lost_impression_share))
+    ) {
+      sampleDays += 1;
+    }
+  }
+  result.sampleDays = sampleDays;
+
+  for (const [payloadKey, outKey] of fields) {
+    let weightedSum = 0;
+    let totalWeight = 0;
+    let simpleSum = 0;
+    let simpleCount = 0;
+
+    for (const row of adsRows) {
+      const rawVal = row?.raw_payload?.[payloadKey];
+      if (rawVal === null || rawVal === undefined || rawVal === "") continue;
+      const num = Number(rawVal);
+      if (!Number.isFinite(num) || num < 0) continue;
+      const w = Number(row?.impressions || 0);
+      if (w > 0) {
+        weightedSum += num * w;
+        totalWeight += w;
+      }
+      simpleSum += num;
+      simpleCount += 1;
+    }
+
+    if (totalWeight > 0) {
+      result[outKey] = Math.round((weightedSum / totalWeight) * 10) / 10;
+    } else if (simpleCount > 0) {
+      result[outKey] = Math.round((simpleSum / simpleCount) * 10) / 10;
+    }
+  }
+
+  return result;
+}
+
+function computeHealthVerdict(
+  summary: {
+    impressions: number;
+    clicks: number;
+    costThb: number;
+    cpcThb: number;
+    ctrPct: number;
+    directionRequests: number;
+    callClicks: number;
+    websiteClicks: number;
+    attributedOrders: number;
+    attributedNetThb: number;
+    roas: number | null;
+  },
+  hasActiveAdsCost: boolean,
+  marketShare?: MarketShareSummary
+) {
+  const totalMapsActions = summary.directionRequests + summary.callClicks + summary.websiteClicks;
+  const alerts: string[] = [];
+
+  if (marketShare?.budgetLostPct !== null && marketShare?.budgetLostPct !== undefined && marketShare.budgetLostPct > 15) {
+    alerts.push(
+      `Quota persa per budget al ${marketShare.budgetLostPct}% (budget finito presto): stringi gli orari sulle ore di punta (es. 17:00–21:30) o valuta un piccolo ritocco nel weekend.`
+    );
+  }
+  if (marketShare?.rankLostPct !== null && marketShare?.rankLostPct !== undefined && marketShare.rankLostPct > 15) {
+    alerts.push(
+      `Quota persa per posizionamento al ${marketShare.rankLostPct}% (competitor più forti o annuncio da rafforzare): migliora titoli EN/TH, verifica estensioni Maps/chiamata (094 980 0200) o alza leggermente il tetto CPC.`
+    );
+  }
+
+  if (!hasActiveAdsCost) {
+    return {
+      level: "green" as const,
+      headline: "Modalità Organica Gratuita (0 ฿ spesi)",
+      summary: `La scheda Google Maps ha portato ${summary.impressions} visualizzazioni e ${totalMapsActions} azioni reali (${summary.directionRequests} indicazioni, ${summary.callClicks} chiamate, ${summary.websiteClicks} click sito) senza spendere nulla. Questi numeri sono la tua linea base PRIMA delle campagne a pagamento.`,
+      alerts: [
+        ...alerts,
+        ...(summary.attributedOrders === 0
+          ? ["Nessun ordine tracciato con UTM/GOOGLE10 nel periodo: verifica di usare il link UTM sulla scheda Maps o quando attiverai la campagna Ads."]
+          : []),
+      ],
+    };
+  }
+
+  if (summary.cpcThb > 15) {
+    alerts.push(`CPC alto per Ranong (${summary.cpcThb.toFixed(2)} ฿): conviene aggiungere parole chiave negative o disattivare reti extra.`);
+  }
+  if (summary.costThb >= 300 && summary.attributedOrders === 0 && totalMapsActions < 5) {
+    alerts.push(`Spesa di ${Math.round(summary.costThb)} ฿ con poche azioni misurate: controlla subito i termini di ricerca e gli orari.`);
+  }
+  if (summary.ctrPct < 1.0 && summary.impressions >= 200) {
+    alerts.push(`CTR basso (${summary.ctrPct}%): rivedi i titoli EN/TH per evidenziare 10% off 1° ordine e posizione vicino alle terme.`);
+  }
+
+  if (summary.roas !== null && summary.roas >= 2) {
+    return {
+      level: "green" as const,
+      headline: "Campagna redditizia: continua così",
+      summary: `Hai speso ${Math.round(summary.costThb)} ฿ generando ${Math.round(summary.attributedNetThb)} ฿ di ordini tracciati (ROAS ${summary.roas}x) oltre a ${totalMapsActions} azioni su Google Maps.`,
+      alerts,
+    };
+  }
+
+  if (alerts.length >= 2 || (summary.costThb >= 500 && summary.attributedOrders === 0 && totalMapsActions < 5)) {
+    return {
+      level: "red" as const,
+      headline: "Attenzione: possibile spreco di budget",
+      summary: `Sono stati spesi ${Math.round(summary.costThb)} ฿ (CPC medio ${summary.cpcThb.toFixed(2)} ฿) con ritorni ancora bassi. Apri "Ricerche Reali" e blocca i termini fuori target.`,
+      alerts,
+    };
+  }
+
+  return {
+    level: "amber" as const,
+    headline: "Campagna in fase di ottimizzazione",
+    summary: `Hai speso ${Math.round(summary.costThb)} ฿ (${summary.clicks} click, CPC ${summary.cpcThb.toFixed(2)} ฿) con ${totalMapsActions} azioni Maps e ${summary.attributedOrders} ordini tracciati. Usa l'Analisi Profonda Ads per rifinire parole chiave e orari.`,
+    alerts,
+  };
+}
+
 export async function handleMarketingApi(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
@@ -734,7 +1138,21 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
       const to = isValidDateISO(req.query.to) ? req.query.to : bangkokDateISO(0);
       const brand = String(req.query.brand || "pizza").toLowerCase() === "village" ? "village" : "pizza";
 
-      const [campaignsRes, metricsRes, eventsRes, config, tokenBundle] = await Promise.all([
+      const spanDays = daysBetweenInclusive(from, to);
+      const prevTo = shiftDateIso(from, -1);
+      const prevFrom = shiftDateIso(prevTo, -(spanDays - 1));
+
+      const [
+        campaignsRes,
+        metricsRes,
+        eventsRes,
+        prevMetricsRes,
+        prevEventsRes,
+        config,
+        tokenBundle,
+        deepSnapshot,
+        pizzaRevenueOverlay,
+      ] = await Promise.all([
         supabase
           .from("marketing_campaigns")
           .select("*")
@@ -755,13 +1173,36 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
           .lte("created_at", `${to}T23:59:59.999Z`)
           .order("created_at", { ascending: false })
           .limit(200),
+        supabase
+          .from("marketing_metrics_daily")
+          .select("source, impressions, clicks, cost_thb, direction_requests, call_clicks, website_clicks")
+          .eq("brand", brand)
+          .gte("metric_date", prevFrom)
+          .lte("metric_date", prevTo),
+        supabase
+          .from("promo_attribution_events")
+          .select("net_total_thb")
+          .eq("brand", brand)
+          .gte("created_at", `${prevFrom}T00:00:00.000Z`)
+          .lte("created_at", `${prevTo}T23:59:59.999Z`),
         loadConfig(supabase, req),
         loadToken(supabase),
+        readDeepSnapshot(supabase),
+        brand === "pizza"
+          ? computePizzaRevenueOverlay(supabase, from, to)
+          : Promise.resolve({
+              websiteOrdersCount: 0,
+              websiteRevenueThb: 0,
+              accountingTotalThb: 0,
+              accountingBreakdown: { hotSpringThb: 0, linemanNetThb: 0, shopeeNetThb: 0 },
+            }),
       ]);
 
       const campaigns = campaignsRes.data || [];
       const metrics = metricsRes.data || [];
       const events = eventsRes.data || [];
+      const prevMetrics = prevMetricsRes.data || [];
+      const prevEvents = prevEventsRes.data || [];
 
       let impressions = 0;
       let clicks = 0;
@@ -771,15 +1212,51 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
       let callClicks = 0;
       let websiteClicks = 0;
 
+      let organicImpressions = 0;
+      let organicActions = 0;
+      let organicWebsiteClicks = 0;
+      let paidImpressions = 0;
+      let paidClicks = 0;
+      let paidCostThb = 0;
+
       for (const m of metrics) {
-        impressions += Number(m.impressions || 0);
-        clicks += Number(m.clicks || 0);
-        costThb += Number(m.cost_thb || 0);
+        const imp = Number(m.impressions || 0);
+        const clk = Number(m.clicks || 0);
+        const cst = Number(m.cost_thb || 0);
+        const dir = Number(m.direction_requests || 0);
+        const cal = Number(m.call_clicks || 0);
+        const web = Number(m.website_clicks || 0);
+        impressions += imp;
+        clicks += clk;
+        costThb += cst;
         conversions += Number(m.conversions || 0);
-        directionRequests += Number(m.direction_requests || 0);
-        callClicks += Number(m.call_clicks || 0);
-        websiteClicks += Number(m.website_clicks || 0);
+        directionRequests += dir;
+        callClicks += cal;
+        websiteClicks += web;
+        if (String(m.source) === "google_business") {
+          organicImpressions += imp;
+          organicActions += dir + cal + web;
+          organicWebsiteClicks += web;
+        } else {
+          paidImpressions += imp;
+          paidClicks += clk;
+          paidCostThb += cst;
+        }
       }
+
+      let prevImpressions = 0;
+      let prevActions = 0;
+      let prevWebsiteClicks = 0;
+      for (const pm of prevMetrics) {
+        prevImpressions += Number(pm.impressions || 0);
+        prevActions +=
+          Number(pm.direction_requests || 0) +
+          Number(pm.call_clicks || 0) +
+          Number(pm.website_clicks || 0);
+        prevWebsiteClicks += Number(pm.website_clicks || 0);
+      }
+      const prevOrders = prevEvents.length;
+      const prevNetThb = prevEvents.reduce((s, e) => s + Number(e.net_total_thb || 0), 0);
 
       let attributedSubtotalThb = 0;
       let attributedDiscountThb = 0;
@@ -830,6 +1307,40 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         roas: costThb > 0 ? Math.round((attributedNetThb / costThb) * 100) / 100 : null,
       };
 
+      const totalActions = directionRequests + callClicks + websiteClicks;
+      const baselineComparison = {
+        currentRange: { from, to },
+        previousRange: { from: prevFrom, to: prevTo },
+        organicMaps: {
+          impressions: organicImpressions,
+          actions: organicActions,
+          websiteClicks: organicWebsiteClicks,
+        },
+        paidAds: {
+          impressions: paidImpressions,
+          clicks: paidClicks,
+          costThb: Math.round(paidCostThb * 100) / 100,
+        },
+        previous: {
+          impressions: prevImpressions,
+          actions: prevActions,
+          websiteClicks: prevWebsiteClicks,
+          orders: prevOrders,
+          netThb: Math.round(prevNetThb * 100) / 100,
+        },
+        deltas: {
+          impressionsPct: pctDelta(impressions, prevImpressions),
+          actionsPct: pctDelta(totalActions, prevActions),
+          websiteClicksPct: pctDelta(websiteClicks, prevWebsiteClicks),
+          ordersPct: pctDelta(events.length, prevOrders),
+          netThbPct: pctDelta(attributedNetThb, prevNetThb),
+        },
+      };
+
+      const nationalityBreakdown = computeNationalityBreakdown(events);
+      const marketShare = computeMarketShareSummary(metrics);
+      const healthVerdict = computeHealthVerdict(summary, paidCostThb > 0, marketShare);
+
       return res.status(200).json({
         ok: true,
         range: { from, to },
@@ -839,6 +1350,13 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         campaigns,
         metrics,
         events,
+        baselineComparison,
+        pizzaRevenueOverlay,
+        nationalityBreakdown,
+        marketShare,
+        healthVerdict,
+        deepSnapshot,
+        geoZones: config.geoZones || DEFAULT_GEO_ZONES,
         connection: buildMaskedConnectionState(config, tokenBundle.token, tokenBundle.source),
       });
     }
@@ -1220,7 +1738,11 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
           metrics.impressions,
           metrics.clicks,
           metrics.cost_micros,
-          metrics.conversions
+          metrics.conversions,
+          metrics.search_impression_share,
+          metrics.search_top_impression_share,
+          metrics.search_budget_lost_impression_share,
+          metrics.search_rank_lost_impression_share
         FROM campaign
         WHERE segments.date BETWEEN '${from}' AND '${to}'
       `;
@@ -1275,7 +1797,14 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
           direction_requests: 0,
           call_clicks: 0,
           website_clicks: 0,
-          raw_payload: { status: rawStatus, apiVersion: adsRes.version },
+          raw_payload: {
+            status: rawStatus,
+            apiVersion: adsRes.version,
+            search_impression_share: toSharePct(m.searchImpressionShare),
+            search_top_impression_share: toSharePct(m.searchTopImpressionShare),
+            search_budget_lost_impression_share: toSharePct(m.searchBudgetLostImpressionShare),
+            search_rank_lost_impression_share: toSharePct(m.searchRankLostImpressionShare),
+          },
           synced_at: new Date().toISOString(),
         });
 
@@ -1442,6 +1971,652 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         .select("*");
       if (error) throw error;
       return res.status(200).json({ ok: true, campaigns: data || starters });
+    }
+
+    // -----------------------------------------------------------------------
+    // 12. POST action=ads-inspect-campaigns (Live Google Ads state)
+    // -----------------------------------------------------------------------
+    if (action === "ads-inspect-campaigns" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+      if (!customerDigits || customerDigits === mccDigits) {
+        return res.status(400).json({
+          ok: false,
+          error: "Configura prima l'ID account cliente Google Ads (734-924-9864) in 'Connessione Google'.",
+        });
+      }
+
+      const { accessToken } = await getValidAccessToken(supabase, config);
+
+      const campQuery = `
+        SELECT
+          campaign.id,
+          campaign.name,
+          campaign.status,
+          campaign.resource_name,
+          campaign.advertising_channel_type,
+          campaign.network_settings.target_search_network,
+          campaign.network_settings.target_content_network,
+          campaign.geo_target_type_setting.positive_geo_target_type,
+          campaign_budget.resource_name,
+          campaign_budget.amount_micros
+        FROM campaign
+        WHERE campaign.status != 'REMOVED'
+      `;
+      const adGroupQuery = `
+        SELECT
+          ad_group.id,
+          ad_group.name,
+          ad_group.status,
+          campaign.id,
+          campaign.name
+        FROM ad_group
+        WHERE ad_group.status != 'REMOVED'
+      `;
+      const criteriaQuery = `
+        SELECT
+          campaign_criterion.resource_name,
+          campaign_criterion.type,
+          campaign_criterion.negative,
+          campaign_criterion.keyword.text,
+          campaign_criterion.keyword.match_type,
+          campaign_criterion.proximity.radius,
+          campaign_criterion.proximity.radius_units,
+          campaign_criterion.proximity.geo_point.latitude_in_micro_degrees,
+          campaign_criterion.proximity.geo_point.longitude_in_micro_degrees,
+          campaign.id
+        FROM campaign_criterion
+        WHERE campaign_criterion.type IN ('PROXIMITY', 'LOCATION', 'KEYWORD')
+      `;
+
+      const [campRes, agRes, critRes] = await Promise.all([
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: campQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: adGroupQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: criteriaQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+      ]);
+
+      if (!campRes.ok) {
+        return res.status(campRes.status).json({
+          ok: false,
+          error: campRes.data?.error?.message || `Errore lettura campagne Google Ads (HTTP ${campRes.status})`,
+        });
+      }
+
+      const campaigns = (Array.isArray(campRes.data?.results) ? campRes.data.results : []).map((r: any) => ({
+        id: String(r?.campaign?.id || ""),
+        name: String(r?.campaign?.name || ""),
+        status: String(r?.campaign?.status || "PAUSED"),
+        resourceName: String(r?.campaign?.resourceName || ""),
+        channelType: String(r?.campaign?.advertisingChannelType || "SEARCH"),
+        targetSearchNetwork: Boolean(r?.campaign?.networkSettings?.targetSearchNetwork),
+        targetContentNetwork: Boolean(r?.campaign?.networkSettings?.targetContentNetwork),
+        positiveGeoTargetType: String(
+          r?.campaign?.geoTargetTypeSetting?.positiveGeoTargetType || "PRESENCE_OR_INTEREST"
+        ),
+        budgetResourceName: String(r?.campaignBudget?.resourceName || ""),
+        dailyBudgetThb: Math.round((Number(r?.campaignBudget?.amountMicros || 0) / 1_000_000) * 100) / 100,
+      }));
+
+      const adGroups = (Array.isArray(agRes.data?.results) ? agRes.data.results : []).map((r: any) => ({
+        id: String(r?.adGroup?.id || ""),
+        name: String(r?.adGroup?.name || ""),
+        status: String(r?.adGroup?.status || ""),
+        campaignId: String(r?.campaign?.id || ""),
+        campaignName: String(r?.campaign?.name || ""),
+      }));
+
+      const criteria = (Array.isArray(critRes.data?.results) ? critRes.data.results : []).map((r: any) => ({
+        resourceName: String(r?.campaignCriterion?.resourceName || ""),
+        type: String(r?.campaignCriterion?.type || ""),
+        negative: Boolean(r?.campaignCriterion?.negative),
+        campaignId: String(r?.campaign?.id || ""),
+        keywordText: r?.campaignCriterion?.keyword?.text ? String(r.campaignCriterion.keyword.text) : null,
+        keywordMatchType: r?.campaignCriterion?.keyword?.matchType
+          ? String(r.campaignCriterion.keyword.matchType)
+          : null,
+        radiusKm: r?.campaignCriterion?.proximity?.radius
+          ? Number(r.campaignCriterion.proximity.radius)
+          : null,
+        lat: r?.campaignCriterion?.proximity?.geoPoint?.latitudeInMicroDegrees
+          ? Number(r.campaignCriterion.proximity.geoPoint.latitudeInMicroDegrees) / 1e6
+          : null,
+        lng: r?.campaignCriterion?.proximity?.geoPoint?.longitudeInMicroDegrees
+          ? Number(r.campaignCriterion.proximity.geoPoint.longitudeInMicroDegrees) / 1e6
+          : null,
+      }));
+
+      return res.status(200).json({
+        ok: true,
+        apiVersion: campRes.version,
+        campaigns,
+        adGroups,
+        criteria,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // 13. POST action=ads-deep-analytics (Search terms, hours, EN/TH, zones)
+    // -----------------------------------------------------------------------
+    if (action === "ads-deep-analytics" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+      if (!customerDigits || customerDigits === mccDigits) {
+        return res.status(400).json({
+          ok: false,
+          error: "Configura prima l'ID account cliente Google Ads (734-924-9864).",
+        });
+      }
+
+      const from = isValidDateISO(body.from) ? body.from : bangkokDateISO(-29);
+      const to = isValidDateISO(body.to) ? body.to : bangkokDateISO(0);
+      const { accessToken } = await getValidAccessToken(supabase, config);
+
+      const searchTermQuery = `
+        SELECT
+          search_term_view.search_term,
+          campaign.id,
+          metrics.impressions,
+          metrics.clicks,
+          metrics.cost_micros,
+          metrics.conversions
+        FROM search_term_view
+        WHERE segments.date BETWEEN '${from}' AND '${to}'
+        ORDER BY metrics.clicks DESC
+        LIMIT 50
+      `;
+      const hourlyQuery = `
+        SELECT
+          segments.hour,
+          metrics.impressions,
+          metrics.clicks,
+          metrics.cost_micros,
+          metrics.conversions
+        FROM campaign
+        WHERE segments.date BETWEEN '${from}' AND '${to}'
+      `;
+      const adGroupQuery = `
+        SELECT
+          ad_group.id,
+          ad_group.name,
+          ad_group.status,
+          metrics.impressions,
+          metrics.clicks,
+          metrics.cost_micros,
+          metrics.conversions
+        FROM ad_group
+        WHERE segments.date BETWEEN '${from}' AND '${to}'
+      `;
+      const geoQuery = `
+        SELECT
+          geographic_view.country_criterion_id,
+          geographic_view.location_type,
+          metrics.impressions,
+          metrics.clicks,
+          metrics.cost_micros,
+          metrics.conversions
+        FROM geographic_view
+        WHERE segments.date BETWEEN '${from}' AND '${to}'
+      `;
+
+      const [stRes, hrRes, agRes, geoRes] = await Promise.all([
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: searchTermQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: hourlyQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: adGroupQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: geoQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+      ]);
+
+      const searchTerms = (Array.isArray(stRes.data?.results) ? stRes.data.results : []).map((r: any) => ({
+        term: String(r?.searchTermView?.searchTerm || ""),
+        campaignId: String(r?.campaign?.id || ""),
+        impressions: Number(r?.metrics?.impressions || 0),
+        clicks: Number(r?.metrics?.clicks || 0),
+        costThb: Math.round((Number(r?.metrics?.costMicros || 0) / 1_000_000) * 100) / 100,
+        conversions: Number(r?.metrics?.conversions || 0),
+      }));
+
+      const hourMap = new Map<number, { hour: number; impressions: number; clicks: number; costThb: number; conversions: number }>();
+      for (const r of Array.isArray(hrRes.data?.results) ? hrRes.data.results : []) {
+        const h = Number(r?.segments?.hour ?? 0);
+        const cur = hourMap.get(h) || { hour: h, impressions: 0, clicks: 0, costThb: 0, conversions: 0 };
+        cur.impressions += Number(r?.metrics?.impressions || 0);
+        cur.clicks += Number(r?.metrics?.clicks || 0);
+        cur.costThb += Number(r?.metrics?.costMicros || 0) / 1_000_000;
+        cur.conversions += Number(r?.metrics?.conversions || 0);
+        hourMap.set(h, cur);
+      }
+      const hourly = Array.from(hourMap.values())
+        .sort((a, b) => a.hour - b.hour)
+        .map((h) => ({ ...h, costThb: Math.round(h.costThb * 100) / 100 }));
+
+      const adGroupMap = new Map<string, { id: string; name: string; status: string; impressions: number; clicks: number; costThb: number; conversions: number }>();
+      for (const r of Array.isArray(agRes.data?.results) ? agRes.data.results : []) {
+        const id = String(r?.adGroup?.id || "");
+        if (!id) continue;
+        const cur = adGroupMap.get(id) || {
+          id,
+          name: String(r?.adGroup?.name || id),
+          status: String(r?.adGroup?.status || ""),
+          impressions: 0,
+          clicks: 0,
+          costThb: 0,
+          conversions: 0,
+        };
+        cur.impressions += Number(r?.metrics?.impressions || 0);
+        cur.clicks += Number(r?.metrics?.clicks || 0);
+        cur.costThb += Number(r?.metrics?.costMicros || 0) / 1_000_000;
+        cur.conversions += Number(r?.metrics?.conversions || 0);
+        adGroupMap.set(id, cur);
+      }
+      const adGroups = Array.from(adGroupMap.values()).map((a) => ({
+        ...a,
+        costThb: Math.round(a.costThb * 100) / 100,
+      }));
+
+      const geoBreakdown = (Array.isArray(geoRes.data?.results) ? geoRes.data.results : []).map((r: any) => ({
+        locationType: String(r?.geographicView?.locationType || "LOCATION_OF_PRESENCE"),
+        countryCriterionId: String(r?.geographicView?.countryCriterionId || ""),
+        impressions: Number(r?.metrics?.impressions || 0),
+        clicks: Number(r?.metrics?.clicks || 0),
+        costThb: Math.round((Number(r?.metrics?.costMicros || 0) / 1_000_000) * 100) / 100,
+        conversions: Number(r?.metrics?.conversions || 0),
+      }));
+
+      const snapshot = {
+        syncedAt: new Date().toISOString(),
+        range: { from, to },
+        apiVersion: stRes.version,
+        searchTerms,
+        hourly,
+        adGroups,
+        geoBreakdown,
+      };
+      await saveDeepSnapshot(supabase, snapshot);
+      return res.status(200).json({ ok: true, snapshot });
+    }
+
+    // -----------------------------------------------------------------------
+    // 14. POST action=ads-mutate-campaign (Rename, Pause/Enable, Budget, Harden)
+    // -----------------------------------------------------------------------
+    if (action === "ads-mutate-campaign" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+      if (!customerDigits || customerDigits === mccDigits) {
+        return res.status(400).json({ ok: false, error: "Account cliente Google Ads non configurato." });
+      }
+
+      const campaignResourceName = String(body.campaignResourceName || "").trim();
+      if (!campaignResourceName) {
+        return res.status(400).json({ ok: false, error: "campaignResourceName mancante." });
+      }
+
+      const { accessToken } = await getValidAccessToken(supabase, config);
+      const applied: string[] = [];
+
+      // Campaign fields update
+      const updateObj: Record<string, any> = { resourceName: campaignResourceName };
+      const updateMask: string[] = [];
+
+      if (typeof body.rename === "string" && body.rename.trim()) {
+        const renameErr = validatePizzaBrandCopy(body.rename, "Il nome campagna");
+        if (renameErr) return res.status(400).json({ ok: false, error: renameErr });
+        updateObj.name = body.rename.trim();
+        updateMask.push("name");
+      }
+
+      if (body.status === "PAUSED" || body.status === "ENABLED") {
+        updateObj.status = body.status;
+        updateMask.push("status");
+      }
+
+      if (body.hardenSettings === true) {
+        updateObj.networkSettings = {
+          targetGoogleSearch: true,
+          targetSearchNetwork: false,
+          targetContentNetwork: false,
+        };
+        updateObj.geoTargetTypeSetting = {
+          positiveGeoTargetType: "PRESENCE",
+        };
+        updateMask.push(
+          "network_settings.target_google_search",
+          "network_settings.target_search_network",
+          "network_settings.target_content_network",
+          "geo_target_type_setting.positive_geo_target_type"
+        );
+      }
+
+      if (updateMask.length > 0) {
+        const cRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/campaigns:mutate`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              operations: [
+                {
+                  updateMask: updateMask.join(","),
+                  update: updateObj,
+                },
+              ],
+            }),
+          },
+          accessToken,
+          config,
+          true
+        );
+        if (!cRes.ok) {
+          return res.status(cRes.status).json({
+            ok: false,
+            error: cRes.data?.error?.message || `Errore modifica campagna Google Ads (HTTP ${cRes.status})`,
+          });
+        }
+        applied.push(...updateMask);
+      }
+
+      // Optional daily budget update
+      if (body.budgetResourceName && Number.isFinite(Number(body.dailyBudgetThb)) && Number(body.dailyBudgetThb) > 0) {
+        const amountMicros = String(Math.round(Number(body.dailyBudgetThb) * 1_000_000));
+        const bRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/campaignBudgets:mutate`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              operations: [
+                {
+                  updateMask: "amount_micros",
+                  update: {
+                    resourceName: String(body.budgetResourceName).trim(),
+                    amountMicros,
+                  },
+                },
+              ],
+            }),
+          },
+          accessToken,
+          config,
+          true
+        );
+        if (!bRes.ok) {
+          return res.status(bRes.status).json({
+            ok: false,
+            error: bRes.data?.error?.message || `Errore modifica budget giornaliero (HTTP ${bRes.status})`,
+          });
+        }
+        applied.push("budget.amount_micros");
+      }
+
+      return res.status(200).json({ ok: true, applied });
+    }
+
+    // -----------------------------------------------------------------------
+    // 15. POST action=ads-sync-geo-zones (Save locally + optional Google Ads sync)
+    // -----------------------------------------------------------------------
+    if (action === "ads-sync-geo-zones" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const geoZones = sanitizeGeoZones(body.geoZones);
+      await saveConfig(supabase, { ...config, geoZones });
+
+      if (body.applyToGoogleAds !== true) {
+        return res.status(200).json({ ok: true, geoZones, appliedToGoogleAds: false });
+      }
+
+      const customerDigits = digitsOnly(config.customerId);
+      const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+      const campaignResourceName = String(body.campaignResourceName || "").trim();
+      if (!customerDigits || customerDigits === mccDigits || !campaignResourceName) {
+        return res.status(400).json({
+          ok: false,
+          error: "Zone salvate in locale, ma manca la campagna Google Ads di destinazione per la sincronizzazione.",
+        });
+      }
+
+      const campaignIdMatch = campaignResourceName.match(/campaigns\/(\d+)/);
+      const campaignId = campaignIdMatch ? campaignIdMatch[1] : "";
+      const { accessToken } = await getValidAccessToken(supabase, config);
+
+      // 1. Find existing PROXIMITY criteria on this campaign
+      const existingOps: any[] = [];
+      if (campaignId) {
+        const listRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              query: `SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign.id = ${campaignId} AND campaign_criterion.type = 'PROXIMITY'`,
+            }),
+          },
+          accessToken,
+          config,
+          true
+        );
+        if (listRes.ok && Array.isArray(listRes.data?.results)) {
+          for (const row of listRes.data.results) {
+            const rn = row?.campaignCriterion?.resourceName;
+            if (rn) existingOps.push({ remove: String(rn) });
+          }
+        }
+      }
+
+      const enabledZones = geoZones.filter((z) => z.enabled);
+      const createOps = enabledZones.map((z) => ({
+        create: {
+          campaign: campaignResourceName,
+          proximity: {
+            geoPoint: {
+              latitudeInMicroDegrees: Math.round(z.lat * 1e6),
+              longitudeInMicroDegrees: Math.round(z.lng * 1e6),
+            },
+            radius: z.radiusKm,
+            radiusUnits: "KILOMETERS",
+          },
+        },
+      }));
+
+      const operations = [...existingOps, ...createOps];
+      if (operations.length > 0) {
+        const critRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/campaignCriteria:mutate`,
+          { method: "POST", body: JSON.stringify({ operations }) },
+          accessToken,
+          config,
+          true
+        );
+        if (!critRes.ok) {
+          return res.status(critRes.status).json({
+            ok: false,
+            error: critRes.data?.error?.message || `Errore sync cerchi GPS su Google Ads (HTTP ${critRes.status})`,
+          });
+        }
+      }
+
+      // Enforce PRESENCE only
+      await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaigns:mutate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            operations: [
+              {
+                updateMask: "geo_target_type_setting.positive_geo_target_type",
+                update: {
+                  resourceName: campaignResourceName,
+                  geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE" },
+                },
+              },
+            ],
+          }),
+        },
+        accessToken,
+        config,
+        true
+      );
+
+      return res.status(200).json({
+        ok: true,
+        geoZones,
+        appliedToGoogleAds: true,
+        syncedPins: enabledZones.length,
+        removedPins: existingOps.length,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // 16. POST action=ads-add-negative-keywords
+    // -----------------------------------------------------------------------
+    if (action === "ads-add-negative-keywords" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const campaignResourceName = String(body.campaignResourceName || "").trim();
+      const rawKeywords = Array.isArray(body.keywords) ? body.keywords : [];
+      const keywords = Array.from(
+        new Set(rawKeywords.map((k: unknown) => String(k || "").trim().toLowerCase()).filter(Boolean))
+      ).slice(0, 50);
+
+      if (!customerDigits || !campaignResourceName || keywords.length === 0) {
+        return res.status(400).json({
+          ok: false,
+          error: "Seleziona una campagna e inserisci almeno una parola chiave negativa.",
+        });
+      }
+
+      const { accessToken } = await getValidAccessToken(supabase, config);
+      const operations = keywords.map((text) => ({
+        create: {
+          campaign: campaignResourceName,
+          negative: true,
+          keyword: { text, matchType: "PHRASE" },
+        },
+      }));
+
+      const resMut = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaignCriteria:mutate`,
+        { method: "POST", body: JSON.stringify({ operations }) },
+        accessToken,
+        config,
+        true
+      );
+      if (!resMut.ok) {
+        return res.status(resMut.status).json({
+          ok: false,
+          error: resMut.data?.error?.message || `Errore aggiunta parole negative (HTTP ${resMut.status})`,
+        });
+      }
+      return res.status(200).json({ ok: true, addedCount: keywords.length, keywords });
+    }
+
+    // -----------------------------------------------------------------------
+    // 17. POST action=ai-analyst-advice (Explicit DeepSeek AI click only)
+    // -----------------------------------------------------------------------
+    if (action === "ai-analyst-advice" && req.method === "POST") {
+      const apiKey = process.env.DEEPSEEK_API_KEY || process.env.VITE_DEEPSEEK_API_KEY || "";
+      if (!apiKey) {
+        return res.status(500).json({ ok: false, error: "DEEPSEEK_API_KEY non configurata su Vercel." });
+      }
+
+      const contextPayload = body.context || {};
+      const systemPrompt =
+        "Sei il direttore marketing personale di Flower Power Pizza a Bang Rin, Ranong (vicino alle Rak Sawarin Hot Spring). " +
+        "Budget fisso 2.000 THB/mese (~66 THB/giorno). Orari 11:00–21:30 tutti i giorni. Codice esclusivo GOOGLE10 (-10%, non cumulabile col 10% primo ordine). " +
+        "REGOLE TASSATIVE: scrivi in italiano semplice e concreto (zero gergo da tecnico). " +
+        "NON menzionare mai 'napoletana', 'Naples', 'forno a legna', 'wood-fired', 'lievito madre', 'sourdough', 'halal' o 'aria condizionata'. " +
+        "Rispondi SOLO con JSON valido nel formato: " +
+        '{"verdict":"...","topActions":[{"title":"...","why":"...","impact":"..."}],"warnings":["..."]} (massimo 3 azioni concrete e pratiche).';
+
+      const dsRes = await fetch("https://api.deepseek.com/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "deepseek-chat",
+          temperature: 0.3,
+          messages: [
+            { role: "system", content: systemPrompt },
+            {
+              role: "user",
+              content: `Analizza questi dati reali della dashboard /marketing e dammi il verdetto + 3 passi concreti:\n${JSON.stringify(
+                contextPayload
+              ).slice(0, 6000)}`,
+            },
+          ],
+        }),
+      });
+
+      const dsData = await dsRes.json().catch(() => ({}));
+      if (!dsRes.ok) {
+        return res.status(502).json({
+          ok: false,
+          error: dsData?.error?.message || `Errore DeepSeek AI (HTTP ${dsRes.status})`,
+        });
+      }
+
+      const rawText = String(dsData?.choices?.[0]?.message?.content || "").trim();
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      let report: any = null;
+      if (jsonMatch) {
+        try {
+          report = JSON.parse(jsonMatch[0]);
+        } catch {
+          report = null;
+        }
+      }
+      if (!report || !report.verdict) {
+        report = {
+          verdict: rawText || "Analisi completata.",
+          topActions: [],
+          warnings: [],
+        };
+      }
+      return res.status(200).json({
+        ok: true,
+        generatedAt: new Date().toISOString(),
+        report,
+      });
     }
 
     return res.status(400).json({ ok: false, error: `Azione non supportata: ${action}` });

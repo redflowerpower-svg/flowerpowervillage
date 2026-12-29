@@ -1,8 +1,14 @@
 import { supabase } from '../../lib/supabase';
 import type {
+  AdsDeepSnapshot,
+  AiAnalystReport,
   GbpLiveLocationDetails,
+  GeoZonePin,
   GoogleAdsChildAccount,
   GoogleLocationInfo,
+  LiveGoogleAdsAdGroup,
+  LiveGoogleAdsCampaign,
+  LiveGoogleAdsCriterion,
   MarketingCampaign,
   MarketingConnectionState,
   MarketingDashboardPayload,
@@ -129,5 +135,73 @@ export function seedStarterRanongCampaigns() {
   return authFetch<{ ok: true; campaigns: MarketingCampaign[] }>('/api/marketing-api', {
     method: 'POST',
     body: JSON.stringify({ action: 'seed-starter-campaigns' }),
+  });
+}
+
+export function inspectLiveGoogleAds() {
+  return authFetch<{
+    ok: true;
+    apiVersion: string;
+    campaigns: LiveGoogleAdsCampaign[];
+    adGroups: LiveGoogleAdsAdGroup[];
+    criteria: LiveGoogleAdsCriterion[];
+  }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-inspect-campaigns' }),
+  });
+}
+
+export function fetchAdsDeepAnalytics(from: string, to: string) {
+  return authFetch<{ ok: true; snapshot: AdsDeepSnapshot }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-deep-analytics', from, to }),
+  });
+}
+
+export function mutateLiveGoogleAdsCampaign(payload: {
+  campaignResourceName: string;
+  budgetResourceName?: string;
+  rename?: string;
+  status?: 'PAUSED' | 'ENABLED';
+  dailyBudgetThb?: number;
+  hardenSettings?: boolean;
+}) {
+  return authFetch<{ ok: true; applied: string[] }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-mutate-campaign', ...payload }),
+  });
+}
+
+export function syncGeoZones(payload: {
+  geoZones: GeoZonePin[];
+  applyToGoogleAds?: boolean;
+  campaignResourceName?: string;
+}) {
+  return authFetch<{
+    ok: true;
+    geoZones: GeoZonePin[];
+    appliedToGoogleAds: boolean;
+    syncedPins?: number;
+    removedPins?: number;
+  }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-sync-geo-zones', ...payload }),
+  });
+}
+
+export function addNegativeKeywordsToAds(payload: {
+  campaignResourceName: string;
+  keywords: string[];
+}) {
+  return authFetch<{ ok: true; addedCount: number; keywords: string[] }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-add-negative-keywords', ...payload }),
+  });
+}
+
+export function requestAiAnalystAdvice(context: Record<string, unknown>) {
+  return authFetch<{ ok: true; generatedAt: string; report: AiAnalystReport }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ai-analyst-advice', context }),
   });
 }

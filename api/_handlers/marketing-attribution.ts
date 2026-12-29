@@ -59,8 +59,17 @@ export async function handleMarketingAttribution(req: VercelRequest, res: Vercel
 
   const promoCode = String(body?.promoCode || "").trim().toUpperCase().slice(0, 64);
   const utmSource = body?.utmSource ? String(body.utmSource).trim().slice(0, 80) : null;
-  const utmMedium = body?.utmMedium ? String(body.utmMedium).trim().slice(0, 80) : null;
+  const rawUtmMedium = body?.utmMedium ? String(body.utmMedium).trim().slice(0, 60) : null;
   const utmCampaign = body?.utmCampaign ? String(body.utmCampaign).trim().slice(0, 120) : null;
+
+  const allowedLangs = new Set(["EN", "TH", "IT", "DE", "ES", "FR", "RU", "ZH", "MY"]);
+  const rawCustomerLang = String(body?.customerLang || "").trim().toUpperCase();
+  const cleanLang = allowedLangs.has(rawCustomerLang) ? rawCustomerLang : "";
+  const baseMedium = rawUtmMedium || (cleanLang ? "direct" : null);
+  const utmMedium =
+    cleanLang && baseMedium && !baseMedium.includes("|lang:")
+      ? `${baseMedium}|lang:${cleanLang}`.slice(0, 80)
+      : baseMedium;
 
   if (!promoCode && !utmSource && !utmCampaign) {
     return res.status(400).json({ success: false, error: "promoCode or utm parameter required" });
