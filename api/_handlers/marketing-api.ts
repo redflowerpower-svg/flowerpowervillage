@@ -84,15 +84,16 @@ const CLEAN_CAMPAIGN_AD_GROUPS = {
     headlines: [
       "Flower Power Pizza Ranong",
       "Authentic Italian Pizza",
+      "Pizzas From Only 170 THB",
+      "Margherita 190 THB · 48h Dough",
       "Fresh Pasta & Italian Food",
       "Free Delivery Over 300 THB",
       "10% Off Online: Code GOOGLE10",
       "Near Rak Sawarin Hot Spring",
-      "48h Fermented Italian Dough",
       "Dine-In or Fast Delivery",
     ],
     descriptions: [
-      "Authentic traditional Italian pizza & fresh pasta in Bang Rin, Ranong. Open 11:00-21:30.",
+      "Authentic traditional Italian pizza from 170 THB & fresh pasta in Ranong. Open 11-21:30.",
       "Imported Italian flour & toppings, 48h dough. Chicken alternatives available for meats.",
       "Order direct at flowerpowerpizza.com: free delivery over 300 THB & 10% off with GOOGLE10.",
     ],
@@ -112,6 +113,8 @@ const CLEAN_CAMPAIGN_AD_GROUPS = {
     headlines: [
       "ฟลาวเวอร์ พาวเวอร์ พิซซ่า",
       "พิซซ่าอิตาเลียนแท้ ระนอง",
+      "พิซซ่าเริ่มต้นเพียง 170 บาท",
+      "มาร์การิต้า 190 บ. แป้ง 48 ชม.",
       "แป้งหมัก 48 ชม. วัตถุดิบอิตาลี",
       "พาสต้าโฮมเมด และอาหารอิตาเลียน",
       "ส่งฟรีเมื่อสั่งครบ 300 บาท",
@@ -120,7 +123,7 @@ const CLEAN_CAMPAIGN_AD_GROUPS = {
       "ทานที่ร้าน หรือสั่งเดลิเวอรี่",
     ],
     descriptions: [
-      "พิซซ่าอิตาเลียนแท้และพาสต้าสดใหม่ในบางริ้น ระนอง เปิดทุกวัน 11:00-21:30 น.",
+      "พิซซ่าอิตาเลียนแท้เริ่มต้น 170 บาท และพาสต้าสดใหม่ในบางริ้น ระนอง เปิดทุกวัน 11:00-21:30",
       "แป้งและวัตถุดิบนำเข้าจากอิตาลี หมัก 48 ชม. มีเมนูเนื้อไก่ทดแทนแฮมและซาลามี่",
       "สั่งตรงผ่านเว็บส่งฟรีเมื่อครบ 300 บาท พร้อมส่วนลด 10% ด้วยโค้ด GOOGLE10",
     ],

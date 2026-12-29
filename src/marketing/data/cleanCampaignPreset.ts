@@ -1,6 +1,8 @@
 export interface CuratedAdPhoto {
   id: string;
   label: string;
+  labelTh: string;
+  priceThb: number;
   category: 'Pizza' | 'Pasta';
   url: string;
   defaultSelected: boolean;
@@ -44,15 +46,16 @@ export const CLEAN_AD_PREVIEW_GROUPS = {
     headlines: [
       'Flower Power Pizza Ranong',
       'Authentic Italian Pizza',
+      'Pizzas From Only 170 THB',
+      'Margherita 190 THB · 48h Dough',
       'Fresh Pasta & Italian Food',
       'Free Delivery Over 300 THB',
       '10% Off Online: Code GOOGLE10',
       'Near Rak Sawarin Hot Spring',
-      '48h Fermented Italian Dough',
       'Dine-In or Fast Delivery',
     ],
     descriptions: [
-      'Authentic traditional Italian pizza & fresh pasta in Bang Rin, Ranong. Open 11:00-21:30.',
+      'Authentic traditional Italian pizza from 170 THB & fresh pasta in Ranong. Open 11-21:30.',
       'Imported Italian flour & toppings, 48h dough. Chicken alternatives available for meats.',
       'Order direct at flowerpowerpizza.com: free delivery over 300 THB & 10% off with GOOGLE10.',
     ],
@@ -76,6 +79,8 @@ export const CLEAN_AD_PREVIEW_GROUPS = {
     headlines: [
       'ฟลาวเวอร์ พาวเวอร์ พิซซ่า',
       'พิซซ่าอิตาเลียนแท้ ระนอง',
+      'พิซซ่าเริ่มต้นเพียง 170 บาท',
+      'มาร์การิต้า 190 บ. แป้ง 48 ชม.',
       'แป้งหมัก 48 ชม. วัตถุดิบอิตาลี',
       'พาสต้าโฮมเมด และอาหารอิตาเลียน',
       'ส่งฟรีเมื่อสั่งครบ 300 บาท',
@@ -84,7 +89,7 @@ export const CLEAN_AD_PREVIEW_GROUPS = {
       'ทานที่ร้าน หรือสั่งเดลิเวอรี่',
     ],
     descriptions: [
-      'พิซซ่าอิตาเลียนแท้และพาสต้าสดใหม่ในบางริ้น ระนอง เปิดทุกวัน 11:00-21:30 น.',
+      'พิซซ่าอิตาเลียนแท้เริ่มต้น 170 บาท และพาสต้าสดใหม่ในบางริ้น ระนอง เปิดทุกวัน 11:00-21:30',
       'แป้งและวัตถุดิบนำเข้าจากอิตาลี หมัก 48 ชม. มีเมนูเนื้อไก่ทดแทนแฮมและซาลามี่',
       'สั่งตรงผ่านเว็บส่งฟรีเมื่อครบ 300 บาท พร้อมส่วนลด 10% ด้วยโค้ด GOOGLE10',
     ],
@@ -100,6 +105,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-margherita',
     label: 'Pizza Margherita',
+    labelTh: 'พิซซ่ามาร์การิต้า',
+    priceThb: 190,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/02-pizza-margherita.webp`,
     defaultSelected: true,
@@ -107,6 +114,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-salame',
     label: 'Pizza Salame',
+    labelTh: 'พิซซ่าสลามี',
+    priceThb: 250,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/16-pizza-salame.webp`,
     defaultSelected: true,
@@ -114,6 +123,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'spaghetti-scoglio',
     label: 'Spaghetti allo Scoglio',
+    labelTh: 'สปาเก็ตตี้ซีฟู้ด',
+    priceThb: 290,
     category: 'Pasta',
     url: `${SUPABASE_FOOD_BASE}/02-Pasta/spaghetti-allo-scoglio.webp`,
     defaultSelected: true,
@@ -121,6 +132,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'ravioli-gamberi',
     label: 'Ravioli Crema di Gamberi',
+    labelTh: 'ราวิโอลีซอสครีมกุ้ง',
+    priceThb: 300,
     category: 'Pasta',
     url: `${SUPABASE_FOOD_BASE}/02-Pasta/ravioli-alla-crema-di-gamberi.webp`,
     defaultSelected: true,
@@ -128,6 +141,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-capocollo',
     label: 'Pizza Capocollo & Anacardi',
+    labelTh: 'พิซซ่าคาโปคอลโล',
+    priceThb: 350,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/pizza-capocollo-e-anacardi.webp`,
     defaultSelected: false,
@@ -135,6 +150,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-rustica',
     label: 'Pizza Rustica Salsiccia',
+    labelTh: 'พิซซ่าไส้กรอกอิตาเลียน',
+    priceThb: 350,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/pizza-rustica-con-salsiccia-e-stilacci.webp`,
     defaultSelected: false,
@@ -142,6 +159,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-granchio',
     label: 'Pizza Polpa di Granchio',
+    labelTh: 'พิซซ่าเนื้อปู',
+    priceThb: 350,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/pizza-con-polpa-di-granchio.webp`,
     defaultSelected: false,
@@ -149,6 +168,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-marinara',
     label: 'Pizza Marinara (Vegan)',
+    labelTh: 'พิซซ่ามารินาร่า (เจ)',
+    priceThb: 170,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/01-pizza-marinara-vegan.webp`,
     defaultSelected: false,
@@ -156,6 +177,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'calzone',
     label: 'Calzone Classico',
+    labelTh: 'คัลโซเน่',
+    priceThb: 210,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/04-calzone.webp`,
     defaultSelected: false,
@@ -163,6 +186,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'pizza-ham-cheese',
     label: 'Pizza Ham & Cheese',
+    labelTh: 'พิซซ่าแฮมและชีส',
+    priceThb: 250,
     category: 'Pizza',
     url: `${SUPABASE_FOOD_BASE}/01-Pizza/06-pizza-ham-and-cheese.webp`,
     defaultSelected: false,
@@ -170,6 +195,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'ravioli-noci',
     label: 'Ravioli al Sugo di Noci',
+    labelTh: 'ราวิโอลีซอสครีมวอลนัท',
+    priceThb: 260,
     category: 'Pasta',
     url: `${SUPABASE_FOOD_BASE}/02-Pasta/ravioli-al-sugo-di-noci.webp`,
     defaultSelected: false,
@@ -177,6 +204,8 @@ export const CURATED_PIZZA_PASTA_PHOTOS: CuratedAdPhoto[] = [
   {
     id: 'penne-salmone',
     label: 'Penne al Salmone',
+    labelTh: 'เพนเน่ซอสครีมแซลมอน',
+    priceThb: 290,
     category: 'Pasta',
     url: `${SUPABASE_FOOD_BASE}/02-Pasta/penne-al-salmone.webp`,
     defaultSelected: false,
