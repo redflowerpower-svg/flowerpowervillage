@@ -114,6 +114,8 @@ export interface BaselineComparison {
 export interface PizzaRevenueOverlay {
   websiteOrdersCount: number;
   websiteRevenueThb: number;
+  diningTabletOrdersCount?: number;
+  diningTabletRevenueThb?: number;
   accountingTotalThb: number;
   accountingBreakdown: {
     hotSpringThb: number;

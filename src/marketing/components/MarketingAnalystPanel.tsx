@@ -227,13 +227,21 @@ export function MarketingAnalystPanel({
               </div>
             </div>
             <div className="bg-stone-950 border border-stone-800 rounded-xl p-3 space-y-1">
-              <div className="text-[10px] uppercase font-bold text-stone-400">Ordini Sito Web</div>
+              <div className="text-[10px] uppercase font-bold text-stone-400">
+                Delivery/Asporto Sito
+              </div>
               <div className="text-base font-black text-emerald-400">
                 {formatThb(pizzaRevenueOverlay?.websiteRevenueThb || 0)}
               </div>
               <div className="text-[11px] text-stone-400">
-                {pizzaRevenueOverlay?.websiteOrdersCount || 0} ordini totali nel periodo
+                {pizzaRevenueOverlay?.websiteOrdersCount || 0} ordini web nel periodo
               </div>
+              {(pizzaRevenueOverlay?.diningTabletOrdersCount || 0) > 0 && (
+                <div className="text-[10px] text-stone-500">
+                  Tablet Sala: {formatThb(pizzaRevenueOverlay?.diningTabletRevenueThb || 0)} (
+                  {pizzaRevenueOverlay?.diningTabletOrdersCount} ordini)
+                </div>
+              )}
             </div>
             <div className="bg-stone-950 border border-stone-800 rounded-xl p-3 space-y-1">
               <div className="text-[10px] uppercase font-bold text-stone-400">Contabilità Pizzeria</div>

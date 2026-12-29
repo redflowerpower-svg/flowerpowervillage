@@ -717,24 +717,43 @@ async function computePizzaRevenueOverlay(
 ): Promise<{
   websiteOrdersCount: number;
   websiteRevenueThb: number;
+  diningTabletOrdersCount: number;
+  diningTabletRevenueThb: number;
   accountingTotalThb: number;
   accountingBreakdown: { hotSpringThb: number; linemanNetThb: number; shopeeNetThb: number };
 }> {
   let websiteOrdersCount = 0;
   let websiteRevenueThb = 0;
+  let diningTabletOrdersCount = 0;
+  let diningTabletRevenueThb = 0;
   try {
     const { data: orders } = await supabase
       .from("pizza_orders")
-      .select("total, status")
+      .select("total, status, address, phone, payment_method, customer_name")
       .gte("created_at", `${from}T00:00:00.000Z`)
       .lte("created_at", `${to}T23:59:59.999Z`)
       .neq("status", "cancelled")
       .neq("status", "rejected")
       .limit(2000);
     if (Array.isArray(orders)) {
-      for (const o of orders) {
-        websiteOrdersCount += 1;
-        websiteRevenueThb += Number((o as any)?.total || 0);
+      for (const o of orders as any[]) {
+        const customerName = String(o?.customer_name || "").toLowerCase();
+        if (customerName.includes("sandbox")) continue;
+        const address = String(o?.address || "");
+        const phone = String(o?.phone || "").toLowerCase();
+        const paymentMethod = String(o?.payment_method || "").toLowerCase();
+        const total = Number(o?.total || 0);
+        const isDiningTable =
+          /\[DINE-IN:/i.test(address) ||
+          paymentMethod === "cash_at_table" ||
+          phone.includes("dining table");
+        if (isDiningTable) {
+          diningTabletOrdersCount += 1;
+          diningTabletRevenueThb += total;
+        } else {
+          websiteOrdersCount += 1;
+          websiteRevenueThb += total;
+        }
       }
     }
   } catch {
@@ -775,6 +794,8 @@ async function computePizzaRevenueOverlay(
   return {
     websiteOrdersCount,
     websiteRevenueThb: Math.round(websiteRevenueThb * 100) / 100,
+    diningTabletOrdersCount,
+    diningTabletRevenueThb: Math.round(diningTabletRevenueThb * 100) / 100,
     accountingTotalThb: Math.round((hotSpringThb + linemanNetThb + shopeeNetThb) * 100) / 100,
     accountingBreakdown: {
       hotSpringThb: Math.round(hotSpringThb * 100) / 100,
@@ -1193,6 +1214,8 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
           : Promise.resolve({
               websiteOrdersCount: 0,
               websiteRevenueThb: 0,
+              diningTabletOrdersCount: 0,
+              diningTabletRevenueThb: 0,
               accountingTotalThb: 0,
               accountingBreakdown: { hotSpringThb: 0, linemanNetThb: 0, shopeeNetThb: 0 },
             }),

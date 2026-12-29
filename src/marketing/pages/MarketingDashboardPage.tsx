@@ -694,7 +694,7 @@ function MarketingDashboardInner({
             <nav
               id="mkt-tabs-nav"
               aria-label="Sezioni Marketing"
-              className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+              className="flex flex-wrap items-center gap-1.5"
             >
               {(
                 [
@@ -711,7 +711,7 @@ function MarketingDashboardInner({
                   id={`mkt-tab-${id}`}
                   type="button"
                   onClick={() => handleSelectTab(id)}
-                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl border whitespace-nowrap transition-all ${
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-xl border whitespace-nowrap transition-all ${
                     activeTab === id
                       ? 'bg-amber-500 text-stone-950 border-amber-400 shadow'
                       : 'bg-stone-950/70 text-stone-300 border-stone-800 hover:text-white hover:border-stone-700'
