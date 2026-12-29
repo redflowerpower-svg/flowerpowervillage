@@ -75,14 +75,38 @@ interface GoogleAdsChildAccount {
   status: string;
 }
 
-function getSupabaseAdmin(): SupabaseClient | null {
-  const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "";
-  const serviceRoleKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!supabaseUrl || !serviceRoleKey) return null;
-  return createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+function getSupabaseForRequest(
+  req: VercelRequest
+): { client: SupabaseClient; mode: "service_role" | "authenticated_jwt" } | null {
+  const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").trim();
+  const serviceRoleKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.VITE_SUPABASE_SERVICE_ROLE_KEY ||
+    ""
+  ).trim();
+  if (supabaseUrl && serviceRoleKey) {
+    return {
+      mode: "service_role",
+      client: createClient(supabaseUrl, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }),
+    };
+  }
+
+  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "").trim();
+  const authHeader = String(req.headers.authorization || "");
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (supabaseUrl && anonKey && bearerToken) {
+    return {
+      mode: "authenticated_jwt",
+      client: createClient(supabaseUrl, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { headers: { Authorization: `Bearer ${bearerToken}` } },
+      }),
+    };
+  }
+
+  return null;
 }
 
 function parseBody(req: VercelRequest): Record<string, any> {
@@ -554,11 +578,6 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
     return res.status(200).end();
   }
 
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    return res.status(500).json({ ok: false, error: "Supabase service_role non configurato." });
-  }
-
   const body = parseBody(req);
   const rawUrl = String(req.url || "").toLowerCase();
   const action = String(
@@ -567,10 +586,31 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
       (rawUrl.includes("marketing-oauth-callback") ? "oauth-callback" : "dashboard")
   ).toLowerCase();
 
+  const sb = getSupabaseForRequest(req);
+  if (!sb) {
+    if (action === "oauth-callback") {
+      return res.redirect(
+        302,
+        "/marketing?tab=settings&oauth=error&message=Abilita+SUPABASE_SERVICE_ROLE_KEY+su+Preview+in+Vercel"
+      );
+    }
+    return res.status(500).json({
+      ok: false,
+      error: "Configura SUPABASE_SERVICE_ROLE_KEY su Vercel (anche su Preview) per abilitare le API marketing.",
+    });
+  }
+  const supabase = sb.client;
+
   // =========================================================================
   // PUBLIC OAUTH REDIRECT CALLBACK (validated via short-lived nonce `state`)
   // =========================================================================
   if (action === "oauth-callback") {
+    if (sb.mode !== "service_role") {
+      return res.redirect(
+        302,
+        "/marketing?tab=settings&oauth=error&message=Abilita+SUPABASE_SERVICE_ROLE_KEY+su+Preview+in+Vercel"
+      );
+    }
     const query = req.query || {};
     const oauthError = query.error ? String(query.error) : "";
     const oauthErrorDesc = query.error_description ? String(query.error_description) : "";

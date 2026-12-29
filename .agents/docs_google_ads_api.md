@@ -16,6 +16,7 @@ Reference file for the isolated **Google Ads & Maps Marketing** compartment (`/m
 Add these to the OAuth 2.0 Web Client (`Flower Power Google Business Studio`) in Google Cloud Console:
 - `https://www.flowerpowerpizza.com/api/marketing-oauth-callback`
 - `https://flowerpowerpizza.com/api/marketing-oauth-callback`
+- `https://staging.flowerpowerpizza.com/api/marketing-oauth-callback` *(optional, for staging OAuth testing before production deploy)*
 - `http://localhost:3000/api/marketing-oauth-callback`
 
 ### Environment Variables (Optional Override)
