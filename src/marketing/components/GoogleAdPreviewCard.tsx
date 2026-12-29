@@ -179,6 +179,25 @@ export function GoogleAdPreviewCard({
           )}
         </div>
 
+        {/* Price Strip (Google Price Extension Preview) */}
+        {selectedPhotos.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-200">
+            {selectedPhotos.map((photo) => (
+              <div
+                key={`price-${photo.id}`}
+                className="bg-stone-50 border border-stone-200 rounded-lg px-2 py-1 leading-tight"
+              >
+                <div className="text-[11px] font-semibold text-[#1a0dab] truncate max-w-[140px]">
+                  {lang === 'th' ? photo.labelTh : photo.label}
+                </div>
+                <div className="text-[11px] font-bold text-[#137333]">
+                  {photo.priceThb} ฿
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Extensions Row */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 border-t border-stone-200 text-[11.5px] font-medium text-[#1a0dab]">
           <span className="inline-flex items-center gap-1">
@@ -249,8 +268,12 @@ export function GoogleAdPreviewCard({
                 <span className="absolute top-1.5 left-1.5 bg-amber-500 text-stone-950 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow">
                   #{idx + 1}
                 </span>
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 py-1.5">
-                  <div className="text-[10px] font-bold text-white truncate">{photo.label}</div>
+                <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-[10px] font-black px-1.5 py-0.5 rounded-md shadow">
+                  {photo.priceThb} ฿
+                </span>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-2 py-1.5 leading-tight">
+                  <div className="text-[10.5px] font-bold text-amber-300 truncate">{photo.labelTh}</div>
+                  <div className="text-[9.5px] font-semibold text-white truncate">{photo.label}</div>
                 </div>
               </button>
             ))}
@@ -291,13 +314,19 @@ export function GoogleAdPreviewCard({
                       loading="lazy"
                       className="w-full aspect-square object-cover"
                     />
+                    <span className="absolute top-1 left-1 bg-emerald-600 text-white text-[9.5px] font-black px-1.5 py-0.5 rounded-md shadow">
+                      {photo.priceThb} ฿
+                    </span>
                     {isSelected && (
                       <span className="absolute top-1 right-1 bg-emerald-500 text-stone-950 rounded-full p-0.5 shadow">
                         <Check className="w-3 h-3" />
                       </span>
                     )}
-                    <div className="bg-stone-950/90 px-1.5 py-1">
-                      <div className="text-[9.5px] font-bold text-white truncate">
+                    <div className="bg-stone-950/90 px-1.5 py-1 leading-tight">
+                      <div className="text-[9.5px] font-bold text-amber-300 truncate">
+                        {photo.labelTh}
+                      </div>
+                      <div className="text-[9px] font-semibold text-white truncate">
                         {photo.label}
                       </div>
                       <div className="text-[8.5px] text-stone-400">{photo.category}</div>
