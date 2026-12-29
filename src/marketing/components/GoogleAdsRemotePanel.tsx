@@ -18,6 +18,11 @@ import type {
   LiveGoogleAdsCriterion,
   MarketingCampaign,
 } from '../types';
+import {
+  CURATED_PIZZA_PASTA_PHOTOS,
+  convertImageUrlToSquareJpegBase64,
+} from '../data/cleanCampaignPreset';
+import { GoogleAdPreviewCard } from './GoogleAdPreviewCard';
 
 const STARTER_NEGATIVE_KEYWORDS = [
   'hotel',
@@ -50,6 +55,7 @@ interface GoogleAdsRemotePanelProps {
     dailyBudgetThb: number;
     maxCpcThb: number;
     useDefaultSurgicalZones: boolean;
+    selectedImages?: Array<{ name: string; base64Jpeg: string }>;
   }) => Promise<void>;
   onMutateLive: (payload: {
     campaignResourceName: string;
@@ -91,6 +97,10 @@ export function GoogleAdsRemotePanel({
   const [cleanBudget, setCleanBudget] = useState<string>('66');
   const [cleanMaxCpc, setCleanMaxCpc] = useState<string>('5');
   const [useSurgicalZones, setUseSurgicalZones] = useState<boolean>(true);
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>(() =>
+    CURATED_PIZZA_PASTA_PHOTOS.filter((p) => p.defaultSelected).map((p) => p.id)
+  );
+  const [preparingImages, setPreparingImages] = useState<boolean>(false);
 
   const primaryCampaign = liveCampaigns[0];
   const existingNegatives = liveCriteria.filter((c) => c.type === 'KEYWORD' && c.negative && c.keywordText);
@@ -119,31 +129,56 @@ export function GoogleAdsRemotePanel({
           <button
             id="mkt-btn-create-clean-campaign"
             type="button"
-            disabled={busyAction !== null || !cleanName.trim()}
+            disabled={busyAction !== null || preparingImages || !cleanName.trim()}
             onClick={() => {
               const name = cleanName.trim() || 'ranong_unified_search';
               const dailyBudgetThb = Math.max(10, Number(cleanBudget) || 66);
               const maxCpcThb = Math.max(1, Number(cleanMaxCpc) || 5);
+              const photoCount = selectedPhotoIds.length;
               setConfirmAction({
                 title: 'Creare Nuova Campagna Pulita (IN PAUSA)?',
-                message: `Verrà creata "${name}" su Google Ads (734-924-9864) con tetto ${dailyBudgetThb} ฿/giorno (max ${maxCpcThb} ฿/clic), 2 gruppi annunci EN + TH, orari 10:30-21:30, 3 cerchi GPS chirurgici, 12 parole negative e link GOOGLE10. Stato iniziale: IN PAUSA (spesa 0 ฿).`,
-                onConfirm: () =>
-                  onCreateCleanCampaign({
+                message: `Verrà creata "${name}" su Google Ads (734-924-9864) con tetto ${dailyBudgetThb} ฿/giorno (max ${maxCpcThb} ฿/clic), 2 gruppi annunci EN + TH, ${photoCount} foto reali pizza/pasta, orari 10:30-21:30, 3 cerchi GPS chirurgici, 12 parole negative e link GOOGLE10. Stato iniziale: IN PAUSA (spesa 0 ฿).`,
+                onConfirm: async () => {
+                  let selectedImages: Array<{ name: string; base64Jpeg: string }> = [];
+                  if (photoCount > 0) {
+                    setPreparingImages(true);
+                    try {
+                      const chosen = selectedPhotoIds
+                        .map((id) => CURATED_PIZZA_PASTA_PHOTOS.find((p) => p.id === id))
+                        .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                      const converted = await Promise.all(
+                        chosen.map(async (p) => {
+                          const base64Jpeg = await convertImageUrlToSquareJpegBase64(p.url, 1024);
+                          return base64Jpeg ? { name: `FP_${p.id}`, base64Jpeg } : null;
+                        })
+                      );
+                      selectedImages = converted.filter(
+                        (item): item is { name: string; base64Jpeg: string } => Boolean(item)
+                      );
+                    } finally {
+                      setPreparingImages(false);
+                    }
+                  }
+                  await onCreateCleanCampaign({
                     name,
                     dailyBudgetThb,
                     maxCpcThb,
                     useDefaultSurgicalZones: useSurgicalZones,
-                  }),
+                    selectedImages,
+                  });
+                },
               });
             }}
             className="inline-flex items-center gap-2 text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 px-4 py-2.5 rounded-xl disabled:opacity-50"
           >
-            {busyAction === 'create-clean' ? (
+            {busyAction === 'create-clean' || preparingImages ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Rocket className="w-4 h-4" />
             )}
-            <span>Crea Campagna Pulita (IN PAUSA)</span>
+            <span>
+              {preparingImages ? 'Preparo foto...' : 'Crea Campagna Pulita (IN PAUSA)'}
+            </span>
           </button>
         </div>
 
@@ -221,6 +256,12 @@ export function GoogleAdsRemotePanel({
             Usa i <strong>3 cerchi chirurgici definitivi di Ranong</strong> (Ristorante/Hot Springs/Bus 5 km · Moli Tai Kak/Speedboat/Immigration 2 km · Aeroporto UNN 1.5 km)
           </span>
         </label>
+
+        {/* Realistic Google Search Ad Preview & Interactive 12-Photo Picker */}
+        <GoogleAdPreviewCard
+          selectedPhotoIds={selectedPhotoIds}
+          onChangeSelectedPhotoIds={setSelectedPhotoIds}
+        />
       </section>
 
       {/* Live Google Ads Remote Control */}

@@ -180,6 +180,7 @@ export function createCleanGoogleAdsCampaign(
     dailyBudgetThb?: number;
     maxCpcThb?: number;
     useDefaultSurgicalZones?: boolean;
+    selectedImages?: Array<{ name: string; base64Jpeg: string }>;
   } = {}
 ) {
   return authFetch<{
@@ -193,6 +194,7 @@ export function createCleanGoogleAdsCampaign(
     keywordsCreated: number;
     adsCreated: number;
     geoZonesSynced: number;
+    imagesAttached?: number;
     warnings: string[];
   }>('/api/marketing-api', {
     method: 'POST',
