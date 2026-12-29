@@ -32,6 +32,7 @@ import { MarketingAnalystPanel } from '../components/MarketingAnalystPanel';
 import { MarketingGeoMap } from '../components/MarketingGeoMap';
 import {
   addNegativeKeywordsToAds,
+  createCleanGoogleAdsCampaign,
   deleteMarketingCampaign,
   discoverGoogleAccounts,
   fetchAdsDeepAnalytics,
@@ -339,6 +340,30 @@ function MarketingDashboardInner({
     }
   };
 
+  const handleCreateCleanCampaign = async (payload: {
+    name: string;
+    dailyBudgetThb: number;
+    maxCpcThb: number;
+    useDefaultSurgicalZones: boolean;
+  }) => {
+    setBusyAction('create-clean');
+    try {
+      const res = await createCleanGoogleAdsCampaign(payload);
+      const warnText =
+        res.warnings.length > 0 ? ` · Avvisi: ${res.warnings.join(' | ')}` : '';
+      showToast(
+        res.warnings.length === 0,
+        `Campagna "${res.campaignName}" creata IN PAUSA (0 ฿): ${res.adGroupsCreated} gruppi EN/TH, ${res.keywordsCreated} parole chiave, ${res.adsCreated} annunci, ${res.geoZonesSynced} cerchi GPS.${warnText}`
+      );
+      await handleInspectLiveAds();
+      await loadDashboard(dateFrom, dateTo);
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore creazione campagna pulita su Google Ads.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleMutateLiveAds = async (payload: {
     campaignResourceName: string;
     budgetResourceName?: string;
@@ -346,11 +371,17 @@ function MarketingDashboardInner({
     status?: 'PAUSED' | 'ENABLED';
     dailyBudgetThb?: number;
     hardenSettings?: boolean;
+    remove?: boolean;
   }) => {
     setBusyAction('mutate-ads');
     try {
       const res = await mutateLiveGoogleAdsCampaign(payload);
-      showToast(true, `Campagna Google Ads aggiornata (${res.applied.length} campi salvati).`);
+      showToast(
+        true,
+        payload.remove
+          ? 'Campagna Google Ads rimossa definitivamente.'
+          : `Campagna Google Ads aggiornata (${res.applied.length} campi salvati).`
+      );
       await handleInspectLiveAds();
     } catch (err: any) {
       showToast(false, err?.message || 'Errore modifica campagna Google Ads.');
@@ -1116,6 +1147,7 @@ function MarketingDashboardInner({
             localCampaigns={data.campaigns}
             busyAction={busyAction}
             onInspectLive={handleInspectLiveAds}
+            onCreateCleanCampaign={handleCreateCleanCampaign}
             onMutateLive={handleMutateLiveAds}
             onAddNegatives={handleAddNegatives}
             onSeedLocalStarters={handleSeedStarters}

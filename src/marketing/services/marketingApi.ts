@@ -165,10 +165,37 @@ export function mutateLiveGoogleAdsCampaign(payload: {
   status?: 'PAUSED' | 'ENABLED';
   dailyBudgetThb?: number;
   hardenSettings?: boolean;
+  remove?: boolean;
 }) {
   return authFetch<{ ok: true; applied: string[] }>('/api/marketing-api', {
     method: 'POST',
     body: JSON.stringify({ action: 'ads-mutate-campaign', ...payload }),
+  });
+}
+
+export function createCleanGoogleAdsCampaign(
+  payload: {
+    name?: string;
+    dailyBudgetThb?: number;
+    maxCpcThb?: number;
+    useDefaultSurgicalZones?: boolean;
+  } = {}
+) {
+  return authFetch<{
+    ok: true;
+    campaignResourceName: string;
+    campaignName: string;
+    status: 'PAUSED';
+    dailyBudgetThb: number;
+    maxCpcThb: number;
+    adGroupsCreated: number;
+    keywordsCreated: number;
+    adsCreated: number;
+    geoZonesSynced: number;
+    warnings: string[];
+  }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-create-clean-campaign', ...payload }),
   });
 }
 

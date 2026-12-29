@@ -8,6 +8,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
@@ -19,18 +20,18 @@ import type {
 } from '../types';
 
 const STARTER_NEGATIVE_KEYWORDS = [
-  'recipe',
-  'how to make',
-  'homemade recipe',
+  'hotel',
+  'resort',
+  'bungalow',
+  'koh phayam',
+  'ferry',
+  'boat',
   'job',
   'jobs',
-  'hiring',
-  'franchise',
-  'bangkok',
-  'phuket',
-  'chiang mai',
-  'pattaya',
-  'koh samui',
+  'recipe',
+  'how to make',
+  'free',
+  'gratis',
 ];
 
 function formatThb(value: number): string {
@@ -44,6 +45,12 @@ interface GoogleAdsRemotePanelProps {
   localCampaigns: MarketingCampaign[];
   busyAction: string | null;
   onInspectLive: () => Promise<void>;
+  onCreateCleanCampaign: (payload: {
+    name: string;
+    dailyBudgetThb: number;
+    maxCpcThb: number;
+    useDefaultSurgicalZones: boolean;
+  }) => Promise<void>;
   onMutateLive: (payload: {
     campaignResourceName: string;
     budgetResourceName?: string;
@@ -51,6 +58,7 @@ interface GoogleAdsRemotePanelProps {
     status?: 'PAUSED' | 'ENABLED';
     dailyBudgetThb?: number;
     hardenSettings?: boolean;
+    remove?: boolean;
   }) => Promise<void>;
   onAddNegatives: (campaignResourceName: string, keywords: string[]) => Promise<void>;
   onSeedLocalStarters: () => Promise<void>;
@@ -64,6 +72,7 @@ export function GoogleAdsRemotePanel({
   localCampaigns,
   busyAction,
   onInspectLive,
+  onCreateCleanCampaign,
   onMutateLive,
   onAddNegatives,
   onSeedLocalStarters,
@@ -76,12 +85,142 @@ export function GoogleAdsRemotePanel({
   } | null>(null);
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
   const [customNegative, setCustomNegative] = useState<string>('');
+  const [cleanName, setCleanName] = useState<string>('ranong_unified_search');
+  const [cleanBudget, setCleanBudget] = useState<string>('66');
+  const [cleanMaxCpc, setCleanMaxCpc] = useState<string>('12');
+  const [useSurgicalZones, setUseSurgicalZones] = useState<boolean>(true);
 
   const primaryCampaign = liveCampaigns[0];
   const existingNegatives = liveCriteria.filter((c) => c.type === 'KEYWORD' && c.negative && c.keywordText);
 
   return (
     <div className="space-y-5">
+      {/* Clean Campaign Builder (always creates PAUSED) */}
+      <section
+        id="mkt-clean-campaign-builder"
+        className="bg-stone-900 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-black text-white flex items-center gap-2">
+              <Rocket className="w-5 h-5 text-amber-400" />
+              Crea Campagna Pulita{' '}
+              <span className="text-amber-300">{cleanName || 'ranong_unified_search'}</span>{' '}
+              <span className="text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full">
+                IN PAUSA · 0 ฿
+              </span>
+            </h2>
+            <p className="text-xs text-stone-400 max-w-2xl">
+              Costruisce da zero su Google Ads (<strong>734-924-9864</strong>) una campagna Ricerca pulita, bilingue (EN + TH), blindata e già pronta con link <strong>GOOGLE10</strong>. Resta <strong>ferma in pausa</strong> finché non decidi tu di accenderla.
+            </p>
+          </div>
+          <button
+            id="mkt-btn-create-clean-campaign"
+            type="button"
+            disabled={busyAction !== null || !cleanName.trim()}
+            onClick={() => {
+              const name = cleanName.trim() || 'ranong_unified_search';
+              const dailyBudgetThb = Math.max(10, Number(cleanBudget) || 66);
+              const maxCpcThb = Math.max(2, Number(cleanMaxCpc) || 12);
+              setConfirmAction({
+                title: 'Creare Nuova Campagna Pulita (IN PAUSA)?',
+                message: `Verrà creata "${name}" su Google Ads (734-924-9864) con tetto ${dailyBudgetThb} ฿/giorno (max ${maxCpcThb} ฿/clic), 2 gruppi annunci EN + TH, orari 10:30-21:30, 3 cerchi GPS chirurgici, 12 parole negative e link GOOGLE10. Stato iniziale: IN PAUSA (spesa 0 ฿).`,
+                onConfirm: () =>
+                  onCreateCleanCampaign({
+                    name,
+                    dailyBudgetThb,
+                    maxCpcThb,
+                    useDefaultSurgicalZones: useSurgicalZones,
+                  }),
+              });
+            }}
+            className="inline-flex items-center gap-2 text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 px-4 py-2.5 rounded-xl disabled:opacity-50"
+          >
+            {busyAction === 'create-clean' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Rocket className="w-4 h-4" />
+            )}
+            <span>Crea Campagna Pulita (IN PAUSA)</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="space-y-1 text-xs">
+            <span className="font-bold text-stone-400">Nome campagna</span>
+            <input
+              id="mkt-clean-name-input"
+              type="text"
+              value={cleanName}
+              onChange={(e) => setCleanName(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-bold text-stone-400">
+              Budget giornaliero (฿) · ≈ {formatThb((Number(cleanBudget) || 0) * 30)}/mese
+            </span>
+            <input
+              id="mkt-clean-budget-input"
+              type="number"
+              min={10}
+              step={1}
+              value={cleanBudget}
+              onChange={(e) => setCleanBudget(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="font-bold text-stone-400">Offerta Max CPC (฿/clic)</span>
+            <input
+              id="mkt-clean-cpc-input"
+              type="number"
+              min={2}
+              step={1}
+              value={cleanMaxCpc}
+              onChange={(e) => setCleanMaxCpc(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
+          <span className="px-2 py-0.5 rounded border border-emerald-700/50 bg-emerald-950/50 text-emerald-300 font-semibold">
+            Solo Ricerca (Display OFF)
+          </span>
+          <span className="px-2 py-0.5 rounded border border-emerald-700/50 bg-emerald-950/50 text-emerald-300 font-semibold">
+            Solo Presenza Fisica
+          </span>
+          <span className="px-2 py-0.5 rounded border border-sky-700/50 bg-sky-950/50 text-sky-300 font-semibold">
+            Orari 10:30–21:30
+          </span>
+          <span className="px-2 py-0.5 rounded border border-violet-700/50 bg-violet-950/50 text-violet-300 font-semibold">
+            3 Cerchi GPS (5km · 2km · 1.5km)
+          </span>
+          <span className="px-2 py-0.5 rounded border border-amber-700/50 bg-amber-950/50 text-amber-300 font-semibold">
+            2 Gruppi EN + TH
+          </span>
+          <span className="px-2 py-0.5 rounded border border-red-700/50 bg-red-950/50 text-red-300 font-semibold">
+            12 Negative Anti-Spreco
+          </span>
+          <span className="px-2 py-0.5 rounded border border-fuchsia-700/50 bg-fuchsia-950/50 text-fuchsia-300 font-semibold">
+            Link GOOGLE10 (-10%)
+          </span>
+        </div>
+
+        <label className="inline-flex items-center gap-2 text-xs text-stone-300 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={useSurgicalZones}
+            onChange={(e) => setUseSurgicalZones(e.target.checked)}
+            className="accent-amber-500 w-4 h-4"
+          />
+          <span>
+            Usa i <strong>3 cerchi chirurgici definitivi di Ranong</strong> (Ristorante/Hot Springs/Bus 5 km · Moli Tai Kak/Speedboat/Immigration 2 km · Aeroporto UNN 1.5 km)
+          </span>
+        </label>
+      </section>
+
       {/* Live Google Ads Remote Control */}
       <section
         id="mkt-remote-live-section"
@@ -115,8 +254,9 @@ export function GoogleAdsRemotePanel({
 
         {liveCampaigns.length === 0 ? (
           <div className="bg-stone-950/70 border border-stone-800 rounded-xl p-6 text-center text-xs text-stone-400">
-            Clicca <strong>Carica Stato Live da Google Ads</strong> per leggere la tua{' '}
-            <strong>Campaign #1</strong> (stato, budget giornaliero, reti e targeting).
+            Nessuna campagna attiva o in pausa rilevata. Clicca{' '}
+            <strong>Carica Stato Live da Google Ads</strong> per aggiornare, oppure usa il riquadro sopra per creare{' '}
+            <strong>ranong_unified_search (IN PAUSA)</strong>.
           </div>
         ) : (
           <div className="space-y-4">
@@ -238,6 +378,27 @@ export function GoogleAdsRemotePanel({
                       >
                         {isEnabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                         <span>{isEnabled ? 'Metti in Pausa' : 'Attiva Campagna'}</span>
+                      </button>
+
+                      <button
+                        id={`mkt-btn-remove-live-${camp.id}`}
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          setConfirmAction({
+                            title: 'Rimuovere Definitivamente la Campagna?',
+                            message: `La campagna "${camp.name}" verrà rimossa definitivamente su Google Ads (azione irreversibile, spesa futura 0 ฿).`,
+                            onConfirm: () =>
+                              onMutateLive({
+                                campaignResourceName: camp.resourceName,
+                                remove: true,
+                              }),
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 text-xs font-bold bg-stone-900 hover:bg-red-950/70 text-stone-400 hover:text-red-300 border border-stone-700 hover:border-red-700/50 px-3 py-2 rounded-xl"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Rimuovi</span>
                       </button>
                     </div>
                   </div>

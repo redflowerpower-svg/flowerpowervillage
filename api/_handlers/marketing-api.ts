@@ -21,7 +21,7 @@ interface GeoZonePin {
 const DEFAULT_GEO_ZONES: GeoZonePin[] = [
   {
     id: "zone-restaurant",
-    label: "Flower Power Pizza & Rak Sawarin Hot Spring",
+    label: "Flower Power Pizza, Hot Springs & Centro/Bus",
     kind: "restaurant",
     lat: 9.9579545,
     lng: 98.6477837,
@@ -29,21 +29,12 @@ const DEFAULT_GEO_ZONES: GeoZonePin[] = [
     enabled: true,
   },
   {
-    id: "zone-bus",
-    label: "Ranong Bus Terminal",
-    kind: "transit",
-    lat: 9.9462,
-    lng: 98.6345,
-    radiusKm: 2,
-    enabled: true,
-  },
-  {
     id: "zone-pier",
-    label: "Molo Barche Koh Phayam (Ranong Pier)",
+    label: "Moli Koh Phayam (Tai Kak + Speedboat) & Immigration",
     kind: "pier",
-    lat: 9.9565,
-    lng: 98.5985,
-    radiusKm: 3,
+    lat: 9.942,
+    lng: 98.5935,
+    radiusKm: 2,
     enabled: true,
   },
   {
@@ -52,10 +43,89 @@ const DEFAULT_GEO_ZONES: GeoZonePin[] = [
     kind: "airport",
     lat: 9.7776,
     lng: 98.5855,
-    radiusKm: 5,
-    enabled: false,
+    radiusKm: 1.5,
+    enabled: true,
   },
 ];
+
+const OFFICIAL_GOOGLE_ADS_URL =
+  "https://www.flowerpowerpizza.com/?promo=GOOGLE10&utm_source=google_ads&utm_medium=cpc&utm_campaign=ranong_unified";
+
+const STARTER_RANONG_NEGATIVES = [
+  "hotel",
+  "resort",
+  "bungalow",
+  "koh phayam",
+  "ferry",
+  "boat",
+  "job",
+  "jobs",
+  "recipe",
+  "how to make",
+  "free",
+  "gratis",
+];
+
+const CLEAN_CAMPAIGN_AD_GROUPS = {
+  en: {
+    name: "Ranong Pizza & Italian (EN)",
+    keywords: [
+      "pizza ranong",
+      "italian restaurant ranong",
+      "best pizza ranong",
+      "pizza delivery ranong",
+      "pasta ranong",
+      "italian food ranong",
+      "pizza near hot springs ranong",
+      "flower power pizza ranong",
+    ],
+    path1: "Ranong",
+    path2: "Pizza",
+    headlines: [
+      "Flower Power Pizza Ranong",
+      "Authentic Italian Pizza",
+      "Fresh Pasta & Italian Food",
+      "Free Delivery Over 300 THB",
+      "10% Off Online: Code GOOGLE10",
+      "Near Rak Sawarin Hot Spring",
+      "48h Fermented Italian Dough",
+      "Dine-In or Fast Delivery",
+    ],
+    descriptions: [
+      "Authentic traditional Italian pizza & fresh pasta in Bang Rin, Ranong. Open 11:00-21:30.",
+      "Imported Italian flour & toppings, 48h dough. Chicken alternatives available for meats.",
+      "Order direct at flowerpowerpizza.com: free delivery over 300 THB & 10% off with GOOGLE10.",
+    ],
+  },
+  th: {
+    name: "พิซซ่าระนอง & อิตาเลียน (TH)",
+    keywords: [
+      "พิซซ่าระนอง",
+      "ร้านอาหารอิตาเลียน ระนอง",
+      "สั่งพิซซ่า ระนอง",
+      "พาสต้า ระนอง",
+      "พิซซ่า ใกล้ฉัน",
+      "ฟลาวเวอร์ พาวเวอร์ พิซซ่า",
+    ],
+    path1: "Ranong",
+    path2: "Menu",
+    headlines: [
+      "ฟลาวเวอร์ พาวเวอร์ พิซซ่า",
+      "พิซซ่าอิตาเลียนแท้ ระนอง",
+      "แป้งหมัก 48 ชม. วัตถุดิบอิตาลี",
+      "พาสต้าโฮมเมด และอาหารอิตาเลียน",
+      "ส่งฟรีเมื่อสั่งครบ 300 บาท",
+      "ลด 10% สั่งเว็บ โค้ด GOOGLE10",
+      "ใกล้บ่อน้ำพุร้อนรักษะวาริน",
+      "ทานที่ร้าน หรือสั่งเดลิเวอรี่",
+    ],
+    descriptions: [
+      "พิซซ่าอิตาเลียนแท้และพาสต้าสดใหม่ในบางริ้น ระนอง เปิดทุกวัน 11:00-21:30 น.",
+      "แป้งและวัตถุดิบนำเข้าจากอิตาลี หมัก 48 ชม. มีเมนูเนื้อไก่ทดแทนแฮมและซาลามี่",
+      "สั่งตรงผ่านเว็บส่งฟรีเมื่อครบ 300 บาท พร้อมส่วนลด 10% ด้วยโค้ด GOOGLE10",
+    ],
+  },
+};
 
 const DEFAULT_GCP_PROJECT_ID = "flower-power-social-studio";
 const DEFAULT_MCC_ID = "702-239-9693";
@@ -2318,6 +2388,30 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
       }
 
       const { accessToken } = await getValidAccessToken(supabase, config);
+
+      // Optional explicit removal of a live campaign
+      if (body.remove === true) {
+        const rmRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/campaigns:mutate`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              operations: [{ remove: campaignResourceName }],
+            }),
+          },
+          accessToken,
+          config,
+          true
+        );
+        if (!rmRes.ok) {
+          return res.status(rmRes.status).json({
+            ok: false,
+            error: rmRes.data?.error?.message || `Errore rimozione campagna Google Ads (HTTP ${rmRes.status})`,
+          });
+        }
+        return res.status(200).json({ ok: true, applied: ["remove"] });
+      }
+
       const applied: string[] = [];
 
       // Campaign fields update
@@ -2413,6 +2507,338 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
       }
 
       return res.status(200).json({ ok: true, applied });
+    }
+
+    // -----------------------------------------------------------------------
+    // 14b. POST action=ads-create-clean-campaign (ALWAYS created PAUSED)
+    // -----------------------------------------------------------------------
+    if (action === "ads-create-clean-campaign" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+      if (!customerDigits || customerDigits === mccDigits) {
+        return res.status(400).json({ ok: false, error: "Account cliente Google Ads non configurato." });
+      }
+
+      const campaignName = String(body.name || "ranong_unified_search").trim();
+      const nameErr = validatePizzaBrandCopy(campaignName, "Il nome campagna");
+      if (nameErr) return res.status(400).json({ ok: false, error: nameErr });
+
+      const dailyBudgetThb = Math.max(10, Math.round(Number(body.dailyBudgetThb || 66) * 100) / 100);
+      const maxCpcThb = Math.max(2, Math.round(Number(body.maxCpcThb || 12) * 100) / 100);
+
+      // Brand guard over all built-in ad copy before touching Google Ads
+      const allAdStrings = [
+        ...CLEAN_CAMPAIGN_AD_GROUPS.en.headlines,
+        ...CLEAN_CAMPAIGN_AD_GROUPS.en.descriptions,
+        ...CLEAN_CAMPAIGN_AD_GROUPS.th.headlines,
+        ...CLEAN_CAMPAIGN_AD_GROUPS.th.descriptions,
+      ];
+      for (const s of allAdStrings) {
+        const forbiddenErr = validatePizzaBrandCopy(s, "Il testo dell'annuncio");
+        if (forbiddenErr) return res.status(400).json({ ok: false, error: forbiddenErr });
+      }
+
+      let targetZones: GeoZonePin[];
+      if (body.useDefaultSurgicalZones === true) {
+        targetZones = DEFAULT_GEO_ZONES;
+        await saveConfig(supabase, { ...config, geoZones: DEFAULT_GEO_ZONES });
+      } else if (Array.isArray(body.geoZones) && body.geoZones.length > 0) {
+        targetZones = sanitizeGeoZones(body.geoZones);
+      } else if (Array.isArray(config.geoZones) && config.geoZones.length > 0) {
+        targetZones = sanitizeGeoZones(config.geoZones);
+      } else {
+        targetZones = DEFAULT_GEO_ZONES;
+      }
+      const enabledZones = targetZones.filter((z) => z.enabled);
+
+      const { accessToken } = await getValidAccessToken(supabase, config);
+      const warnings: string[] = [];
+
+      // Step A: Create dedicated daily budget
+      const budgetRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaignBudgets:mutate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            operations: [
+              {
+                create: {
+                  name: `${campaignName}_budget_${Date.now()}`,
+                  amountMicros: String(Math.round(dailyBudgetThb * 1_000_000)),
+                  deliveryMethod: "STANDARD",
+                  explicitlyShared: false,
+                },
+              },
+            ],
+          }),
+        },
+        accessToken,
+        config,
+        true
+      );
+      if (!budgetRes.ok) {
+        return res.status(budgetRes.status).json({
+          ok: false,
+          error: budgetRes.data?.error?.message || `Errore creazione budget Google Ads (HTTP ${budgetRes.status})`,
+        });
+      }
+      const budgetResourceName = String(budgetRes.data?.results?.[0]?.resourceName || "");
+      if (!budgetResourceName) {
+        return res.status(502).json({ ok: false, error: "Budget creato ma resourceName mancante dalla risposta Google Ads." });
+      }
+
+      // Step B: Create Search campaign (HARDCODED PAUSED — zero spend until Red enables it)
+      const campRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaigns:mutate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            operations: [
+              {
+                create: {
+                  name: campaignName,
+                  advertisingChannelType: "SEARCH",
+                  status: "PAUSED",
+                  campaignBudget: budgetResourceName,
+                  manualCpc: {},
+                  containsEuPoliticalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+                  networkSettings: {
+                    targetGoogleSearch: true,
+                    targetSearchNetwork: false,
+                    targetContentNetwork: false,
+                  },
+                  geoTargetTypeSetting: {
+                    positiveGeoTargetType: "PRESENCE",
+                  },
+                },
+              },
+            ],
+          }),
+        },
+        accessToken,
+        config,
+        true
+      );
+      if (!campRes.ok) {
+        return res.status(campRes.status).json({
+          ok: false,
+          error: campRes.data?.error?.message || `Errore creazione campagna Google Ads (HTTP ${campRes.status})`,
+        });
+      }
+      const campaignResourceName = String(campRes.data?.results?.[0]?.resourceName || "");
+      if (!campaignResourceName) {
+        return res.status(502).json({ ok: false, error: "Campagna creata ma resourceName mancante dalla risposta Google Ads." });
+      }
+
+      // Step C: Campaign criteria (non-blocking batches so campaign stays safely PAUSED)
+      let geoZonesSynced = 0;
+      if (enabledZones.length > 0) {
+        const proxOps = enabledZones.map((z) => ({
+          create: {
+            campaign: campaignResourceName,
+            proximity: {
+              geoPoint: {
+                latitudeInMicroDegrees: Math.round(z.lat * 1e6),
+                longitudeInMicroDegrees: Math.round(z.lng * 1e6),
+              },
+              radius: z.radiusKm,
+              radiusUnits: "KILOMETERS",
+            },
+          },
+        }));
+        const proxRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/campaignCriteria:mutate`,
+          { method: "POST", body: JSON.stringify({ operations: proxOps }) },
+          accessToken,
+          config,
+          true
+        );
+        if (proxRes.ok) {
+          geoZonesSynced = enabledZones.length;
+        } else {
+          warnings.push(`Zone GPS non applicate: ${proxRes.data?.error?.message || `HTTP ${proxRes.status}`}`);
+        }
+      }
+
+      const daysOfWeek = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+      const schedOps = daysOfWeek.map((dayOfWeek) => ({
+        create: {
+          campaign: campaignResourceName,
+          adSchedule: {
+            dayOfWeek,
+            startHour: 10,
+            startMinute: "THIRTY",
+            endHour: 21,
+            endMinute: "THIRTY",
+          },
+        },
+      }));
+      const schedRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaignCriteria:mutate`,
+        { method: "POST", body: JSON.stringify({ operations: schedOps }) },
+        accessToken,
+        config,
+        true
+      );
+      if (!schedRes.ok) {
+        warnings.push(`Orari 10:30-21:30 non applicati: ${schedRes.data?.error?.message || `HTTP ${schedRes.status}`}`);
+      }
+
+      const langOps = ["languageConstants/1000", "languageConstants/1044"].map((languageConstant) => ({
+        create: {
+          campaign: campaignResourceName,
+          language: { languageConstant },
+        },
+      }));
+      const langRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaignCriteria:mutate`,
+        { method: "POST", body: JSON.stringify({ operations: langOps }) },
+        accessToken,
+        config,
+        true
+      );
+      if (!langRes.ok) {
+        warnings.push(`Lingue EN/TH non applicate: ${langRes.data?.error?.message || `HTTP ${langRes.status}`}`);
+      }
+
+      const negOps = STARTER_RANONG_NEGATIVES.map((text) => ({
+        create: {
+          campaign: campaignResourceName,
+          negative: true,
+          keyword: { text, matchType: "PHRASE" },
+        },
+      }));
+      const negRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaignCriteria:mutate`,
+        { method: "POST", body: JSON.stringify({ operations: negOps }) },
+        accessToken,
+        config,
+        true
+      );
+      if (!negRes.ok) {
+        warnings.push(`Negative anti-spreco non applicate: ${negRes.data?.error?.message || `HTTP ${negRes.status}`}`);
+      }
+
+      // Step D: Create EN and TH ad groups
+      const cpcBidMicros = String(Math.round(maxCpcThb * 1_000_000));
+      const agRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/adGroups:mutate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            operations: [
+              {
+                create: {
+                  name: CLEAN_CAMPAIGN_AD_GROUPS.en.name,
+                  campaign: campaignResourceName,
+                  type: "SEARCH_STANDARD",
+                  status: "ENABLED",
+                  cpcBidMicros,
+                },
+              },
+              {
+                create: {
+                  name: CLEAN_CAMPAIGN_AD_GROUPS.th.name,
+                  campaign: campaignResourceName,
+                  type: "SEARCH_STANDARD",
+                  status: "ENABLED",
+                  cpcBidMicros,
+                },
+              },
+            ],
+          }),
+        },
+        accessToken,
+        config,
+        true
+      );
+
+      let adGroupsCreated = 0;
+      let keywordsCreated = 0;
+      let adsCreated = 0;
+
+      if (!agRes.ok) {
+        warnings.push(`Gruppi annunci EN/TH non creati: ${agRes.data?.error?.message || `HTTP ${agRes.status}`}`);
+      } else {
+        const enGroupRn = String(agRes.data?.results?.[0]?.resourceName || "");
+        const thGroupRn = String(agRes.data?.results?.[1]?.resourceName || "");
+        const groupDefs = [
+          { rn: enGroupRn, def: CLEAN_CAMPAIGN_AD_GROUPS.en },
+          { rn: thGroupRn, def: CLEAN_CAMPAIGN_AD_GROUPS.th },
+        ].filter((g) => Boolean(g.rn));
+        adGroupsCreated = groupDefs.length;
+
+        // Step E: Add PHRASE keywords for both EN and TH groups
+        const kwOps = groupDefs.flatMap((g) =>
+          g.def.keywords.map((text) => ({
+            create: {
+              adGroup: g.rn,
+              status: "ENABLED",
+              keyword: { text, matchType: "PHRASE" },
+            },
+          }))
+        );
+        if (kwOps.length > 0) {
+          const kwRes = await fetchGoogleAdsWithVersionFallback(
+            `customers/${customerDigits}/adGroupCriteria:mutate`,
+            { method: "POST", body: JSON.stringify({ operations: kwOps }) },
+            accessToken,
+            config,
+            true
+          );
+          if (kwRes.ok) {
+            keywordsCreated = kwOps.length;
+          } else {
+            warnings.push(`Parole chiave EN/TH non aggiunte: ${kwRes.data?.error?.message || `HTTP ${kwRes.status}`}`);
+          }
+        }
+
+        // Step F: Create Responsive Search Ads (EN + TH) pointing to GOOGLE10 URL
+        const adOps = groupDefs.map((g) => ({
+          create: {
+            adGroup: g.rn,
+            status: "ENABLED",
+            ad: {
+              finalUrls: [OFFICIAL_GOOGLE_ADS_URL],
+              responsiveSearchAd: {
+                path1: g.def.path1,
+                path2: g.def.path2,
+                headlines: g.def.headlines.map((text) => ({ text })),
+                descriptions: g.def.descriptions.map((text) => ({ text })),
+              },
+            },
+          },
+        }));
+        if (adOps.length > 0) {
+          const adsRes = await fetchGoogleAdsWithVersionFallback(
+            `customers/${customerDigits}/adGroupAds:mutate`,
+            { method: "POST", body: JSON.stringify({ operations: adOps }) },
+            accessToken,
+            config,
+            true
+          );
+          if (adsRes.ok) {
+            adsCreated = adOps.length;
+          } else {
+            warnings.push(`Annunci RSA EN/TH non creati: ${adsRes.data?.error?.message || `HTTP ${adsRes.status}`}`);
+          }
+        }
+      }
+
+      return res.status(200).json({
+        ok: true,
+        campaignResourceName,
+        campaignName,
+        status: "PAUSED",
+        dailyBudgetThb,
+        maxCpcThb,
+        adGroupsCreated,
+        keywordsCreated,
+        adsCreated,
+        geoZonesSynced,
+        warnings,
+      });
     }
 
     // -----------------------------------------------------------------------
