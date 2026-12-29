@@ -3468,7 +3468,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       let imagesAttached = 0;
       const rawImages = Array.isArray(body.selectedImages) ? body.selectedImages : [];
       const validImages = rawImages
-        .slice(0, 4)
+        .slice(0, 8)
         .filter(
           (img: any) =>
             img &&

@@ -8,6 +8,8 @@ export const ALLOWED_AD_CATEGORIES = [
   'Pizza Burgers',
 ] as const;
 
+export const MAX_AD_PHOTOS = 8;
+
 export type AllowedAdCategory = (typeof ALLOWED_AD_CATEGORIES)[number];
 export type DishPriceTier = 'entry' | 'mid' | 'premium';
 
@@ -180,12 +182,35 @@ const CAROUSEL_CATEGORY_ORDER: AllowedAdCategory[] = [
 ];
 
 function orderAlternatingCategories(items: CuratedAdPhoto[]): CuratedAdPhoto[] {
-  return [...items].sort((a, b) => {
-    const idxA = CAROUSEL_CATEGORY_ORDER.indexOf(a.category);
-    const idxB = CAROUSEL_CATEGORY_ORDER.indexOf(b.category);
-    if (idxA !== idxB) return idxA - idxB;
-    return a.priceThb - b.priceThb;
-  });
+  const buckets = new Map<AllowedAdCategory, CuratedAdPhoto[]>();
+  for (const cat of CAROUSEL_CATEGORY_ORDER) {
+    buckets.set(cat, []);
+  }
+  for (const item of items) {
+    const bucket = buckets.get(item.category);
+    if (bucket) bucket.push(item);
+    else buckets.set(item.category, [item]);
+  }
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => a.priceThb - b.priceThb);
+  }
+
+  const result: CuratedAdPhoto[] = [];
+  let added = true;
+  while (added) {
+    added = false;
+    for (const cat of CAROUSEL_CATEGORY_ORDER) {
+      const bucket = buckets.get(cat);
+      if (bucket && bucket.length > 0) {
+        const next = bucket.shift();
+        if (next) {
+          result.push(next);
+          added = true;
+        }
+      }
+    }
+  }
+  return result;
 }
 
 function pickCandidate(
@@ -273,6 +298,83 @@ export function selectBalancedFourDishes(
 }
 
 /**
+ * Selects 8 eligible dishes covering ALL 5 allowed categories with round-robin alternating order
+ * and a balanced price mix (entry + mid + premium).
+ */
+export function selectBalancedEightDishes(
+  dishes: CuratedAdPhoto[],
+  soldOutIds: string[] = [],
+  avoidIds: string[] = []
+): CuratedAdPhoto[] {
+  const eligible = filterEligibleAdDishes(dishes, soldOutIds);
+  const usedIds = new Set<string>();
+  const avoidSet = new Set(avoidIds);
+  const picked: CuratedAdPhoto[] = [];
+
+  const add = (item?: CuratedAdPhoto) => {
+    if (item && picked.length < MAX_AD_PHOTOS && !usedIds.has(item.id)) {
+      usedIds.add(item.id);
+      picked.push(item);
+    }
+  };
+
+  // Round 1: cover all 5 categories with balanced prices
+  add(pickCandidate(eligible, 'Italian Pizza', 'entry', usedIds, avoidSet));
+  add(pickCandidate(eligible, 'Pasta e Primi', 'premium', usedIds, avoidSet));
+  add(pickCandidate(eligible, 'Pizza Burgers', 'mid', usedIds, avoidSet));
+  add(pickCandidate(eligible, 'Salad e Sides', 'entry', usedIds, avoidSet));
+  add(pickCandidate(eligible, 'Focacce e Sandwich', 'entry', usedIds, avoidSet));
+
+  // Round 2: deepen variety across core categories with mid-range dishes
+  add(pickCandidate(eligible, 'Italian Pizza', 'mid', usedIds, avoidSet));
+  add(pickCandidate(eligible, 'Pasta e Primi', 'mid', usedIds, avoidSet));
+  add(pickCandidate(eligible, 'Focacce e Sandwich', 'mid', usedIds, avoidSet));
+
+  // Fallback fill up to MAX_AD_PHOTOS, preferring underrepresented categories first
+  if (picked.length < MAX_AD_PHOTOS) {
+    const catCounts = new Map<AllowedAdCategory, number>();
+    for (const cat of CAROUSEL_CATEGORY_ORDER) catCounts.set(cat, 0);
+    for (const p of picked) catCounts.set(p.category, (catCounts.get(p.category) || 0) + 1);
+
+    const remaining = [...eligible]
+      .filter((d) => !usedIds.has(d.id))
+      .sort((a, b) => {
+        const diffCount = (catCounts.get(a.category) || 0) - (catCounts.get(b.category) || 0);
+        if (diffCount !== 0) return diffCount;
+        const diffAvoid = (avoidSet.has(a.id) ? 1 : 0) - (avoidSet.has(b.id) ? 1 : 0);
+        if (diffAvoid !== 0) return diffAvoid;
+        return a.priceThb - b.priceThb;
+      });
+
+    for (const d of remaining) {
+      add(d);
+      if (picked.length >= MAX_AD_PHOTOS) break;
+    }
+  }
+
+  return orderAlternatingCategories(picked);
+}
+
+/**
+ * Rotates to a fresh alternating 8-dish + 5-category + balanced-price combo.
+ */
+export function rotateBalancedEightDishes(
+  dishes: CuratedAdPhoto[],
+  soldOutIds: string[] = [],
+  currentIds: string[] = []
+): CuratedAdPhoto[] {
+  return selectBalancedEightDishes(dishes, soldOutIds, currentIds);
+}
+
+/**
+ * Keeps the compact Google SERP price strip clean at 4 balanced representative dishes.
+ */
+export function pickRepresentativePriceStrip(selected: CuratedAdPhoto[]): CuratedAdPhoto[] {
+  if (selected.length <= 4) return orderAlternatingCategories(selected);
+  return selectBalancedFourDishes(selected);
+}
+
+/**
  * Rotates to a fresh alternating 4-category + balanced-price combo (different dishes from currentIds).
  */
 export function rotateBalancedFourDishes(
@@ -283,7 +385,10 @@ export function rotateBalancedFourDishes(
   return selectBalancedFourDishes(dishes, soldOutIds, currentIds);
 }
 
-export function evaluatePriceBalance(selected: CuratedAdPhoto[]): {
+export function evaluatePriceBalance(
+  selected: CuratedAdPhoto[],
+  targetCount: number = MAX_AD_PHOTOS
+): {
   isBalanced: boolean;
   entryCount: number;
   midCount: number;
@@ -305,28 +410,40 @@ export function evaluatePriceBalance(selected: CuratedAdPhoto[]): {
   }
 
   const distinctCategories = catSet.size;
-  const hasCategoryVariety = distinctCategories >= Math.min(4, selected.length);
+  const targetCats = targetCount >= 5 ? 5 : 4;
+  const hasCategoryVariety = distinctCategories >= Math.min(targetCats, selected.length);
 
   const isPriceOk =
-    selected.length === 4 &&
-    entryCount >= 1 &&
-    premiumCount <= 2 &&
-    ((entryCount >= 2 && midCount + premiumCount >= 2) ||
-      (entryCount >= 1 && midCount >= 2 && premiumCount >= 1));
+    targetCount === 8
+      ? selected.length === 8 &&
+        entryCount >= 2 &&
+        premiumCount <= 3 &&
+        midCount + premiumCount >= 3
+      : selected.length === 4 &&
+        entryCount >= 1 &&
+        premiumCount <= 2 &&
+        ((entryCount >= 2 && midCount + premiumCount >= 2) ||
+          (entryCount >= 1 && midCount >= 2 && premiumCount >= 1));
 
   const isBalanced = isPriceOk && hasCategoryVariety;
 
-  let message = 'Mix equilibrato (4 categorie alternate + prezzi bilanciati)';
-  if (selected.length !== 4) {
-    message = `Seleziona 4 piatti (${selected.length}/4) per completare il carosello`;
-  } else if (entryCount === 0) {
-    message = 'Troppi piatti costosi: aggiungi almeno 1-2 opzioni economiche (≤ 190 ฿)';
-  } else if (premiumCount >= 3) {
+  let message =
+    targetCount >= 5
+      ? 'Mix equilibrato (8 piatti su 5 categorie alternate + prezzi bilanciati)'
+      : 'Mix equilibrato (4 categorie alternate + prezzi bilanciati)';
+  if (selected.length !== targetCount) {
+    message = `Seleziona ${targetCount} piatti (${selected.length}/${targetCount}) per completare il carosello`;
+  } else if (entryCount === 0 || (targetCount === 8 && entryCount < 2)) {
+    message = `Troppi piatti costosi: aggiungi almeno ${targetCount === 8 ? '2' : '1-2'} opzioni economiche (≤ 190 ฿)`;
+  } else if ((targetCount === 8 && premiumCount > 3) || (targetCount === 4 && premiumCount >= 3)) {
     message = 'Troppi piatti premium: bilancia con opzioni economiche o medie';
   } else if (!isPriceOk) {
-    message = 'Mix prezzi sbilanciato: usa almeno 2 economici + 2 medi/premium (o 1+2+1)';
+    message =
+      targetCount === 8
+        ? 'Mix prezzi sbilanciato: usa almeno 2 economici + 3 medi/premium (max 3 premium)'
+        : 'Mix prezzi sbilanciato: usa almeno 2 economici + 2 medi/premium (o 1+2+1)';
   } else if (!hasCategoryVariety) {
-    message = 'Ripetizione di categoria: alterna 4 categorie diverse (Pizza, Pasta, Burger, Salad/Focaccia)';
+    message = `Ripetizione di categoria: copri tutte le ${targetCats} categorie diverse`;
   }
 
   return {
@@ -436,7 +553,8 @@ export function analyzeSearchTerms(searchTerms: SearchTermInput[]): {
  */
 export async function convertImageUrlToSquareJpegBase64(
   url: string,
-  size = 1024
+  size = 800,
+  quality = 0.85
 ): Promise<string | null> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -457,7 +575,7 @@ export async function convertImageUrlToSquareJpegBase64(
         const sx = Math.max(0, (natW - side) / 2);
         const sy = Math.max(0, (natH - side) / 2);
         ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
         const prefix = 'data:image/jpeg;base64,';
         resolve(dataUrl.startsWith(prefix) ? dataUrl.slice(prefix.length) : null);
       } catch {
