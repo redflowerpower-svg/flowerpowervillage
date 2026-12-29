@@ -229,6 +229,20 @@ export function addNegativeKeywordsToAds(payload: {
   });
 }
 
+export function addPositiveKeywordsToAds(payload: {
+  campaignResourceName: string;
+  keywords: Array<{ text: string; matchType?: 'EXACT' | 'PHRASE' }>;
+}) {
+  return authFetch<{
+    ok: true;
+    addedCount: number;
+    keywords: Array<{ text: string; matchType: 'EXACT' | 'PHRASE' }>;
+  }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-add-positive-keywords', ...payload }),
+  });
+}
+
 export function requestAiAnalystAdvice(context: Record<string, unknown>) {
   return authFetch<{ ok: true; generatedAt: string; report: AiAnalystReport }>('/api/marketing-api', {
     method: 'POST',

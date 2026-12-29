@@ -33,6 +33,7 @@ import { MarketingAnalystPanel } from '../components/MarketingAnalystPanel';
 import { MarketingGeoMap } from '../components/MarketingGeoMap';
 import {
   addNegativeKeywordsToAds,
+  addPositiveKeywordsToAds,
   createCleanGoogleAdsCampaign,
   deleteMarketingCampaign,
   discoverGoogleAccounts,
@@ -444,7 +445,38 @@ function MarketingDashboardInner({
       showToast(false, 'Carica prima la campagna nella scheda "Telecomando Ads" per bloccare il termine.');
       return;
     }
+    if (!window.confirm(`Bloccare "${term}" come parola chiave negativa su "${match.name}"?`)) {
+      return;
+    }
     await handleAddNegatives(match.resourceName, [term]);
+  };
+
+  const handlePromoteSearchTerm = async (term: string, campaignId: string) => {
+    const match = liveCampaigns.find((c) => c.id === campaignId) || liveCampaigns[0];
+    if (!match) {
+      showToast(false, 'Carica prima la campagna nella scheda "Telecomando Ads" per aggiungere la parola chiave.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Aggiungere "${term}" come parola chiave a frase ("${term}") su "${match.name}"?`
+      )
+    ) {
+      return;
+    }
+    setBusyAction('add-positives');
+    try {
+      const res = await addPositiveKeywordsToAds({
+        campaignResourceName: match.resourceName,
+        keywords: [{ text: term, matchType: 'PHRASE' }],
+      });
+      showToast(true, `Aggiunta ${res.addedCount} parola chiave a frase ("${term}").`);
+      await handleInspectLiveAds();
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore aggiunta parola chiave.');
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleRequestAiAdvice = async (): Promise<AiAnalystReport | null> => {
@@ -1015,6 +1047,7 @@ function MarketingDashboardInner({
               busyAction={busyAction}
               onRunDeepAnalytics={handleRunDeepAnalytics}
               onBlockSearchTerm={handleBlockSearchTerm}
+              onPromoteSearchTerm={handlePromoteSearchTerm}
               onRequestAiAdvice={handleRequestAiAdvice}
             />
 
@@ -1180,6 +1213,7 @@ function MarketingDashboardInner({
             liveAdGroups={liveAdGroups}
             liveCriteria={liveCriteria}
             localCampaigns={data.campaigns}
+            soldOutDishIds={data.soldOutDishIds || []}
             busyAction={busyAction}
             onInspectLive={handleInspectLiveAds}
             onCreateCleanCampaign={handleCreateCleanCampaign}

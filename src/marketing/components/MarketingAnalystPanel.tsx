@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Globe2,
   Loader2,
+  Plus,
   RefreshCw,
   ShieldAlert,
   Target,
@@ -22,6 +23,7 @@ import type {
   NationalityBreakdown,
   PizzaRevenueOverlay,
 } from '../types';
+import { analyzeSearchTerms } from '../data/cleanCampaignPreset';
 
 const AI_REPORT_STORAGE_KEY = 'fp_mkt_ai_analyst_v1';
 
@@ -45,6 +47,7 @@ interface MarketingAnalystPanelProps {
   busyAction: string | null;
   onRunDeepAnalytics: () => Promise<void>;
   onBlockSearchTerm: (term: string, campaignId: string) => Promise<void>;
+  onPromoteSearchTerm?: (term: string, campaignId: string) => Promise<void>;
   onRequestAiAdvice: () => Promise<AiAnalystReport | null>;
 }
 
@@ -58,6 +61,7 @@ export function MarketingAnalystPanel({
   busyAction,
   onRunDeepAnalytics,
   onBlockSearchTerm,
+  onPromoteSearchTerm,
   onRequestAiAdvice,
 }: MarketingAnalystPanelProps) {
   const [aiReport, setAiReport] = useState<AiAnalystReport | null>(() => {
@@ -476,6 +480,89 @@ export function MarketingAnalystPanel({
               </div>
             )}
 
+            {/* Deterministic Search Terms Suggestions (0 AI tokens) */}
+            {(() => {
+              const { promoteSuggestions, negativeSuggestions } = analyzeSearchTerms(
+                deepSnapshot.searchTerms
+              );
+              if (promoteSuggestions.length === 0 && negativeSuggestions.length === 0) {
+                return null;
+              }
+              return (
+                <div
+                  id="mkt-search-term-suggestions"
+                  className="grid grid-cols-1 md:grid-cols-2 gap-3"
+                >
+                  {promoteSuggestions.length > 0 && (
+                    <div className="bg-emerald-950/30 border border-emerald-700/40 rounded-xl p-3 space-y-2">
+                      <div className="text-xs font-black text-emerald-300">
+                        + Parole chiave promettenti da aggiungere ({promoteSuggestions.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {promoteSuggestions.slice(0, 8).map((s) => (
+                          <div
+                            key={`prom-${s.campaignId}-${s.term}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">
+                                &quot;{s.term}&quot;{' '}
+                                <span className="text-[10px] text-emerald-300">
+                                  ({s.lang.toUpperCase()})
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-stone-400">{s.reason}</div>
+                            </div>
+                            {onPromoteSearchTerm && (
+                              <button
+                                type="button"
+                                disabled={busyAction !== null}
+                                onClick={() => void onPromoteSearchTerm(s.term, s.campaignId)}
+                                className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-700/60 hover:bg-emerald-600/80 text-white px-2 py-1 rounded-lg flex-shrink-0"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Aggiungi</span>
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {negativeSuggestions.length > 0 && (
+                    <div className="bg-red-950/30 border border-red-700/40 rounded-xl p-3 space-y-2">
+                      <div className="text-xs font-black text-red-300">
+                        − Termini fuori tema da bloccare ({negativeSuggestions.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {negativeSuggestions.slice(0, 8).map((s) => (
+                          <div
+                            key={`neg-${s.campaignId}-${s.term}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">{s.term}</div>
+                              <div className="text-[10px] text-stone-400">{s.reason}</div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyAction !== null}
+                              onClick={() => void onBlockSearchTerm(s.term, s.campaignId)}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold bg-red-800/70 hover:bg-red-700/90 text-white px-2 py-1 rounded-lg flex-shrink-0"
+                            >
+                              <Ban className="w-3 h-3" />
+                              <span>Blocca</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Search Terms Table */}
             <div className="space-y-2">
               <h4 className="text-xs font-bold text-stone-300">Ricerche Reali degli Utenti</h4>
@@ -492,7 +579,7 @@ export function MarketingAnalystPanel({
                         <th className="py-2 pr-3 text-right">Vis.</th>
                         <th className="py-2 pr-3 text-right">Click</th>
                         <th className="py-2 pr-3 text-right">Spesa</th>
-                        <th className="py-2 text-right">Azione</th>
+                        <th className="py-2 text-right">Azioni</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-800/70">
@@ -503,15 +590,28 @@ export function MarketingAnalystPanel({
                           <td className="py-2 pr-3 text-right text-stone-200 font-bold">{st.clicks}</td>
                           <td className="py-2 pr-3 text-right text-amber-300">{formatThb(st.costThb)}</td>
                           <td className="py-2 text-right">
-                            <button
-                              type="button"
-                              disabled={busyAction !== null}
-                              onClick={() => void onBlockSearchTerm(st.term, st.campaignId)}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold bg-red-950/60 hover:bg-red-900/80 text-red-300 border border-red-700/50 px-2 py-1 rounded-lg"
-                            >
-                              <Ban className="w-3 h-3" />
-                              <span>Blocca</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              {onPromoteSearchTerm && (
+                                <button
+                                  type="button"
+                                  disabled={busyAction !== null}
+                                  onClick={() => void onPromoteSearchTerm(st.term, st.campaignId)}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 px-2 py-1 rounded-lg"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Aggiungi</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busyAction !== null}
+                                onClick={() => void onBlockSearchTerm(st.term, st.campaignId)}
+                                className="inline-flex items-center gap-1 text-[10px] font-bold bg-red-950/60 hover:bg-red-900/80 text-red-300 border border-red-700/50 px-2 py-1 rounded-lg"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Blocca</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}

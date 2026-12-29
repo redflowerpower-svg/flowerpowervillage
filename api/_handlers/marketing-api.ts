@@ -64,20 +64,34 @@ const STARTER_RANONG_NEGATIVES = [
   "how to make",
   "free",
   "gratis",
+  "โรงแรม",
+  "รีสอร์ท",
+  "เกาะพยาม",
+  "เรือเฟอร์รี่",
+  "ตั๋วเรือ",
+  "สมัครงาน",
+  "หางาน",
+  "สูตร",
+  "วิธีทำ",
+  "แจกฟรี",
 ];
 
 const CLEAN_CAMPAIGN_AD_GROUPS = {
   en: {
     name: "Ranong Pizza & Italian (EN)",
     keywords: [
-      "pizza ranong",
-      "italian restaurant ranong",
-      "best pizza ranong",
-      "pizza delivery ranong",
-      "pasta ranong",
-      "italian food ranong",
-      "pizza near hot springs ranong",
-      "flower power pizza ranong",
+      { text: "pizza ranong", matchType: "EXACT" as const },
+      { text: "italian restaurant ranong", matchType: "EXACT" as const },
+      { text: "pizza delivery ranong", matchType: "EXACT" as const },
+      { text: "flower power pizza ranong", matchType: "EXACT" as const },
+      { text: "best pizza ranong", matchType: "PHRASE" as const },
+      { text: "italian food ranong", matchType: "PHRASE" as const },
+      { text: "pasta ranong", matchType: "PHRASE" as const },
+      { text: "pizza near me", matchType: "PHRASE" as const },
+      { text: "italian restaurant near me", matchType: "PHRASE" as const },
+      { text: "pizza near hot springs ranong", matchType: "PHRASE" as const },
+      { text: "food delivery ranong", matchType: "PHRASE" as const },
+      { text: "italian pizza ranong", matchType: "PHRASE" as const },
     ],
     path1: "Ranong",
     path2: "Pizza",
@@ -101,12 +115,16 @@ const CLEAN_CAMPAIGN_AD_GROUPS = {
   th: {
     name: "พิซซ่าระนอง & อิตาเลียน (TH)",
     keywords: [
-      "พิซซ่าระนอง",
-      "ร้านอาหารอิตาเลียน ระนอง",
-      "สั่งพิซซ่า ระนอง",
-      "พาสต้า ระนอง",
-      "พิซซ่า ใกล้ฉัน",
-      "ฟลาวเวอร์ พาวเวอร์ พิซซ่า",
+      { text: "พิซซ่าระนอง", matchType: "EXACT" as const },
+      { text: "ร้านอาหารอิตาเลียน ระนอง", matchType: "EXACT" as const },
+      { text: "สั่งพิซซ่า ระนอง", matchType: "EXACT" as const },
+      { text: "ฟลาวเวอร์ พาวเวอร์ พิซซ่า", matchType: "EXACT" as const },
+      { text: "พิซซ่า ใกล้ฉัน", matchType: "PHRASE" as const },
+      { text: "ร้านพิซซ่า ระนอง", matchType: "PHRASE" as const },
+      { text: "พาสต้า ระนอง", matchType: "PHRASE" as const },
+      { text: "อาหารอิตาเลียน ระนอง", matchType: "PHRASE" as const },
+      { text: "พิซซ่า เดลิเวอรี่ ระนอง", matchType: "PHRASE" as const },
+      { text: "พิซซ่า ใกล้บ่อน้ำพุร้อน", matchType: "PHRASE" as const },
     ],
     path1: "Ranong",
     path2: "Menu",
@@ -1951,6 +1969,31 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       const marketShare = computeMarketShareSummary(metrics);
       const healthVerdict = computeHealthVerdict(summary, paidCostThb > 0, marketShare);
 
+      // Read-only lookup of currently sold-out dishes (Kitchen Monitor overrides)
+      const soldOutDishIds: string[] = [];
+      try {
+        const { data: ovBlob } = await supabase.storage
+          .from("site-images")
+          .download("pizza_menu_overrides.json");
+        if (ovBlob) {
+          const ovText = await ovBlob.text();
+          const ovJson = JSON.parse(ovText);
+          const scanNode = (obj: unknown) => {
+            if (!obj || typeof obj !== "object") return;
+            for (const [k, v] of Object.entries(obj as Record<string, any>)) {
+              if (v && typeof v === "object") {
+                if (v.is_available === false || v.available === false || v.soldOut === true) {
+                  soldOutDishIds.push(String(k));
+                }
+              }
+            }
+          };
+          scanNode(ovJson?.items || ovJson?.dishes || ovJson);
+        }
+      } catch {
+        // Fail-safe: never block dashboard if overrides file is unavailable
+      }
+
       return res.status(200).json({
         ok: true,
         range: { from, to },
@@ -1966,6 +2009,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         marketShare,
         healthVerdict,
         deepSnapshot,
+        soldOutDishIds: Array.from(new Set(soldOutDishIds)),
         geoZones: config.geoZones || DEFAULT_GEO_ZONES,
         connection: buildMaskedConnectionState(config, tokenBundle.token, tokenBundle.source),
       });
@@ -3236,8 +3280,27 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         }
       }
 
-      const daysOfWeek = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
-      const schedOps = daysOfWeek.map((dayOfWeek) => ({
+      // Read weekly closed days (0=SUN..6=SAT) in read-only fail-safe mode
+      let closedDays: number[] = [];
+      try {
+        const { data: statusBlob } = await supabase.storage
+          .from("site-images")
+          .download("pizza_service_status.json");
+        if (statusBlob) {
+          const parsed = JSON.parse(await statusBlob.text());
+          const rawClosed = parsed?.openingHours?.closedDays;
+          if (Array.isArray(rawClosed)) {
+            closedDays = rawClosed.map((n: unknown) => Number(n)).filter((n: number) => n >= 0 && n <= 6);
+          }
+        }
+      } catch {
+        closedDays = [];
+      }
+
+      const indexToDay = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
+      const activeDays = indexToDay.filter((_, idx) => !closedDays.includes(idx));
+      // 30m before 11:00 open -> 30m before 21:30 close (10:30 - 21:00, continuous service)
+      const schedOps = activeDays.map((dayOfWeek) => ({
         create: {
           campaign: campaignResourceName,
           adSchedule: {
@@ -3245,7 +3308,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
             startHour: 10,
             startMinute: "THIRTY",
             endHour: 21,
-            endMinute: "THIRTY",
+            endMinute: "ZERO",
           },
         },
       }));
@@ -3257,7 +3320,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         true
       );
       if (!schedRes.ok) {
-        warnings.push(`Orari 10:30-21:30 non applicati: ${schedRes.data?.error?.message || `HTTP ${schedRes.status}`}`);
+        warnings.push(`Orari 10:30-21:00 non applicati: ${schedRes.data?.error?.message || `HTTP ${schedRes.status}`}`);
       }
 
       const langOps = ["languageConstants/1000", "languageConstants/1044"].map((languageConstant) => ({
@@ -3344,13 +3407,13 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         ].filter((g) => Boolean(g.rn));
         adGroupsCreated = groupDefs.length;
 
-        // Step E: Add PHRASE keywords for both EN and TH groups
+        // Step E: Add EXACT & PHRASE keywords (ZERO broad match) for EN and TH groups
         const kwOps = groupDefs.flatMap((g) =>
-          g.def.keywords.map((text) => ({
+          g.def.keywords.map((kw) => ({
             create: {
               adGroup: g.rn,
               status: "ENABLED",
-              keyword: { text, matchType: "PHRASE" },
+              keyword: { text: kw.text, matchType: kw.matchType },
             },
           }))
         );
@@ -3633,6 +3696,92 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         });
       }
       return res.status(200).json({ ok: true, addedCount: keywords.length, keywords });
+    }
+
+    // -----------------------------------------------------------------------
+    // 16b. POST action=ads-add-positive-keywords (EXACT/PHRASE only, zero BROAD)
+    // -----------------------------------------------------------------------
+    if (action === "ads-add-positive-keywords" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const campaignResourceName = String(body.campaignResourceName || "").trim();
+      const rawKeywords = Array.isArray(body.keywords) ? body.keywords : [];
+      const cleaned = rawKeywords
+        .map((k: any) => ({
+          text: String(typeof k === "string" ? k : k?.text || "").trim(),
+          matchType: k?.matchType === "EXACT" ? "EXACT" : "PHRASE",
+        }))
+        .filter((k: { text: string }) => Boolean(k.text))
+        .slice(0, 30);
+
+      if (!customerDigits || !campaignResourceName || cleaned.length === 0) {
+        return res.status(400).json({
+          ok: false,
+          error: "Seleziona una campagna e inserisci almeno una parola chiave valida.",
+        });
+      }
+
+      for (const kw of cleaned) {
+        const forbiddenErr = validatePizzaBrandCopy(kw.text, "La parola chiave");
+        if (forbiddenErr) return res.status(400).json({ ok: false, error: forbiddenErr });
+      }
+
+      const campaignIdMatch = campaignResourceName.match(/campaigns\/(\d+)/);
+      const campaignId = campaignIdMatch ? campaignIdMatch[1] : "";
+      if (!campaignId) {
+        return res.status(400).json({ ok: false, error: "ID campagna non valido." });
+      }
+
+      const { accessToken } = await getValidAccessToken(supabase, config);
+      const agRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/googleAds:search`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            query: `SELECT ad_group.resource_name, ad_group.name FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED'`,
+          }),
+        },
+        accessToken,
+        config,
+        true
+      );
+      const groups = (Array.isArray(agRes.data?.results) ? agRes.data.results : []).map((r: any) => ({
+        rn: String(r?.adGroup?.resourceName || ""),
+        name: String(r?.adGroup?.name || ""),
+      })).filter((g: { rn: string }) => Boolean(g.rn));
+
+      if (groups.length === 0) {
+        return res.status(404).json({ ok: false, error: "Nessun gruppo annunci trovato sulla campagna." });
+      }
+
+      const thGroup = groups.find((g: { name: string }) => /[\u0E00-\u0E7F]|\(TH\)/i.test(g.name)) || groups[0];
+      const enGroup = groups.find((g: { name: string }) => /\(EN\)/i.test(g.name)) || groups[0];
+
+      const operations = cleaned.map((kw: { text: string; matchType: string }) => {
+        const isThai = /[\u0E00-\u0E7F]/.test(kw.text);
+        return {
+          create: {
+            adGroup: isThai ? thGroup.rn : enGroup.rn,
+            status: "ENABLED",
+            keyword: { text: kw.text, matchType: kw.matchType },
+          },
+        };
+      });
+
+      const resMut = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/adGroupCriteria:mutate`,
+        { method: "POST", body: JSON.stringify({ operations }) },
+        accessToken,
+        config,
+        true
+      );
+      if (!resMut.ok) {
+        return res.status(resMut.status).json({
+          ok: false,
+          error: resMut.data?.error?.message || `Errore aggiunta parole chiave (HTTP ${resMut.status})`,
+        });
+      }
+      return res.status(200).json({ ok: true, addedCount: cleaned.length, keywords: cleaned });
     }
 
     // -----------------------------------------------------------------------

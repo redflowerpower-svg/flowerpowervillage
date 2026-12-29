@@ -289,6 +289,7 @@ export interface MarketingDashboardPayload {
   marketShare?: MarketShareSummary;
   healthVerdict?: HealthVerdict;
   deepSnapshot?: AdsDeepSnapshot | null;
+  soldOutDishIds?: string[];
   geoZones?: GeoZonePin[];
   connection: MarketingConnectionState;
 }
