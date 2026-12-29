@@ -527,6 +527,41 @@ async function fetchGoogleAdsWithVersionFallback(
   return lastResult;
 }
 
+function formatGoogleAdsError(data: any, fallback: string): string {
+  const details = Array.isArray(data?.error?.details) ? data.error.details : [];
+  const unpacked: string[] = [];
+
+  for (const detail of details) {
+    const innerErrors = Array.isArray(detail?.errors) ? detail.errors : [];
+    for (const err of innerErrors) {
+      if (unpacked.length >= 3) break;
+      const codeObj = err?.errorCode && typeof err.errorCode === "object" ? err.errorCode : {};
+      const codeStr = Object.entries(codeObj)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(",");
+      const pathEls = Array.isArray(err?.location?.fieldPathElements)
+        ? err.location.fieldPathElements
+            .map((el: any) =>
+              el?.index !== undefined ? `${el.fieldName}[${el.index}]` : String(el?.fieldName || "")
+            )
+            .filter(Boolean)
+            .join(".")
+        : "";
+      const triggerVal = err?.trigger?.stringValue ?? err?.trigger?.int64Value ?? "";
+      const msg = String(err?.message || "").trim();
+      const parts: string[] = [];
+      if (codeStr) parts.push(codeStr);
+      if (msg) parts.push(msg);
+      if (pathEls) parts.push(`(campo: ${pathEls})`);
+      if (triggerVal !== "") parts.push(`[val: ${triggerVal}]`);
+      if (parts.length > 0) unpacked.push(parts.join(" "));
+    }
+  }
+
+  if (unpacked.length > 0) return unpacked.join(" | ");
+  return String(data?.error?.message || fallback);
+}
+
 async function getValidAccessToken(
   supabase: SupabaseClient,
   config: MarketingGoogleConfig
@@ -2973,7 +3008,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (!rmRes.ok) {
           return res.status(rmRes.status).json({
             ok: false,
-            error: rmRes.data?.error?.message || `Errore rimozione campagna Google Ads (HTTP ${rmRes.status})`,
+            error: formatGoogleAdsError(rmRes.data, `Errore rimozione campagna Google Ads (HTTP ${rmRes.status})`),
           });
         }
         return res.status(200).json({ ok: true, applied: ["remove"] });
@@ -3035,7 +3070,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (!cRes.ok) {
           return res.status(cRes.status).json({
             ok: false,
-            error: cRes.data?.error?.message || `Errore modifica campagna Google Ads (HTTP ${cRes.status})`,
+            error: formatGoogleAdsError(cRes.data, `Errore modifica campagna Google Ads (HTTP ${cRes.status})`),
           });
         }
         applied.push(...updateMask);
@@ -3067,7 +3102,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (!bRes.ok) {
           return res.status(bRes.status).json({
             ok: false,
-            error: bRes.data?.error?.message || `Errore modifica budget giornaliero (HTTP ${bRes.status})`,
+            error: formatGoogleAdsError(bRes.data, `Errore modifica budget giornaliero (HTTP ${bRes.status})`),
           });
         }
         applied.push("budget.amount_micros");
@@ -3095,7 +3130,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (!agListRes.ok) {
           return res.status(agListRes.status).json({
             ok: false,
-            error: agListRes.data?.error?.message || `Errore lettura gruppi annunci (HTTP ${agListRes.status})`,
+            error: formatGoogleAdsError(agListRes.data, `Errore lettura gruppi annunci (HTTP ${agListRes.status})`),
           });
         }
         const cpcBidMicros = String(Math.round(Math.max(1, Number(body.maxCpcThb)) * 1_000_000));
@@ -3119,7 +3154,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (!agMutRes.ok) {
           return res.status(agMutRes.status).json({
             ok: false,
-            error: agMutRes.data?.error?.message || `Errore aggiornamento Max CPC (HTTP ${agMutRes.status})`,
+            error: formatGoogleAdsError(agMutRes.data, `Errore aggiornamento Max CPC (HTTP ${agMutRes.status})`),
           });
         }
         applied.push("ad_group.cpc_bid_micros");
@@ -3199,7 +3234,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       if (!budgetRes.ok) {
         return res.status(budgetRes.status).json({
           ok: false,
-          error: budgetRes.data?.error?.message || `Errore creazione budget Google Ads (HTTP ${budgetRes.status})`,
+          error: `[Budget] ${formatGoogleAdsError(budgetRes.data, `Errore creazione budget Google Ads (HTTP ${budgetRes.status})`)}`,
         });
       }
       const budgetResourceName = String(budgetRes.data?.results?.[0]?.resourceName || "");
@@ -3242,7 +3277,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       if (!campRes.ok) {
         return res.status(campRes.status).json({
           ok: false,
-          error: campRes.data?.error?.message || `Errore creazione campagna Google Ads (HTTP ${campRes.status})`,
+          error: `[Campagna] ${formatGoogleAdsError(campRes.data, `Errore creazione campagna Google Ads (HTTP ${campRes.status})`)}`,
         });
       }
       const campaignResourceName = String(campRes.data?.results?.[0]?.resourceName || "");
@@ -3276,7 +3311,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         if (proxRes.ok) {
           geoZonesSynced = enabledZones.length;
         } else {
-          warnings.push(`Zone GPS non applicate: ${proxRes.data?.error?.message || `HTTP ${proxRes.status}`}`);
+          warnings.push(`Zone GPS non applicate: ${formatGoogleAdsError(proxRes.data, `HTTP ${proxRes.status}`)}`);
         }
       }
 
@@ -3320,7 +3355,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         true
       );
       if (!schedRes.ok) {
-        warnings.push(`Orari 10:30-21:00 non applicati: ${schedRes.data?.error?.message || `HTTP ${schedRes.status}`}`);
+        warnings.push(`Orari 10:30-21:00 non applicati: ${formatGoogleAdsError(schedRes.data, `HTTP ${schedRes.status}`)}`);
       }
 
       const langOps = ["languageConstants/1000", "languageConstants/1044"].map((languageConstant) => ({
@@ -3337,7 +3372,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         true
       );
       if (!langRes.ok) {
-        warnings.push(`Lingue EN/TH non applicate: ${langRes.data?.error?.message || `HTTP ${langRes.status}`}`);
+        warnings.push(`Lingue EN/TH non applicate: ${formatGoogleAdsError(langRes.data, `HTTP ${langRes.status}`)}`);
       }
 
       const negOps = STARTER_RANONG_NEGATIVES.map((text) => ({
@@ -3355,7 +3390,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         true
       );
       if (!negRes.ok) {
-        warnings.push(`Negative anti-spreco non applicate: ${negRes.data?.error?.message || `HTTP ${negRes.status}`}`);
+        warnings.push(`Negative anti-spreco non applicate: ${formatGoogleAdsError(negRes.data, `HTTP ${negRes.status}`)}`);
       }
 
       // Step D: Create EN and TH ad groups
@@ -3397,7 +3432,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       let adsCreated = 0;
 
       if (!agRes.ok) {
-        warnings.push(`Gruppi annunci EN/TH non creati: ${agRes.data?.error?.message || `HTTP ${agRes.status}`}`);
+        warnings.push(`Gruppi annunci EN/TH non creati: ${formatGoogleAdsError(agRes.data, `HTTP ${agRes.status}`)}`);
       } else {
         const enGroupRn = String(agRes.data?.results?.[0]?.resourceName || "");
         const thGroupRn = String(agRes.data?.results?.[1]?.resourceName || "");
@@ -3428,7 +3463,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           if (kwRes.ok) {
             keywordsCreated = kwOps.length;
           } else {
-            warnings.push(`Parole chiave EN/TH non aggiunte: ${kwRes.data?.error?.message || `HTTP ${kwRes.status}`}`);
+            warnings.push(`Parole chiave EN/TH non aggiunte: ${formatGoogleAdsError(kwRes.data, `HTTP ${kwRes.status}`)}`);
           }
         }
 
@@ -3459,7 +3494,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           if (adsRes.ok) {
             adsCreated = adOps.length;
           } else {
-            warnings.push(`Annunci RSA EN/TH non creati: ${adsRes.data?.error?.message || `HTTP ${adsRes.status}`}`);
+            warnings.push(`Annunci RSA EN/TH non creati: ${formatGoogleAdsError(adsRes.data, `HTTP ${adsRes.status}`)}`);
           }
         }
       }
@@ -3494,7 +3529,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         );
         if (!assetRes.ok) {
           warnings.push(
-            `Foto annuncio non caricate: ${assetRes.data?.error?.message || `HTTP ${assetRes.status}`}`
+            `Foto annuncio non caricate: ${formatGoogleAdsError(assetRes.data, `HTTP ${assetRes.status}`)}`
           );
         } else {
           const assetRns = (Array.isArray(assetRes.data?.results) ? assetRes.data.results : [])
@@ -3519,7 +3554,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
               imagesAttached = assetRns.length;
             } else {
               warnings.push(
-                `Foto caricate ma non collegate alla campagna: ${linkRes.data?.error?.message || `HTTP ${linkRes.status}`}`
+                `Foto caricate ma non collegate alla campagna: ${formatGoogleAdsError(linkRes.data, `HTTP ${linkRes.status}`)}`
               );
             }
           }
