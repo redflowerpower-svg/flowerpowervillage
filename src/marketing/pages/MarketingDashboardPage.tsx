@@ -18,6 +18,7 @@ import {
   Phone,
   RefreshCw,
   Save,
+  Send,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
@@ -44,6 +45,7 @@ import {
   requestGoogleOAuthUrl,
   saveMarketingConfig,
   seedStarterRanongCampaigns,
+  sendMarketingTelegramTest,
   syncGeoZones,
   syncGoogleAdsMetrics,
   syncGoogleBusinessMetrics,
@@ -317,6 +319,21 @@ function MarketingDashboardInner({
       await loadDashboard(dateFrom, dateTo);
     } catch (err: any) {
       showToast(false, err?.message || 'Errore sincronizzazione Google Ads.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setBusyAction('tg-test');
+    try {
+      const res = await sendMarketingTelegramTest();
+      showToast(
+        true,
+        `Messaggio di test inviato su Telegram (FPP Dashboard → topic Google Ads #${res.threadId}).`
+      );
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore invio messaggio di test su Telegram.');
     } finally {
       setBusyAction(null);
     }
@@ -830,6 +847,22 @@ function MarketingDashboardInner({
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
                 <span>Sync Ads</span>
+              </button>
+
+              <button
+                id="mkt-btn-telegram-test-header"
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleTestTelegram()}
+                className="inline-flex items-center gap-1.5 text-xs font-bold bg-indigo-950/60 hover:bg-indigo-900/70 text-indigo-200 border border-indigo-700/50 px-3 py-1.5 rounded-xl disabled:opacity-50 transition-colors"
+                title="Invia messaggio di prova nel topic Google Ads (#457) su Telegram"
+              >
+                {busyAction === 'tg-test' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Test Telegram</span>
               </button>
             </div>
           </div>
@@ -1482,6 +1515,20 @@ function MarketingDashboardInner({
                       <RefreshCw className="w-4 h-4" />
                     )}
                     <span>Scansiona Sedi Maps &amp; Account Ads</span>
+                  </button>
+                  <button
+                    id="mkt-btn-telegram-test"
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleTestTelegram()}
+                    className="inline-flex items-center gap-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-xl disabled:opacity-50"
+                  >
+                    {busyAction === 'tg-test' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>Invia test su Telegram (Google Ads)</span>
                   </button>
                 </div>
               </div>

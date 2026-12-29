@@ -233,3 +233,15 @@ export function requestAiAnalystAdvice(context: Record<string, unknown>) {
     body: JSON.stringify({ action: 'ai-analyst-advice', context }),
   });
 }
+
+export function sendMarketingTelegramTest() {
+  return authFetch<{
+    ok: true;
+    chatId: string;
+    threadId: number;
+    messageId?: number;
+  }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'telegram-test' }),
+  });
+}

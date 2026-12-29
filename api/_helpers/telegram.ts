@@ -116,8 +116,9 @@ export async function updateTelegramCredentials(
 }
 
 export const PIZZA_TOPICS = {
-  RESTAURANT: 3, // Topic: 'Order restaurant' (Dining Tablet & QR Tavoli)
-  WEBSITE: 5     // Topic: 'order website' (Delivery & Asporto Sito Web)
+  RESTAURANT: 3,  // Topic: 'Order restaurant' (Dining Tablet & QR Tavoli)
+  WEBSITE: 5,     // Topic: 'order website' (Delivery & Asporto Sito Web)
+  GOOGLE_ADS: 457 // Topic: 'Google Ads' (supergruppo -1005704695279, topic 457)
 } as const;
 
 export type PizzaTopicKey = keyof typeof PIZZA_TOPICS;

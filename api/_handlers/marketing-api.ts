@@ -127,6 +127,10 @@ const CLEAN_CAMPAIGN_AD_GROUPS = {
   },
 };
 
+const FPP_DASHBOARD_CHAT_ID = "-1005704695279";
+const FPP_GOOGLE_ADS_TOPIC_ID = 457;
+const MARKETING_DASHBOARD_URL = "https://www.flowerpowerpizza.com/marketing";
+
 const DEFAULT_GCP_PROJECT_ID = "flower-power-social-studio";
 const DEFAULT_MCC_ID = "702-239-9693";
 const DEFAULT_GOOGLE_ADS_VERSION = "v26";
@@ -1209,6 +1213,516 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         302,
         `/marketing?tab=settings&oauth=error&message=${encodeURIComponent(err?.message || "Errore interno OAuth")}`
       );
+    }
+  }
+
+async function loadPizzaTelegramBotToken(supabase: SupabaseClient): Promise<string | null> {
+  // Prioritize @FP_AccountingBot (already active in supergroup -1005704695279)
+  const dedicatedEnvToken = (
+    process.env.MARKETING_TG_BOT_TOKEN ||
+    process.env.ACCOUNTING_TG_BOT_TOKEN ||
+    ""
+  ).trim();
+  if (dedicatedEnvToken) return dedicatedEnvToken;
+
+  try {
+    const { data: pizzaRow } = await supabase
+      .from("telegram_config")
+      .select("bot_token")
+      .eq("id", "pizza")
+      .maybeSingle();
+    if (pizzaRow?.bot_token) return String(pizzaRow.bot_token).trim();
+
+    const { data: legacyRow } = await supabase
+      .from("telegram_config")
+      .select("bot_token")
+      .eq("id", "default")
+      .maybeSingle();
+    if (legacyRow?.bot_token) return String(legacyRow.bot_token).trim();
+  } catch {
+    // Fallback to env below
+  }
+  return (process.env.TELEGRAM_BOT_TOKEN || "").trim() || null;
+}
+
+async function sendMarketingTelegramAlert(
+  supabase: SupabaseClient,
+  htmlText: string
+): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  const botToken = await loadPizzaTelegramBotToken(supabase);
+  if (!botToken) {
+    return { ok: false, error: "Token bot Telegram non trovato (ACCOUNTING_TG_BOT_TOKEN / MARKETING_TG_BOT_TOKEN / TELEGRAM_BOT_TOKEN)." };
+  }
+  const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: FPP_DASHBOARD_CHAT_ID,
+      message_thread_id: FPP_GOOGLE_ADS_TOPIC_ID,
+      text: htmlText,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    }),
+  });
+  const data = await tgRes.json().catch(() => ({}));
+  if (!tgRes.ok || data?.ok === false) {
+    return {
+      ok: false,
+      error: data?.description || `Errore Telegram API (HTTP ${tgRes.status})`,
+    };
+  }
+  return { ok: true, messageId: data?.result?.message_id };
+}
+
+function fmtThb(val: number): string {
+  return `${(Math.round(val * 100) / 100).toLocaleString("it-IT", {
+    minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })} ฿`;
+}
+
+function bangkokDayOfWeek(): number {
+  const ms = Date.now() + 7 * 60 * 60 * 1000;
+  return new Date(ms).getUTCDay(); // 0=Dom, 1=Lun
+}
+
+async function syncGbpMetricsRange(
+  supabase: SupabaseClient,
+  config: MarketingGoogleConfig,
+  from: string,
+  to: string
+): Promise<number> {
+  if (!config.gbpLocationName) return 0;
+  const startParts = parseDateParts(from);
+  const endParts = parseDateParts(to);
+  const { accessToken } = await getValidAccessToken(supabase, config);
+  const qs = new URLSearchParams();
+  for (const metric of GBP_DAILY_METRICS) {
+    qs.append("dailyMetrics", metric);
+  }
+  qs.set("dailyRange.start_date.year", String(startParts.year));
+  qs.set("dailyRange.start_date.month", String(startParts.month));
+  qs.set("dailyRange.start_date.day", String(startParts.day));
+  qs.set("dailyRange.end_date.year", String(endParts.year));
+  qs.set("dailyRange.end_date.month", String(endParts.month));
+  qs.set("dailyRange.end_date.day", String(endParts.day));
+
+  const perfUrl = `https://businessprofileperformance.googleapis.com/v1/${config.gbpLocationName}:fetchMultiDailyMetricsTimeSeries?${qs.toString()}`;
+  const perfRes = await fetch(perfUrl, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+  });
+  const perfData = await perfRes.json().catch(() => ({}));
+  if (!perfRes.ok) {
+    throw new Error(
+      perfData?.error?.message || `Errore sync GBP Performance (HTTP ${perfRes.status})`
+    );
+  }
+
+  const byDate = new Map<
+    string,
+    { impressions: number; websiteClicks: number; callClicks: number; directionRequests: number; raw: Record<string, number> }
+  >();
+  const seriesGroups = Array.isArray(perfData?.multiDailyMetricTimeSeries)
+    ? perfData.multiDailyMetricTimeSeries
+    : [];
+  for (const group of seriesGroups) {
+    const innerSeries = Array.isArray(group?.dailyMetricTimeSeries) ? group.dailyMetricTimeSeries : [];
+    for (const metricSeries of innerSeries) {
+      const metricName = String(metricSeries?.dailyMetric || "");
+      const datedValues = Array.isArray(metricSeries?.timeSeries?.datedValues)
+        ? metricSeries.timeSeries.datedValues
+        : [];
+      for (const dv of datedValues) {
+        const y = Number(dv?.date?.year || 0);
+        const m = Number(dv?.date?.month || 0);
+        const d = Number(dv?.date?.day || 0);
+        if (!y || !m || !d) continue;
+        const dateIso = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const val = Number(dv?.value || 0);
+        const cur = byDate.get(dateIso) || {
+          impressions: 0,
+          websiteClicks: 0,
+          callClicks: 0,
+          directionRequests: 0,
+          raw: {},
+        };
+        cur.raw[metricName] = val;
+        if (metricName.startsWith("BUSINESS_IMPRESSIONS_")) cur.impressions += val;
+        else if (metricName === "WEBSITE_CLICKS") cur.websiteClicks += val;
+        else if (metricName === "CALL_CLICKS") cur.callClicks += val;
+        else if (metricName === "BUSINESS_DIRECTION_REQUESTS") cur.directionRequests += val;
+        byDate.set(dateIso, cur);
+      }
+    }
+  }
+
+  const rows = Array.from(byDate.entries()).map(([metricDate, v]) => ({
+    metric_date: metricDate,
+    brand: "pizza",
+    source: "google_business",
+    external_campaign_id: config.gbpLocationName,
+    campaign_name: config.gbpLocationTitle || "Google Maps Profile",
+    impressions: v.impressions,
+    clicks: v.websiteClicks,
+    cost_thb: 0,
+    conversions: 0,
+    direction_requests: v.directionRequests,
+    call_clicks: v.callClicks,
+    website_clicks: v.websiteClicks,
+    raw_payload: v.raw,
+    synced_at: new Date().toISOString(),
+  }));
+
+  if (rows.length > 0) {
+    const { error: upsertErr } = await supabase
+      .from("marketing_metrics_daily")
+      .upsert(rows, { onConflict: "metric_date,source,external_campaign_id" });
+    if (upsertErr) throw upsertErr;
+  }
+  return rows.length;
+}
+
+async function syncGoogleAdsMetricsRange(
+  supabase: SupabaseClient,
+  config: MarketingGoogleConfig,
+  from: string,
+  to: string
+): Promise<{ apiVersion: string; syncedRows: number; syncedCampaigns: number; activeDailyBudgetThb: number }> {
+  const customerDigits = digitsOnly(config.customerId);
+  const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+  if (!customerDigits || customerDigits === mccDigits) {
+    return { apiVersion: config.googleAdsApiVersion || DEFAULT_GOOGLE_ADS_VERSION, syncedRows: 0, syncedCampaigns: 0, activeDailyBudgetThb: 66 };
+  }
+
+  const { accessToken } = await getValidAccessToken(supabase, config);
+  const query = `
+    SELECT
+      campaign.id,
+      campaign.name,
+      campaign.status,
+      campaign_budget.amount_micros,
+      segments.date,
+      metrics.impressions,
+      metrics.clicks,
+      metrics.cost_micros,
+      metrics.conversions,
+      metrics.search_impression_share,
+      metrics.search_top_impression_share,
+      metrics.search_budget_lost_impression_share,
+      metrics.search_rank_lost_impression_share
+    FROM campaign
+    WHERE segments.date BETWEEN '${from}' AND '${to}'
+  `;
+
+  const adsRes = await fetchGoogleAdsWithVersionFallback(
+    `customers/${customerDigits}/googleAds:search`,
+    { method: "POST", body: JSON.stringify({ query }) },
+    accessToken,
+    config,
+    true
+  );
+  if (!adsRes.ok) {
+    throw new Error(
+      adsRes.data?.error?.message || `Errore sync Google Ads (${adsRes.version}, HTTP ${adsRes.status})`
+    );
+  }
+
+  const results = Array.isArray(adsRes.data?.results) ? adsRes.data.results : [];
+  const metricRows: any[] = [];
+  const campaignMap = new Map<string, any>();
+  let activeDailyBudgetThb = 0;
+
+  for (const item of results) {
+    const camp = item?.campaign || {};
+    const seg = item?.segments || {};
+    const m = item?.metrics || {};
+    const extId = String(camp.id || "");
+    const metricDate = String(seg.date || "");
+    if (!extId || !metricDate) continue;
+
+    const campName = String(camp.name || `Campaign ${extId}`);
+    const rawStatus = String(camp.status || "PAUSED").toUpperCase();
+    const status =
+      rawStatus === "ENABLED" ? "active" : rawStatus === "REMOVED" ? "ended" : "paused";
+    const rowBudget = Math.round((Number(item?.campaignBudget?.amountMicros || 0) / 1_000_000) * 100) / 100;
+    if (rawStatus === "ENABLED" && rowBudget > 0) activeDailyBudgetThb = Math.max(activeDailyBudgetThb, rowBudget);
+    else if (activeDailyBudgetThb === 0 && rowBudget > 0) activeDailyBudgetThb = rowBudget;
+
+    metricRows.push({
+      metric_date: metricDate,
+      brand: "pizza",
+      source: "google_ads",
+      external_campaign_id: extId,
+      campaign_name: campName,
+      impressions: Number(m.impressions || 0),
+      clicks: Number(m.clicks || 0),
+      cost_thb: Math.round((Number(m.costMicros || 0) / 1_000_000) * 100) / 100,
+      conversions: Number(m.conversions || 0),
+      direction_requests: 0,
+      call_clicks: 0,
+      website_clicks: 0,
+      raw_payload: {
+        status: rawStatus,
+        apiVersion: adsRes.version,
+        daily_budget_thb: rowBudget || null,
+        search_impression_share: toSharePct(m.searchImpressionShare),
+        search_top_impression_share: toSharePct(m.searchTopImpressionShare),
+        search_budget_lost_impression_share: toSharePct(m.searchBudgetLostImpressionShare),
+        search_rank_lost_impression_share: toSharePct(m.searchRankLostImpressionShare),
+      },
+      synced_at: new Date().toISOString(),
+    });
+
+    campaignMap.set(extId, {
+      id: `gads_${extId}`,
+      brand: "pizza",
+      platform: "google_ads",
+      channel: campName.toLowerCase().includes("hotel")
+        ? "hotel"
+        : campName.toLowerCase().includes("dine") || campName.toLowerCase().includes("map")
+        ? "dine_in"
+        : "delivery",
+      name: campName,
+      status,
+      external_account_id: config.customerId || config.mccId,
+      external_campaign_id: extId,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  if (metricRows.length > 0) {
+    const { error: mErr } = await supabase
+      .from("marketing_metrics_daily")
+      .upsert(metricRows, { onConflict: "metric_date,source,external_campaign_id" });
+    if (mErr) throw mErr;
+  }
+  if (campaignMap.size > 0) {
+    const { error: cErr } = await supabase
+      .from("marketing_campaigns")
+      .upsert(Array.from(campaignMap.values()), { onConflict: "id" });
+    if (cErr) throw cErr;
+  }
+
+  return {
+    apiVersion: adsRes.version,
+    syncedRows: metricRows.length,
+    syncedCampaigns: campaignMap.size,
+    activeDailyBudgetThb: activeDailyBudgetThb > 0 ? activeDailyBudgetThb : 66,
+  };
+}
+
+function avgNullable(nums: Array<number | null | undefined>): number | null {
+  const valid = nums.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  if (valid.length === 0) return null;
+  return Math.round((valid.reduce((a, b) => a + b, 0) / valid.length) * 10) / 10;
+}
+
+  // =========================================================================
+  // CRON: MARKETING TELEGRAM SENTINEL (03:00 UTC = 10:00 TH)
+  // Authorized via Vercel Cron header, CRON_SECRET, or valid Staff JWT
+  // =========================================================================
+  if (action === "marketing-telegram-sentinel") {
+    const isVercelCron = Boolean(req.headers["x-vercel-cron"]);
+    const cronSecret = (process.env.CRON_SECRET || "").trim();
+    const authHeader = String(req.headers.authorization || "");
+    const hasCronSecret = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+    if (!isVercelCron && !hasCronSecret) {
+      const staffCheck = await verifyStaffJwt(req, supabase);
+      if (!staffCheck) {
+        return res.status(401).json({ ok: false, error: "Autorizzazione cron o staff richiesta." });
+      }
+    }
+
+    try {
+      const config = await loadConfig(supabase, req);
+      const yesterday = bangkokDateISO(-1);
+      const weekFrom = bangkokDateISO(-7);
+      const isMonday = bangkokDayOfWeek() === 1;
+      const syncWarnings: string[] = [];
+      let dailyBudgetThb = 66;
+
+      // Silent sync of yesterday's GBP + Google Ads metrics (isolated try/catch)
+      try {
+        await syncGbpMetricsRange(supabase, config, yesterday, yesterday);
+      } catch (err: any) {
+        syncWarnings.push(`Maps: ${err?.message || "sync fallita"}`);
+      }
+
+      try {
+        const adsSync = await syncGoogleAdsMetricsRange(supabase, config, yesterday, yesterday);
+        dailyBudgetThb = adsSync.activeDailyBudgetThb;
+      } catch (err: any) {
+        syncWarnings.push(`Ads: ${err?.message || "sync fallita"}`);
+      }
+
+      // Query yesterday's stored metrics + attribution orders (and 7d if Monday)
+      const queryFrom = isMonday ? weekFrom : yesterday;
+      const [metricsRes, eventsRes] = await Promise.all([
+        supabase
+          .from("marketing_metrics_daily")
+          .select("*")
+          .eq("brand", "pizza")
+          .gte("metric_date", queryFrom)
+          .lte("metric_date", yesterday),
+        supabase
+          .from("promo_attribution_events")
+          .select("*")
+          .eq("brand", "pizza")
+          .gte("created_at", `${queryFrom}T00:00:00.000Z`)
+          .lte("created_at", `${yesterday}T23:59:59.999Z`),
+      ]);
+
+      const allMetrics = Array.isArray(metricsRes.data) ? metricsRes.data : [];
+      const allEvents = Array.isArray(eventsRes.data) ? eventsRes.data : [];
+
+      const yMetrics = allMetrics.filter((r: any) => r.metric_date === yesterday);
+      const yEvents = allEvents.filter(
+        (e: any) => String(e.created_at || "").slice(0, 10) === yesterday
+      );
+
+      let costThb = 0;
+      let adsClicks = 0;
+      let directions = 0;
+      let calls = 0;
+      let websiteClicks = 0;
+      let mapsImpressions = 0;
+      const shareList: Array<number | null> = [];
+      const lostBudgetList: Array<number | null> = [];
+      const lostRankList: Array<number | null> = [];
+
+      for (const r of yMetrics as any[]) {
+        if (r.source === "google_ads") {
+          costThb += Number(r.cost_thb || 0);
+          adsClicks += Number(r.clicks || 0);
+          const p = r.raw_payload || {};
+          if (typeof p.daily_budget_thb === "number" && p.daily_budget_thb > 0) {
+            dailyBudgetThb = p.daily_budget_thb;
+          }
+          shareList.push(typeof p.search_impression_share === "number" ? p.search_impression_share : null);
+          lostBudgetList.push(typeof p.search_budget_lost_impression_share === "number" ? p.search_budget_lost_impression_share : null);
+          lostRankList.push(typeof p.search_rank_lost_impression_share === "number" ? p.search_rank_lost_impression_share : null);
+        } else if (r.source === "google_business") {
+          mapsImpressions += Number(r.impressions || 0);
+          directions += Number(r.direction_requests || 0);
+          calls += Number(r.call_clicks || 0);
+          websiteClicks += Number(r.website_clicks || 0);
+        }
+      }
+
+      const ordersCount = yEvents.length;
+      const ordersNetThb = yEvents.reduce((sum: number, e: any) => sum + Number(e.net_total_thb || 0), 0);
+      const avgCpcThb = adsClicks > 0 ? Math.round((costThb / adsClicks) * 100) / 100 : 0;
+      const impressionSharePct = avgNullable(shareList);
+      const lostBudgetPct = avgNullable(lostBudgetList);
+      const lostRankPct = avgNullable(lostRankList);
+
+      // Exact deterministic Max CPC diagnosis (0 AI tokens)
+      let diagnosis = "🟢 Tetto CPC equilibrato";
+      if (dailyBudgetThb > 0 && costThb < dailyBudgetThb * 0.8 && lostRankPct !== null && lostRankPct > 35) {
+        diagnosis = "⚠️ Max CPC attuale probabilmente troppo basso: proponi +1 THB";
+      } else if (dailyBudgetThb > 0 && costThb > dailyBudgetThb * 0.9 && lostBudgetPct !== null && lostBudgetPct > 20) {
+        diagnosis = "✅ Prezzo ottimo, budget in esaurimento presto: non alzare il CPC";
+      } else if (costThb === 0 && adsClicks === 0) {
+        diagnosis = "⏸️ Campagna Ads in pausa o 0 click ieri (spesa 0 ฿)";
+      }
+
+      const hasActivity =
+        costThb > 0 ||
+        adsClicks > 0 ||
+        directions > 0 ||
+        calls > 0 ||
+        websiteClicks > 0 ||
+        ordersCount > 0;
+
+      const shouldSend = hasActivity || isMonday;
+      let sent = false;
+      let tgError: string | undefined;
+
+      if (shouldSend) {
+        const lines = [
+          isMonday
+            ? `📊 <b>Report Settimanale Google Ads &amp; Maps (Lunedì 10:00 TH)</b>`
+            : `📈 <b>Report Giornaliero Google Ads &amp; Maps (${yesterday})</b>`,
+          `🏪 Flower Power Pizza Ranong · Account <code>734-924-9864</code>`,
+          ``,
+          `<b>Ieri (${yesterday}):</b>`,
+          `• Spesa Ads: <b>${fmtThb(costThb)}</b> (budget ${fmtThb(dailyBudgetThb)}/g)`,
+          `• Click Ads: <b>${adsClicks}</b> · CPC medio: <b>${fmtThb(avgCpcThb)}</b>`,
+          `• Google Maps: <b>${mapsImpressions}</b> vis. · <b>${directions}</b> indicazioni · <b>${calls}</b> chiamate · <b>${websiteClicks}</b> click sito`,
+          `• Ordini GOOGLE10/UTM: <b>${ordersCount}</b> (${fmtThb(ordersNetThb)})`,
+          `• Quota persa — Budget: <b>${lostBudgetPct !== null ? `${lostBudgetPct}%` : "N/D"}</b> · Ranking: <b>${lostRankPct !== null ? `${lostRankPct}%` : "N/D"}</b>${impressionSharePct !== null ? ` (Quota coperta: <b>${impressionSharePct}%</b>)` : ""}`,
+          ``,
+          `<b>Diagnosi Max CPC:</b> ${diagnosis}`,
+        ];
+
+        if (isMonday) {
+          let wCost = 0;
+          let wClicks = 0;
+          let wDir = 0;
+          let wCalls = 0;
+          let wSite = 0;
+          for (const r of allMetrics as any[]) {
+            if (r.source === "google_ads") {
+              wCost += Number(r.cost_thb || 0);
+              wClicks += Number(r.clicks || 0);
+            } else if (r.source === "google_business") {
+              wDir += Number(r.direction_requests || 0);
+              wCalls += Number(r.call_clicks || 0);
+              wSite += Number(r.website_clicks || 0);
+            }
+          }
+          const wOrders = allEvents.length;
+          const wNet = allEvents.reduce((sum: number, e: any) => sum + Number(e.net_total_thb || 0), 0);
+          lines.push(
+            ``,
+            `<b>Riepilogo ultimi 7 giorni (${weekFrom} → ${yesterday}):</b>`,
+            `• Spesa: <b>${fmtThb(wCost)}</b> · Click Ads: <b>${wClicks}</b>`,
+            `• Azioni Maps: <b>${wDir}</b> indicazioni · <b>${wCalls}</b> chiamate · <b>${wSite}</b> click sito`,
+            `• Ordini tracciati: <b>${wOrders}</b> (${fmtThb(wNet)})`
+          );
+        }
+
+        if (syncWarnings.length > 0) {
+          lines.push(``, `⚠️ <i>Avvisi sync: ${syncWarnings.join(" | ")}</i>`);
+        }
+
+        lines.push(``, `🔗 <a href="${MARKETING_DASHBOARD_URL}">Apri Dashboard Marketing</a>`);
+
+        const tgRes = await sendMarketingTelegramAlert(supabase, lines.join("\n"));
+        sent = tgRes.ok;
+        tgError = tgRes.error;
+      }
+
+      return res.status(200).json({
+        ok: true,
+        date: yesterday,
+        isMonday,
+        sent,
+        telegramError: tgError,
+        summary: {
+          costThb: Math.round(costThb * 100) / 100,
+          dailyBudgetThb,
+          adsClicks,
+          avgCpcThb,
+          mapsImpressions,
+          directions,
+          calls,
+          websiteClicks,
+          ordersCount,
+          ordersNetThb: Math.round(ordersNetThb * 100) / 100,
+          impressionSharePct,
+          lostBudgetPct,
+          lostRankPct,
+        },
+        diagnosis,
+        syncWarnings,
+      });
+    } catch (err: any) {
+      console.error("[MarketingAPI] marketing-telegram-sentinel error:", err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Errore interno Marketing Telegram Sentinel.",
+      });
     }
   }
 
@@ -3123,6 +3637,36 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         ok: true,
         generatedAt: new Date().toISOString(),
         report,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // 18. POST action=telegram-test (Send test alert to Google Ads topic 457)
+    // -----------------------------------------------------------------------
+    if (action === "telegram-test" && req.method === "POST") {
+      const nowTh = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 16);
+      const html = [
+        `✅ <b>Test Marketing Telegram Sentinel riuscito!</b>`,
+        `📢 Topic collegato: <b>Google Ads</b> (<code>#${FPP_GOOGLE_ADS_TOPIC_ID}</code>) · Supergruppo <code>${FPP_DASHBOARD_CHAT_ID}</code>`,
+        `⏰ Invio automatico giornaliero: <b>10:00 mattina (ora TH)</b>`,
+        `🏪 Account monitorato: <code>734-924-9864</code> (Flower Power Pizza Ranong)`,
+        `🕒 Data test (TH): <code>${nowTh}</code>`,
+        ``,
+        `🔗 <a href="${MARKETING_DASHBOARD_URL}">Apri Dashboard Marketing</a>`,
+      ].join("\n");
+
+      const tgRes = await sendMarketingTelegramAlert(supabase, html);
+      if (!tgRes.ok) {
+        return res.status(502).json({
+          ok: false,
+          error: tgRes.error || "Invio messaggio di test su Telegram fallito.",
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        chatId: FPP_DASHBOARD_CHAT_ID,
+        threadId: FPP_GOOGLE_ADS_TOPIC_ID,
+        messageId: tgRes.messageId,
       });
     }
 
