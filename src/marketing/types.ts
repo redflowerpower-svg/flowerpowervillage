@@ -1,8 +1,18 @@
-export type MarketingTab = 'overview' | 'campaigns' | 'maps' | 'utm' | 'settings';
+export type MarketingTab = 'overview' | 'remote' | 'geo' | 'maps' | 'utm' | 'settings';
 
 export type MarketingPlatform = 'google_ads' | 'google_maps' | 'tiktok' | 'meta';
 export type MarketingChannel = 'dine_in' | 'delivery' | 'hotel' | 'general';
 export type MarketingCampaignStatus = 'draft' | 'active' | 'paused' | 'ended';
+
+export interface GeoZonePin {
+  id: string;
+  label: string;
+  kind: 'restaurant' | 'transit' | 'pier' | 'airport' | 'custom';
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  enabled: boolean;
+}
 
 export interface MarketingCampaign {
   id: string;
@@ -80,6 +90,141 @@ export interface ChannelBreakdownRow {
   netThb: number;
 }
 
+export interface BaselineComparison {
+  currentRange: { from: string; to: string };
+  previousRange: { from: string; to: string };
+  organicMaps: { impressions: number; actions: number; websiteClicks: number };
+  paidAds: { impressions: number; clicks: number; costThb: number };
+  previous: {
+    impressions: number;
+    actions: number;
+    websiteClicks: number;
+    orders: number;
+    netThb: number;
+  };
+  deltas: {
+    impressionsPct: number | null;
+    actionsPct: number | null;
+    websiteClicksPct: number | null;
+    ordersPct: number | null;
+    netThbPct: number | null;
+  };
+}
+
+export interface PizzaRevenueOverlay {
+  websiteOrdersCount: number;
+  websiteRevenueThb: number;
+  diningTabletOrdersCount?: number;
+  diningTabletRevenueThb?: number;
+  accountingTotalThb: number;
+  accountingBreakdown: {
+    hotSpringThb: number;
+    linemanNetThb: number;
+    shopeeNetThb: number;
+  };
+}
+
+export interface NationalityBreakdown {
+  thaiOrders: number;
+  thaiNetThb: number;
+  foreignOrders: number;
+  foreignNetThb: number;
+  byLang: Array<{ lang: string; orders: number; netThb: number }>;
+}
+
+export interface MarketShareSummary {
+  impressionSharePct: number | null;
+  topImpressionSharePct: number | null;
+  budgetLostPct: number | null;
+  rankLostPct: number | null;
+  sampleDays: number;
+}
+
+export interface HealthVerdict {
+  level: 'green' | 'amber' | 'red';
+  headline: string;
+  summary: string;
+  alerts: string[];
+}
+
+export interface LiveGoogleAdsCampaign {
+  id: string;
+  name: string;
+  status: string;
+  resourceName: string;
+  channelType: string;
+  targetSearchNetwork: boolean;
+  targetContentNetwork: boolean;
+  positiveGeoTargetType: string;
+  budgetResourceName: string;
+  dailyBudgetThb: number;
+}
+
+export interface LiveGoogleAdsAdGroup {
+  id: string;
+  name: string;
+  status: string;
+  campaignId: string;
+  campaignName: string;
+}
+
+export interface LiveGoogleAdsCriterion {
+  resourceName: string;
+  type: string;
+  negative: boolean;
+  campaignId: string;
+  keywordText: string | null;
+  keywordMatchType: string | null;
+  radiusKm: number | null;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface AdsDeepSnapshot {
+  syncedAt: string;
+  range: { from: string; to: string };
+  apiVersion?: string;
+  searchTerms: Array<{
+    term: string;
+    campaignId: string;
+    impressions: number;
+    clicks: number;
+    costThb: number;
+    conversions: number;
+  }>;
+  hourly: Array<{
+    hour: number;
+    impressions: number;
+    clicks: number;
+    costThb: number;
+    conversions: number;
+  }>;
+  adGroups: Array<{
+    id: string;
+    name: string;
+    status: string;
+    impressions: number;
+    clicks: number;
+    costThb: number;
+    conversions: number;
+  }>;
+  geoBreakdown: Array<{
+    locationType: string;
+    countryCriterionId: string;
+    impressions: number;
+    clicks: number;
+    costThb: number;
+    conversions: number;
+  }>;
+}
+
+export interface AiAnalystReport {
+  verdict: string;
+  topActions: Array<{ title: string; why: string; impact: string }>;
+  warnings: string[];
+  generatedAt?: string;
+}
+
 export interface GoogleLocationInfo {
   account: string;
   name: string;
@@ -136,6 +281,13 @@ export interface MarketingDashboardPayload {
   campaigns: MarketingCampaign[];
   metrics: MarketingDailyMetric[];
   events: PromoAttributionEvent[];
+  baselineComparison?: BaselineComparison;
+  pizzaRevenueOverlay?: PizzaRevenueOverlay;
+  nationalityBreakdown?: NationalityBreakdown;
+  marketShare?: MarketShareSummary;
+  healthVerdict?: HealthVerdict;
+  deepSnapshot?: AdsDeepSnapshot | null;
+  geoZones?: GeoZonePin[];
   connection: MarketingConnectionState;
 }
 

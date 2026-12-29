@@ -1,0 +1,451 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  Loader2,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import type {
+  LiveGoogleAdsAdGroup,
+  LiveGoogleAdsCampaign,
+  LiveGoogleAdsCriterion,
+  MarketingCampaign,
+} from '../types';
+
+const STARTER_NEGATIVE_KEYWORDS = [
+  'recipe',
+  'how to make',
+  'homemade recipe',
+  'job',
+  'jobs',
+  'hiring',
+  'franchise',
+  'bangkok',
+  'phuket',
+  'chiang mai',
+  'pattaya',
+  'koh samui',
+];
+
+function formatThb(value: number): string {
+  return `${Math.round(value).toLocaleString('it-IT')} ฿`;
+}
+
+interface GoogleAdsRemotePanelProps {
+  liveCampaigns: LiveGoogleAdsCampaign[];
+  liveAdGroups: LiveGoogleAdsAdGroup[];
+  liveCriteria: LiveGoogleAdsCriterion[];
+  localCampaigns: MarketingCampaign[];
+  busyAction: string | null;
+  onInspectLive: () => Promise<void>;
+  onMutateLive: (payload: {
+    campaignResourceName: string;
+    budgetResourceName?: string;
+    rename?: string;
+    status?: 'PAUSED' | 'ENABLED';
+    dailyBudgetThb?: number;
+    hardenSettings?: boolean;
+  }) => Promise<void>;
+  onAddNegatives: (campaignResourceName: string, keywords: string[]) => Promise<void>;
+  onSeedLocalStarters: () => Promise<void>;
+  onDeleteLocalCampaign: (camp: MarketingCampaign) => Promise<void>;
+}
+
+export function GoogleAdsRemotePanel({
+  liveCampaigns,
+  liveAdGroups,
+  liveCriteria,
+  localCampaigns,
+  busyAction,
+  onInspectLive,
+  onMutateLive,
+  onAddNegatives,
+  onSeedLocalStarters,
+  onDeleteLocalCampaign,
+}: GoogleAdsRemotePanelProps) {
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
+  const [customNegative, setCustomNegative] = useState<string>('');
+
+  const primaryCampaign = liveCampaigns[0];
+  const existingNegatives = liveCriteria.filter((c) => c.type === 'KEYWORD' && c.negative && c.keywordText);
+
+  return (
+    <div className="space-y-5">
+      {/* Live Google Ads Remote Control */}
+      <section
+        id="mkt-remote-live-section"
+        className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-black text-white flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-400" />
+              Telecomando Live Google Ads (734-924-9864)
+            </h2>
+            <p className="text-xs text-stone-400">
+              Nessuna campagna viene mai attivata da sola: ogni modifica richiede la tua conferma esplicita.
+            </p>
+          </div>
+          <button
+            id="mkt-btn-inspect-live-ads"
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => void onInspectLive()}
+            className="inline-flex items-center gap-2 text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl disabled:opacity-50"
+          >
+            {busyAction === 'inspect-ads' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <RefreshCw className="w-4 h-4" />
+            )}
+            <span>Carica Stato Live da Google Ads</span>
+          </button>
+        </div>
+
+        {liveCampaigns.length === 0 ? (
+          <div className="bg-stone-950/70 border border-stone-800 rounded-xl p-6 text-center text-xs text-stone-400">
+            Clicca <strong>Carica Stato Live da Google Ads</strong> per leggere la tua{' '}
+            <strong>Campaign #1</strong> (stato, budget giornaliero, reti e targeting).
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {liveCampaigns.map((camp) => {
+              const isEnabled = camp.status === 'ENABLED';
+              const isHardened =
+                !camp.targetContentNetwork &&
+                !camp.targetSearchNetwork &&
+                camp.positiveGeoTargetType === 'PRESENCE';
+              const draftBudget = budgetDrafts[camp.id] ?? String(camp.dailyBudgetThb || 66);
+              const groupCount = liveAdGroups.filter((ag) => ag.campaignId === camp.id).length;
+
+              return (
+                <article
+                  key={camp.id}
+                  id={`mkt-live-camp-${camp.id}`}
+                  className="bg-stone-950 border border-stone-700 rounded-2xl p-4 space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm sm:text-base font-black text-white">{camp.name}</h3>
+                        <span
+                          className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                            isEnabled
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                          }`}
+                        >
+                          {isEnabled ? 'ATTIVA' : 'IN PAUSA (0 ฿)'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-[11px] pt-1">
+                        <span
+                          className={`px-2 py-0.5 rounded border font-semibold ${
+                            !camp.targetContentNetwork
+                              ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                              : 'bg-red-950/60 text-red-300 border-red-700/50'
+                          }`}
+                        >
+                          Display: {camp.targetContentNetwork ? 'ON (rischio spreco)' : 'OFF'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded border font-semibold ${
+                            !camp.targetSearchNetwork
+                              ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                              : 'bg-amber-950/60 text-amber-300 border-amber-700/50'
+                          }`}
+                        >
+                          Partner Ricerca: {camp.targetSearchNetwork ? 'ON' : 'OFF'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded border font-semibold ${
+                            camp.positiveGeoTargetType === 'PRESENCE'
+                              ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                              : 'bg-red-950/60 text-red-300 border-red-700/50'
+                          }`}
+                        >
+                          Località: {camp.positiveGeoTargetType === 'PRESENCE' ? 'Solo Presenza' : 'Presenza + Interesse'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded border border-stone-700 bg-stone-900 text-stone-300">
+                          Gruppi annunci: {groupCount}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isHardened && (
+                        <button
+                          id={`mkt-btn-harden-${camp.id}`}
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() =>
+                            setConfirmAction({
+                              title: 'Blinda Impostazioni Campagna',
+                              message:
+                                'Rinomina in "ranong_unified_search", disattiva Rete Display e Partner di ricerca, imposta "Solo Presenza Fisica" e fissa budget a 66 ฿/giorno (campagna ancora IN PAUSA).',
+                              onConfirm: () =>
+                                onMutateLive({
+                                  campaignResourceName: camp.resourceName,
+                                  budgetResourceName: camp.budgetResourceName,
+                                  rename: 'ranong_unified_search',
+                                  dailyBudgetThb: 66,
+                                  hardenSettings: true,
+                                }),
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-black bg-sky-600 hover:bg-sky-500 text-white px-3.5 py-2 rounded-xl"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Blinda in 1 Clic</span>
+                        </button>
+                      )}
+
+                      <button
+                        id={`mkt-btn-toggle-live-${camp.id}`}
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          setConfirmAction({
+                            title: isEnabled
+                              ? 'Mettere in Pausa la Campagna?'
+                              : 'ATTENZIONE: Attivare la Spesa Reale?',
+                            message: isEnabled
+                              ? `La campagna "${camp.name}" verrà fermata immediatamente (0 ฿ ulteriori).`
+                              : `La campagna "${camp.name}" inizierà a mostrare annunci reali con tetto ${draftBudget} ฿/giorno sulla carta collegata.`,
+                            onConfirm: () =>
+                              onMutateLive({
+                                campaignResourceName: camp.resourceName,
+                                status: isEnabled ? 'PAUSED' : 'ENABLED',
+                              }),
+                          })
+                        }
+                        className={`inline-flex items-center gap-1.5 text-xs font-black px-3.5 py-2 rounded-xl ${
+                          isEnabled
+                            ? 'bg-amber-500 hover:bg-amber-400 text-stone-950'
+                            : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                        }`}
+                      >
+                        {isEnabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        <span>{isEnabled ? 'Metti in Pausa' : 'Attiva Campagna'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Daily Budget Editor */}
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-stone-800">
+                    <label
+                      htmlFor={`mkt-live-budget-${camp.id}`}
+                      className="text-xs font-bold text-stone-400"
+                    >
+                      Budget giornaliero (฿):
+                    </label>
+                    <input
+                      id={`mkt-live-budget-${camp.id}`}
+                      type="number"
+                      min={10}
+                      step={1}
+                      value={draftBudget}
+                      onChange={(e) =>
+                        setBudgetDrafts((prev) => ({ ...prev, [camp.id]: e.target.value }))
+                      }
+                      className="w-24 bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1 text-xs font-bold text-white"
+                    />
+                    <span className="text-[11px] text-stone-500">
+                      ≈ {formatThb((Number(draftBudget) || 0) * 30)} / mese
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() =>
+                        setConfirmAction({
+                          title: 'Aggiornare Budget Giornaliero?',
+                          message: `Nuovo tetto giornaliero per "${camp.name}": ${draftBudget} ฿/giorno.`,
+                          onConfirm: () =>
+                            onMutateLive({
+                              campaignResourceName: camp.resourceName,
+                              budgetResourceName: camp.budgetResourceName,
+                              dailyBudgetThb: Number(draftBudget) || 66,
+                            }),
+                        })
+                      }
+                      className="text-xs font-bold bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-700 px-3 py-1 rounded-lg"
+                    >
+                      Aggiorna Budget
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+
+            {/* Negative Keywords Manager */}
+            {primaryCampaign && (
+              <div className="bg-stone-950/70 border border-stone-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-black text-white flex items-center gap-2">
+                      <Ban className="w-4 h-4 text-red-400" />
+                      Parole Chiave Negative Anti-Spreco ({existingNegatives.length})
+                    </h3>
+                    <p className="text-[11px] text-stone-400">
+                      Bloccano click inutili (ricette, lavori, altre città) prima ancora che ti vengano addebitati.
+                    </p>
+                  </div>
+                  <button
+                    id="mkt-btn-add-starter-negatives"
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() =>
+                      setConfirmAction({
+                        title: 'Aggiungere 12 Parole Negative?',
+                        message: `Verranno aggiunte a "${primaryCampaign.name}": ${STARTER_NEGATIVE_KEYWORDS.join(', ')}.`,
+                        onConfirm: () =>
+                          onAddNegatives(primaryCampaign.resourceName, STARTER_NEGATIVE_KEYWORDS),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-700/50 px-3 py-1.5 rounded-xl"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Carica 12 Negative Anti-Spreco</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    id="mkt-custom-negative-input"
+                    type="text"
+                    value={customNegative}
+                    onChange={(e) => setCustomNegative(e.target.value)}
+                    placeholder="Es. gratis, lavoro, bangkok..."
+                    className="flex-1 min-w-[180px] bg-stone-900 border border-stone-700 rounded-xl px-3 py-1.5 text-xs text-white"
+                  />
+                  <button
+                    id="mkt-btn-add-custom-negative"
+                    type="button"
+                    disabled={busyAction !== null || !customNegative.trim()}
+                    onClick={() => {
+                      const kw = customNegative.trim();
+                      setCustomNegative('');
+                      void onAddNegatives(primaryCampaign.resourceName, [kw]);
+                    }}
+                    className="text-xs font-bold bg-stone-800 hover:bg-stone-700 text-stone-100 px-3.5 py-1.5 rounded-xl disabled:opacity-50"
+                  >
+                    Blocca Parola
+                  </button>
+                </div>
+
+                {existingNegatives.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {existingNegatives.map((n) => (
+                      <span
+                        key={n.resourceName}
+                        className="text-[11px] bg-red-950/40 text-red-200 border border-red-800/40 px-2 py-0.5 rounded-lg"
+                      >
+                        − {n.keywordText}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Local Strategy Drafts */}
+      <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-black text-white">Bozze Strategiche Locali (Supabase)</h3>
+          {localCampaigns.length === 0 && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onSeedLocalStarters()}
+              className="text-xs font-bold bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-700 px-3 py-1.5 rounded-xl"
+            >
+              Carica 3 Bozze Starter (2.000 ฿)
+            </button>
+          )}
+        </div>
+        {localCampaigns.length === 0 ? (
+          <p className="text-xs text-stone-400">Nessuna bozza locale salvata.</p>
+        ) : (
+          <div className="fp-mkt-cards-grid">
+            {localCampaigns.map((c) => (
+              <div
+                key={c.id}
+                className="bg-stone-950 border border-stone-800 rounded-xl p-3 flex flex-col justify-between gap-2"
+              >
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-white">{c.name}</div>
+                  <div className="text-[11px] text-amber-400 font-bold">
+                    {formatThb(c.budget_thb)} · {c.channel}
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteLocalCampaign(c)}
+                    className="text-stone-500 hover:text-red-400"
+                    aria-label={`Elimina ${c.name}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {confirmAction && (
+        <div
+          id="mkt-remote-confirm-modal"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-stone-900 border border-amber-500/50 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-amber-400 flex-shrink-0" />
+              <div className="space-y-1">
+                <h3 className="text-base font-black text-white">{confirmAction.title}</h3>
+                <p className="text-xs text-stone-300 leading-relaxed">{confirmAction.message}</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="text-xs font-bold text-stone-300 bg-stone-800 hover:bg-stone-700 px-4 py-2 rounded-xl"
+              >
+                Annulla
+              </button>
+              <button
+                id="mkt-remote-confirm-btn"
+                type="button"
+                onClick={() => {
+                  const fn = confirmAction.onConfirm;
+                  setConfirmAction(null);
+                  void fn();
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 px-4 py-2 rounded-xl"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Conferma</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

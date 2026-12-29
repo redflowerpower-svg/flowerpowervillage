@@ -463,6 +463,7 @@ export async function recordPromoAttributionEvent(params: {
   subtotalThb: number;
   discountThb: number;
   netTotalThb: number;
+  customerLang?: string;
 }): Promise<void> {
   if (typeof window === 'undefined') return;
   const utm = getMarketingUtmParams();
@@ -481,6 +482,7 @@ export async function recordPromoAttributionEvent(params: {
         subtotalThb: params.subtotalThb,
         discountThb: params.discountThb,
         netTotalThb: params.netTotalThb,
+        customerLang: params.customerLang,
         utmSource: utm?.utmSource,
         utmMedium: utm?.utmMedium,
         utmCampaign: utm?.utmCampaign

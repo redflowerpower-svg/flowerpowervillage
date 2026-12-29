@@ -8,49 +8,55 @@ import {
   Copy,
   ExternalLink,
   Globe,
-  Hotel,
   Link2,
   Loader2,
   LogOut,
+  Map as MapIcon,
   MapPin,
   MousePointerClick,
   Navigation,
-  Pause,
   Phone,
-  Play,
-  Plus,
   RefreshCw,
   Save,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Store,
-  Trash2,
   TrendingUp,
-  Truck,
   X,
 } from 'lucide-react';
 import { AdminAuth } from '../../admin/common/AdminAuth';
+import { GoogleAdsRemotePanel } from '../components/GoogleAdsRemotePanel';
+import { MarketingAnalystPanel } from '../components/MarketingAnalystPanel';
+import { MarketingGeoMap } from '../components/MarketingGeoMap';
 import {
+  addNegativeKeywordsToAds,
   deleteMarketingCampaign,
   discoverGoogleAccounts,
+  fetchAdsDeepAnalytics,
   fetchGbpLiveLocation,
   fetchMarketingDashboard,
+  inspectLiveGoogleAds,
+  mutateLiveGoogleAdsCampaign,
+  requestAiAnalystAdvice,
   requestGoogleOAuthUrl,
   saveMarketingConfig,
   seedStarterRanongCampaigns,
+  syncGeoZones,
   syncGoogleAdsMetrics,
   syncGoogleBusinessMetrics,
   updateGbpLiveLocation,
-  upsertMarketingCampaign,
 } from '../services/marketingApi';
 import type {
+  AiAnalystReport,
   GbpLiveLocationDetails,
+  GeoZonePin,
+  LiveGoogleAdsAdGroup,
+  LiveGoogleAdsCampaign,
+  LiveGoogleAdsCriterion,
   MarketingCampaign,
-  MarketingCampaignStatus,
-  MarketingChannel,
   MarketingDashboardPayload,
-  MarketingPlatform,
   MarketingTab,
 } from '../types';
 import '../marketingTheme.css';
@@ -65,35 +71,35 @@ const MAPS_UTM_URL =
 
 const UTM_PRESETS = [
   {
-    id: 'preset-maps-organic',
-    title: 'Google Maps — Scheda Organica',
-    badge: 'Zero sconto · Margine 100%',
+    id: 'preset-google10-unified',
+    title: 'Google Ads Unificata — Esclusivo GOOGLE10',
+    badge: 'Ufficiale · -10% non cumulabile',
     description:
-      'URL principale da impostare sulla scheda Google Business Profile di Flower Power Pizza. I nuovi clienti hanno comunque il 10% di benvenuto sul 1° ordine delivery.',
-    url: MAPS_UTM_URL,
+      'URL principale della campagna ranong_unified_search (Dine-in + Delivery insieme, gruppi EN e TH). Applica automaticamente GOOGLE10 (-10%) senza cumularsi col 10% generico del primo ordine.',
+    url: 'https://www.flowerpowerpizza.com/?promo=GOOGLE10&utm_source=google_ads&utm_medium=cpc&utm_campaign=ranong_unified',
   },
   {
-    id: 'preset-ads-delivery',
-    title: 'Google Ads — Delivery Casa Ranong',
-    badge: 'CPC Locale · 800 THB test',
+    id: 'preset-maps-organic',
+    title: 'Google Maps — Scheda Organica',
+    badge: 'Zero sconto extra · Margine 100%',
     description:
-      'Campagna mirata al raggio di consegna attivo sulla piattaforma, indirizzando i clienti direttamente sul menu online.',
-    url: 'https://www.flowerpowerpizza.com/?utm_source=google_ads&utm_medium=cpc&utm_campaign=delivery_ranong',
+      'URL ideale per la scheda Google Business Profile di Flower Power Pizza. I nuovi clienti mantengono comunque il 10% di benvenuto sul 1° ordine delivery.',
+    url: MAPS_UTM_URL,
   },
   {
     id: 'preset-ads-hotels',
     title: 'Google Ads — Ospiti Hotel Ranong',
-    badge: 'Cena in camera · 700 THB test',
+    badge: 'Cena in camera · Variante dedicata',
     description:
-      'Campagna serale dedicata agli ospiti degli hotel nel raggio di consegna che preferiscono cenare in camera con autentica pizza tradizionale italiana e pasta fresca.',
-    url: 'https://www.flowerpowerpizza.com/?utm_source=google_ads&utm_medium=cpc&utm_campaign=hotel_delivery_ranong',
+      'Link tracciato specifico se un domani vorrai testare un gruppo annunci dedicato agli hotel della zona.',
+    url: 'https://www.flowerpowerpizza.com/?promo=GOOGLE10&utm_source=google_ads&utm_medium=cpc&utm_campaign=hotel_delivery_ranong',
   },
   {
     id: 'preset-ads-dinein',
     title: 'Google Ads — Dine-in & Hot Springs',
-    badge: 'Visite in sala · 500 THB test',
+    badge: 'Visite in sala · Rak Sawarin',
     description:
-      'Obiettivo indicazioni stradali e visite in ristorante vicino alle Rak Sawarin Hot Spring (Bang Rin, Ranong).',
+      'Variante tracciata per annunci dedicati alle visite al tavolo vicino alle Rak Sawarin Hot Spring (Bang Rin, Ranong).',
     url: 'https://www.flowerpowerpizza.com/?utm_source=google_ads&utm_medium=cpc&utm_campaign=dine_in_ranong',
   },
 ];
@@ -127,28 +133,10 @@ function formatChannelLabel(channel: string): string {
   return map[channel] || channel;
 }
 
-function formatStatusLabel(status: MarketingCampaignStatus): string {
-  const map: Record<MarketingCampaignStatus, string> = {
-    draft: 'Bozza',
-    active: 'Attiva',
-    paused: 'In pausa',
-    ended: 'Conclusa',
-  };
-  return map[status];
-}
-
-function statusBadgeClass(status: MarketingCampaignStatus): string {
-  if (status === 'active') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
-  if (status === 'paused') return 'bg-amber-500/15 text-amber-300 border-amber-500/40';
-  if (status === 'ended') return 'bg-stone-700/40 text-stone-300 border-stone-600/40';
-  return 'bg-sky-500/15 text-sky-300 border-sky-500/40';
-}
-
-function channelBadgeClass(channel: MarketingChannel): string {
-  if (channel === 'hotel') return 'bg-violet-500/15 text-violet-300 border-violet-500/40';
-  if (channel === 'dine_in') return 'bg-amber-500/15 text-amber-300 border-amber-500/40';
-  if (channel === 'delivery') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
-  return 'bg-stone-700/40 text-stone-300 border-stone-600/40';
+function extractLangBadge(utmMedium: string | null): string | null {
+  if (!utmMedium) return null;
+  const m = utmMedium.match(/\|lang:([A-Z]{2})/i);
+  return m ? m[1].toUpperCase() : null;
 }
 
 function MarketingDashboardInner({
@@ -161,7 +149,8 @@ function MarketingDashboardInner({
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTabParam = searchParams.get('tab');
   const initialTab: MarketingTab =
-    initialTabParam === 'campaigns' ||
+    initialTabParam === 'remote' ||
+    initialTabParam === 'geo' ||
     initialTabParam === 'maps' ||
     initialTabParam === 'utm' ||
     initialTabParam === 'settings'
@@ -179,8 +168,10 @@ function MarketingDashboardInner({
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Campaign editor state
-  const [editingCampaign, setEditingCampaign] = useState<Partial<MarketingCampaign> | null>(null);
+  // Live Google Ads remote state (fetched only on explicit click)
+  const [liveCampaigns, setLiveCampaigns] = useState<LiveGoogleAdsCampaign[]>([]);
+  const [liveAdGroups, setLiveAdGroups] = useState<LiveGoogleAdsAdGroup[]>([]);
+  const [liveCriteria, setLiveCriteria] = useState<LiveGoogleAdsCriterion[]>([]);
 
   // GBP Live Editor state
   const [gbpLive, setGbpLive] = useState<GbpLiveLocationDetails | null>(null);
@@ -191,10 +182,10 @@ function MarketingDashboardInner({
   // Custom UTM builder state
   const [utmSource, setUtmSource] = useState<string>('google_ads');
   const [utmMedium, setUtmMedium] = useState<string>('cpc');
-  const [utmCampaign, setUtmCampaign] = useState<string>('ranong_weekend');
-  const [utmPromo, setUtmPromo] = useState<string>('');
+  const [utmCampaign, setUtmCampaign] = useState<string>('ranong_unified');
+  const [utmPromo, setUtmPromo] = useState<string>('GOOGLE10');
 
-  // Settings form state
+  // Settings form state (secret override inputs hidden by default to prevent Chrome autofill)
   const [cfgProjectId, setCfgProjectId] = useState<string>('flower-power-social-studio');
   const [cfgMccId, setCfgMccId] = useState<string>('702-239-9693');
   const [cfgCustomerId, setCfgCustomerId] = useState<string>('');
@@ -202,6 +193,7 @@ function MarketingDashboardInner({
   const [cfgLocationTitle, setCfgLocationTitle] = useState<string>('');
   const [cfgRedirectUri, setCfgRedirectUri] = useState<string>(PROD_REDIRECT_URI);
   const [cfgAdsVersion, setCfgAdsVersion] = useState<string>('v26');
+  const [showSecretOverride, setShowSecretOverride] = useState<boolean>(false);
   const [cfgClientId, setCfgClientId] = useState<string>('');
   const [cfgClientSecret, setCfgClientSecret] = useState<string>('');
   const [cfgDevToken, setCfgDevToken] = useState<string>('');
@@ -210,7 +202,7 @@ function MarketingDashboardInner({
     setToast({ ok, text });
     window.setTimeout(() => {
       setToast((prev) => (prev?.text === text ? null : prev));
-    }, 5500);
+    }, 6000);
   }, []);
 
   const loadDashboard = useCallback(
@@ -329,75 +321,149 @@ function MarketingDashboardInner({
     }
   };
 
+  const handleInspectLiveAds = async () => {
+    setBusyAction('inspect-ads');
+    try {
+      const res = await inspectLiveGoogleAds();
+      setLiveCampaigns(res.campaigns);
+      setLiveAdGroups(res.adGroups);
+      setLiveCriteria(res.criteria);
+      showToast(
+        true,
+        `Stato live Google Ads (${res.apiVersion}): ${res.campaigns.length} campagne, ${res.adGroups.length} gruppi annunci.`
+      );
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore lettura campagne Google Ads.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleMutateLiveAds = async (payload: {
+    campaignResourceName: string;
+    budgetResourceName?: string;
+    rename?: string;
+    status?: 'PAUSED' | 'ENABLED';
+    dailyBudgetThb?: number;
+    hardenSettings?: boolean;
+  }) => {
+    setBusyAction('mutate-ads');
+    try {
+      const res = await mutateLiveGoogleAdsCampaign(payload);
+      showToast(true, `Campagna Google Ads aggiornata (${res.applied.length} campi salvati).`);
+      await handleInspectLiveAds();
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore modifica campagna Google Ads.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAddNegatives = async (campaignResourceName: string, keywords: string[]) => {
+    setBusyAction('add-negatives');
+    try {
+      const res = await addNegativeKeywordsToAds({ campaignResourceName, keywords });
+      showToast(true, `Aggiunte ${res.addedCount} parole chiave negative anti-spreco.`);
+      await handleInspectLiveAds();
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore aggiunta parole negative.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunDeepAnalytics = async () => {
+    setBusyAction('deep-ads');
+    try {
+      const res = await fetchAdsDeepAnalytics(dateFrom, dateTo);
+      showToast(
+        true,
+        `Analisi profonda aggiornata: ${res.snapshot.searchTerms.length} ricerche, ${res.snapshot.hourly.length} fasce orarie.`
+      );
+      await loadDashboard(dateFrom, dateTo);
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore analisi profonda Google Ads.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleBlockSearchTerm = async (term: string, campaignId: string) => {
+    const match = liveCampaigns.find((c) => c.id === campaignId) || liveCampaigns[0];
+    if (!match) {
+      showToast(false, 'Carica prima la campagna nella scheda "Telecomando Ads" per bloccare il termine.');
+      return;
+    }
+    await handleAddNegatives(match.resourceName, [term]);
+  };
+
+  const handleRequestAiAdvice = async (): Promise<AiAnalystReport | null> => {
+    setBusyAction('ai-advice');
+    try {
+      const res = await requestAiAnalystAdvice({
+        range: { from: dateFrom, to: dateTo },
+        summary: data?.summary,
+        baselineComparison: data?.baselineComparison,
+        pizzaRevenueOverlay: data?.pizzaRevenueOverlay,
+        nationalityBreakdown: data?.nationalityBreakdown,
+        marketShare: data?.marketShare,
+        deepSnapshot: data?.deepSnapshot,
+        geoZones: data?.geoZones,
+      });
+      showToast(true, 'Analisi strategica AI completata.');
+      return { ...res.report, generatedAt: res.generatedAt };
+    } catch (err: any) {
+      showToast(false, err?.message || 'Impossibile generare analisi AI.');
+      return null;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveGeoZones = async (
+    zones: GeoZonePin[],
+    applyToGoogleAds: boolean,
+    campaignResourceName?: string
+  ) => {
+    setBusyAction(applyToGoogleAds ? 'geo-sync-ads' : 'geo-save');
+    try {
+      const res = await syncGeoZones({ geoZones: zones, applyToGoogleAds, campaignResourceName });
+      showToast(
+        true,
+        res.appliedToGoogleAds
+          ? `Zone GPS sincronizzate su Google Ads (${res.syncedPins} pin attivi, Solo Presenza Fisica).`
+          : 'Zone GPS salvate in locale su Supabase.'
+      );
+      await loadDashboard(dateFrom, dateTo);
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore salvataggio zone GPS.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleSeedStarters = async () => {
     setBusyAction('seed-starters');
     try {
       await seedStarterRanongCampaigns();
-      showToast(true, 'Create le 3 campagne starter da 2.000 THB (Delivery, Hotel, Dine-in).');
+      showToast(true, 'Create le 3 bozze starter da 2.000 THB.');
       await loadDashboard(dateFrom, dateTo);
     } catch (err: any) {
-      showToast(false, err?.message || 'Errore creazione campagne starter.');
+      showToast(false, err?.message || 'Errore creazione bozze starter.');
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleSaveCampaign = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCampaign?.name?.trim()) {
-      showToast(false, 'Inserisci il nome della campagna.');
-      return;
-    }
-    if (
-      FORBIDDEN_PIZZA_TERMS_REGEX.test(editingCampaign.name) ||
-      FORBIDDEN_PIZZA_TERMS_REGEX.test(editingCampaign.notes || '')
-    ) {
-      showToast(
-        false,
-        "Testo bloccato: vietato citare 'napoletana/Naples' o 'forno a legna/wood-fired'."
-      );
-      return;
-    }
-
-    setBusyAction('save-campaign');
-    try {
-      await upsertMarketingCampaign({
-        ...editingCampaign,
-        name: editingCampaign.name.trim(),
-      });
-      setEditingCampaign(null);
-      showToast(true, 'Campagna salvata su Supabase.');
-      await loadDashboard(dateFrom, dateTo);
-    } catch (err: any) {
-      showToast(false, err?.message || 'Errore salvataggio campagna.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleToggleCampaignStatus = async (camp: MarketingCampaign) => {
-    const nextStatus: MarketingCampaignStatus = camp.status === 'active' ? 'paused' : 'active';
-    setBusyAction(`toggle-${camp.id}`);
-    try {
-      await upsertMarketingCampaign({ ...camp, status: nextStatus });
-      showToast(true, `Campagna "${camp.name}" impostata su ${formatStatusLabel(nextStatus)}.`);
-      await loadDashboard(dateFrom, dateTo);
-    } catch (err: any) {
-      showToast(false, err?.message || 'Errore aggiornamento stato campagna.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleDeleteCampaign = async (camp: MarketingCampaign) => {
-    if (!window.confirm(`Eliminare la campagna "${camp.name}" dal registro locale?`)) return;
+  const handleDeleteLocalCampaign = async (camp: MarketingCampaign) => {
+    if (!window.confirm(`Eliminare la bozza locale "${camp.name}"?`)) return;
     setBusyAction(`del-${camp.id}`);
     try {
       await deleteMarketingCampaign(camp.id);
-      showToast(true, 'Campagna rimossa.');
+      showToast(true, 'Bozza locale rimossa.');
       await loadDashboard(dateFrom, dateTo);
     } catch (err: any) {
-      showToast(false, err?.message || 'Errore eliminazione campagna.');
+      showToast(false, err?.message || 'Errore eliminazione bozza.');
     } finally {
       setBusyAction(null);
     }
@@ -471,13 +537,14 @@ function MarketingDashboardInner({
         gbpLocationTitle: cfgLocationTitle,
         redirectUri: cfgRedirectUri,
         googleAdsApiVersion: cfgAdsVersion,
-        clientId: cfgClientId || undefined,
-        clientSecret: cfgClientSecret || undefined,
-        developerToken: cfgDevToken || undefined,
+        clientId: showSecretOverride && cfgClientId.trim() ? cfgClientId.trim() : undefined,
+        clientSecret: showSecretOverride && cfgClientSecret.trim() ? cfgClientSecret.trim() : undefined,
+        developerToken: showSecretOverride && cfgDevToken.trim() ? cfgDevToken.trim() : undefined,
       });
       setCfgClientId('');
       setCfgClientSecret('');
       setCfgDevToken('');
+      setShowSecretOverride(false);
       showToast(true, 'Configurazione Google salvata in sicurezza.');
       await loadDashboard(dateFrom, dateTo);
     } catch (err: any) {
@@ -552,7 +619,6 @@ function MarketingDashboardInner({
 
   const summary = data?.summary;
   const conn = data?.connection;
-  const totalBudget = (data?.campaigns || []).reduce((sum, c) => sum + Number(c.budget_thb || 0), 0);
 
   return (
     <div className="min-h-screen bg-stone-950 text-stone-100 fp-mkt-container">
@@ -591,7 +657,8 @@ function MarketingDashboardInner({
                   </span>
                 </div>
                 <p className="text-[11px] text-stone-400 truncate">
-                  Flower Power Pizza Ranong · MCC {conn?.mccId || '702-239-9693'} · Livello Explorer
+                  Flower Power Pizza Ranong · Cliente {conn?.customerId || '734-924-9864'} · MCC{' '}
+                  {conn?.mccId || '702-239-9693'} · Explorer
                 </p>
               </div>
             </div>
@@ -627,12 +694,13 @@ function MarketingDashboardInner({
             <nav
               id="mkt-tabs-nav"
               aria-label="Sezioni Marketing"
-              className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+              className="flex flex-wrap items-center gap-1.5"
             >
               {(
                 [
-                  { id: 'overview', label: 'Panoramica & ROI', icon: BarChart3 },
-                  { id: 'campaigns', label: 'Campagne', icon: TrendingUp },
+                  { id: 'overview', label: 'Panoramica & Analista', icon: BarChart3 },
+                  { id: 'remote', label: 'Telecomando Ads', icon: SlidersHorizontal },
+                  { id: 'geo', label: 'Mappa & Zone GPS', icon: MapIcon },
                   { id: 'maps', label: 'Scheda Maps Live', icon: MapPin },
                   { id: 'utm', label: 'Link UTM', icon: Link2 },
                   { id: 'settings', label: 'Connessione Google', icon: Settings2 },
@@ -643,7 +711,7 @@ function MarketingDashboardInner({
                   id={`mkt-tab-${id}`}
                   type="button"
                   onClick={() => handleSelectTab(id)}
-                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl border whitespace-nowrap transition-all ${
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-xl border whitespace-nowrap transition-all ${
                     activeTab === id
                       ? 'bg-amber-500 text-stone-950 border-amber-400 shadow'
                       : 'bg-stone-950/70 text-stone-300 border-stone-800 hover:text-white hover:border-stone-700'
@@ -777,11 +845,10 @@ function MarketingDashboardInner({
         ) : null}
 
         {/* ================================================================ */}
-        {/* TAB 1: PANORAMICA & ROI                                          */}
+        {/* TAB 1: PANORAMICA & ANALISTA AI                                  */}
         {/* ================================================================ */}
         {activeTab === 'overview' && data && (
           <div className="space-y-5">
-            {/* Connection Quick Notice */}
             {!conn?.isConnected && (
               <section
                 id="mkt-onboarding-banner"
@@ -793,7 +860,7 @@ function MarketingDashboardInner({
                     Pronto per il collegamento Google OAuth
                   </h2>
                   <p className="text-xs text-stone-300 leading-relaxed">
-                    Le tabelle Supabase e il tracciamento UTM sono già attivi. Completa il login OAuth una sola volta in <strong>Connessione Google</strong> per importare dati reali da Google Maps e Google Ads (MCC {conn?.mccId || '702-239-9693'}).
+                    Completa il login OAuth una sola volta in <strong>Connessione Google</strong>.
                   </p>
                 </div>
                 <button
@@ -818,7 +885,7 @@ function MarketingDashboardInner({
                   {formatThb(summary?.costThb || 0)}
                 </div>
                 <div className="text-[11px] text-stone-400">
-                  CPC medio: <strong className="text-stone-200">{(summary?.cpcThb || 0).toFixed(2)} ฿</strong> · Budget test: {formatThb(totalBudget)}
+                  CPC medio: <strong className="text-stone-200">{(summary?.cpcThb || 0).toFixed(2)} ฿</strong> · Tetto: 2.000 ฿/mese
                 </div>
               </div>
 
@@ -871,6 +938,20 @@ function MarketingDashboardInner({
               </div>
             </section>
 
+            {/* AI Analyst, Traffic Light, PRIMA vs DOPO, Nationality & Deep Ads */}
+            <MarketingAnalystPanel
+              healthVerdict={data.healthVerdict}
+              baselineComparison={data.baselineComparison}
+              pizzaRevenueOverlay={data.pizzaRevenueOverlay}
+              nationalityBreakdown={data.nationalityBreakdown}
+              marketShare={data.marketShare}
+              deepSnapshot={data.deepSnapshot}
+              busyAction={busyAction}
+              onRunDeepAnalytics={handleRunDeepAnalytics}
+              onBlockSearchTerm={handleBlockSearchTerm}
+              onRequestAiAdvice={handleRequestAiAdvice}
+            />
+
             {/* Daily Trend Chart & Channel Breakdown */}
             <div className="fp-mkt-split-grid">
               <section
@@ -885,7 +966,7 @@ function MarketingDashboardInner({
                 </div>
                 {dailyChart.length === 0 ? (
                   <p className="text-xs text-stone-400 py-8 text-center">
-                    Nessuna metrica salvata in questo periodo. Usa <strong>Sync Maps</strong> o <strong>Sync Ads</strong> quando l&apos;account Google è collegato.
+                    Nessuna metrica salvata in questo periodo. Usa <strong>Sync Maps</strong> o <strong>Sync Ads</strong>.
                   </p>
                 ) : (
                   <div className="h-44 flex items-end gap-1 pt-4 overflow-x-auto">
@@ -925,7 +1006,7 @@ function MarketingDashboardInner({
                 <h2 className="text-sm font-black text-white">Ripartizione Ordini per Canale (UTM)</h2>
                 {data.channelBreakdown.length === 0 ? (
                   <p className="text-xs text-stone-400 py-8 text-center">
-                    Nessun ordine tracciato nel periodo selezionato. Quando i clienti arrivano dai link UTM puliti li vedrai comparire qui automaticamente.
+                    Nessun ordine tracciato nel periodo selezionato. Quando i clienti arrivano da <strong>GOOGLE10</strong> o UTM li vedrai comparire qui.
                   </p>
                 ) : (
                   <div className="space-y-2.5">
@@ -939,7 +1020,7 @@ function MarketingDashboardInner({
                             {formatChannelLabel(row.channel)}
                           </div>
                           <div className="text-[11px] text-stone-400">
-                            {row.orders} ordini · Sconti benvenuto: {formatThb(row.discountThb)}
+                            {row.orders} ordini · Sconti: {formatThb(row.discountThb)}
                           </div>
                         </div>
                         <div className="text-right font-black text-sm text-emerald-400 whitespace-nowrap">
@@ -965,7 +1046,7 @@ function MarketingDashboardInner({
               </div>
               {data.events.length === 0 ? (
                 <p className="text-xs text-stone-400 py-6 text-center">
-                  Ancora nessuna conversione UTM/Promo registrata. Ricorda che il 10% di benvenuto sul 1° ordine delivery continua a funzionare normalmente anche senza codici extra.
+                  Ancora nessuna conversione UTM/GOOGLE10 registrata.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -974,39 +1055,48 @@ function MarketingDashboardInner({
                       <tr className="border-b border-stone-800 text-stone-400 uppercase text-[10px]">
                         <th className="py-2 pr-3">Data</th>
                         <th className="py-2 pr-3">Canale</th>
+                        <th className="py-2 pr-3">Lingua</th>
                         <th className="py-2 pr-3">Tipo</th>
-                        <th className="py-2 pr-3">Tag / Codice</th>
-                        <th className="py-2 pr-3">Campagna UTM</th>
+                        <th className="py-2 pr-3">Codice</th>
                         <th className="py-2 pr-3 text-right">Sconto</th>
                         <th className="py-2 text-right">Netto</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-800/70">
-                      {data.events.slice(0, 25).map((ev) => (
-                        <tr key={ev.id} className="text-stone-200">
-                          <td className="py-2 pr-3 whitespace-nowrap text-stone-400">
-                            {new Date(ev.created_at).toLocaleDateString('it-IT')}
-                          </td>
-                          <td className="py-2 pr-3 font-semibold whitespace-nowrap">
-                            {formatChannelLabel(ev.source_channel)}
-                          </td>
-                          <td className="py-2 pr-3 capitalize whitespace-nowrap">{ev.order_type}</td>
-                          <td className="py-2 pr-3 whitespace-nowrap">
-                            <span className="bg-stone-800 border border-stone-700 px-2 py-0.5 rounded text-[10px] font-bold">
-                              {ev.promo_code}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-3 text-stone-400 truncate max-w-[160px]">
-                            {ev.utm_campaign || '—'}
-                          </td>
-                          <td className="py-2 pr-3 text-right text-amber-300 whitespace-nowrap">
-                            {ev.discount_thb > 0 ? `-${formatThb(ev.discount_thb)}` : '0 ฿'}
-                          </td>
-                          <td className="py-2 text-right font-bold text-emerald-400 whitespace-nowrap">
-                            {formatThb(ev.net_total_thb)}
-                          </td>
-                        </tr>
-                      ))}
+                      {data.events.slice(0, 25).map((ev) => {
+                        const langBadge = extractLangBadge(ev.utm_medium);
+                        return (
+                          <tr key={ev.id} className="text-stone-200">
+                            <td className="py-2 pr-3 whitespace-nowrap text-stone-400">
+                              {new Date(ev.created_at).toLocaleDateString('it-IT')}
+                            </td>
+                            <td className="py-2 pr-3 font-semibold whitespace-nowrap">
+                              {formatChannelLabel(ev.source_channel)}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap">
+                              {langBadge ? (
+                                <span className="bg-sky-950/60 border border-sky-700/50 text-sky-300 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                                  {langBadge}
+                                </span>
+                              ) : (
+                                <span className="text-stone-500">—</span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-3 capitalize whitespace-nowrap">{ev.order_type}</td>
+                            <td className="py-2 pr-3 whitespace-nowrap">
+                              <span className="bg-stone-800 border border-stone-700 px-2 py-0.5 rounded text-[10px] font-bold">
+                                {ev.promo_code}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-3 text-right text-amber-300 whitespace-nowrap">
+                              {ev.discount_thb > 0 ? `-${formatThb(ev.discount_thb)}` : '0 ฿'}
+                            </td>
+                            <td className="py-2 text-right font-bold text-emerald-400 whitespace-nowrap">
+                              {formatThb(ev.net_total_thb)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1016,164 +1106,37 @@ function MarketingDashboardInner({
         )}
 
         {/* ================================================================ */}
-        {/* TAB 2: CAMPAGNE (DINE-IN · DELIVERY · HOTEL)                     */}
+        {/* TAB 2: TELECOMANDO GOOGLE ADS                                    */}
         {/* ================================================================ */}
-        {activeTab === 'campaigns' && data && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-black text-white">
-                  Piano Campagne Locale Ranong
-                </h2>
-                <p className="text-xs text-stone-400">
-                  Budget pianificato totale: <strong className="text-amber-300">{formatThb(totalBudget)}</strong> · Distinzione chiara tra Dine-in, Delivery casa e Ospiti Hotel.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {data.campaigns.length === 0 && (
-                  <button
-                    id="mkt-btn-seed-starters"
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleSeedStarters()}
-                    className="inline-flex items-center gap-1.5 text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-xl transition-colors"
-                  >
-                    {busyAction === 'seed-starters' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    )}
-                    <span>Carica 3 Bozze Starter (2.000 ฿)</span>
-                  </button>
-                )}
-                <button
-                  id="mkt-btn-new-campaign"
-                  type="button"
-                  onClick={() =>
-                    setEditingCampaign({
-                      brand: 'pizza',
-                      platform: 'google_ads',
-                      channel: 'delivery',
-                      status: 'draft',
-                      budget_thb: 500,
-                      name: '',
-                      landing_url:
-                        'https://www.flowerpowerpizza.com/?utm_source=google_ads&utm_medium=cpc&utm_campaign=delivery_ranong',
-                      notes: '',
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 px-3.5 py-2 rounded-xl transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Nuova Campagna</span>
-                </button>
-              </div>
-            </div>
-
-            {data.campaigns.length === 0 ? (
-              <section className="bg-stone-900 border border-stone-800 rounded-2xl p-8 text-center space-y-3">
-                <TrendingUp className="w-8 h-8 text-amber-400 mx-auto" />
-                <h3 className="text-sm font-black text-white">Nessuna campagna ancora salvata</h3>
-                <p className="text-xs text-stone-400 max-w-lg mx-auto">
-                  Puoi caricare subito le <strong>3 bozze pronte da 2.000 ฿ totali</strong> (Delivery Casa 800 ฿, Ospiti Hotel 700 ฿ e Dine-in Hot Springs 500 ฿) e poi modificarle prima di attivare Google Ads.
-                </p>
-              </section>
-            ) : (
-              <div className="fp-mkt-cards-grid">
-                {data.campaigns.map((camp) => (
-                  <article
-                    key={camp.id}
-                    id={`mkt-campaign-card-${camp.id}`}
-                    className="bg-stone-900 border border-stone-800 rounded-2xl p-4 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${channelBadgeClass(
-                            camp.channel
-                          )}`}
-                        >
-                          {camp.channel === 'hotel' ? (
-                            <Hotel className="w-3 h-3" />
-                          ) : camp.channel === 'dine_in' ? (
-                            <Store className="w-3 h-3" />
-                          ) : (
-                            <Truck className="w-3 h-3" />
-                          )}
-                          {formatChannelLabel(camp.channel)}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusBadgeClass(
-                            camp.status
-                          )}`}
-                        >
-                          {formatStatusLabel(camp.status)}
-                        </span>
-                      </div>
-                      <h3 className="text-sm font-black text-white leading-snug">{camp.name}</h3>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-stone-400 uppercase font-semibold text-[10px]">
-                          {camp.platform.replace('_', ' ')}
-                        </span>
-                        <span className="font-black text-amber-400">
-                          {formatThb(camp.budget_thb)}
-                        </span>
-                      </div>
-                      {camp.notes && (
-                        <p className="text-xs text-stone-400 leading-relaxed">{camp.notes}</p>
-                      )}
-                      {camp.landing_url && (
-                        <button
-                          type="button"
-                          onClick={() => void copyText(`camp-url-${camp.id}`, camp.landing_url || '')}
-                          className="w-full text-left bg-stone-950 border border-stone-800 hover:border-amber-500/40 rounded-lg px-2.5 py-1.5 text-[10px] text-stone-300 flex items-center justify-between gap-2"
-                        >
-                          <span className="truncate">{camp.landing_url}</span>
-                          <Copy className="w-3 h-3 flex-shrink-0 text-amber-400" />
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-3 border-t border-stone-800">
-                      <button
-                        type="button"
-                        onClick={() => setEditingCampaign(camp)}
-                        className="flex-1 text-xs font-bold bg-stone-800 hover:bg-stone-700 text-stone-200 py-1.5 rounded-lg transition-colors"
-                      >
-                        Modifica
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyAction !== null}
-                        onClick={() => void handleToggleCampaignStatus(camp)}
-                        className="inline-flex items-center justify-center gap-1 text-xs font-bold bg-stone-800 hover:bg-stone-700 text-amber-300 px-3 py-1.5 rounded-lg transition-colors"
-                        title={camp.status === 'active' ? 'Metti in pausa' : 'Segna come attiva'}
-                      >
-                        {camp.status === 'active' ? (
-                          <Pause className="w-3.5 h-3.5" />
-                        ) : (
-                          <Play className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyAction !== null}
-                        onClick={() => void handleDeleteCampaign(camp)}
-                        className="inline-flex items-center justify-center text-xs font-bold bg-stone-800 hover:bg-red-950/70 text-stone-400 hover:text-red-300 px-2.5 py-1.5 rounded-lg transition-colors"
-                        title="Elimina campagna"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
+        {activeTab === 'remote' && data && (
+          <GoogleAdsRemotePanel
+            liveCampaigns={liveCampaigns}
+            liveAdGroups={liveAdGroups}
+            liveCriteria={liveCriteria}
+            localCampaigns={data.campaigns}
+            busyAction={busyAction}
+            onInspectLive={handleInspectLiveAds}
+            onMutateLive={handleMutateLiveAds}
+            onAddNegatives={handleAddNegatives}
+            onSeedLocalStarters={handleSeedStarters}
+            onDeleteLocalCampaign={handleDeleteLocalCampaign}
+          />
         )}
 
         {/* ================================================================ */}
-        {/* TAB 3: SCHEDA GOOGLE MAPS LIVE                                   */}
+        {/* TAB 3: MAPPA INTERATTIVA & ZONE GPS                              */}
+        {/* ================================================================ */}
+        {activeTab === 'geo' && data && (
+          <MarketingGeoMap
+            initialZones={data.geoZones || []}
+            liveCampaigns={liveCampaigns}
+            busyAction={busyAction}
+            onSaveZones={handleSaveGeoZones}
+          />
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 4: SCHEDA GOOGLE MAPS LIVE                                   */}
         {/* ================================================================ */}
         {activeTab === 'maps' && (
           <section
@@ -1249,7 +1212,7 @@ function MarketingDashboardInner({
                     type="url"
                     value={gbpWebsiteUri}
                     onChange={(e) => setGbpWebsiteUri(e.target.value)}
-                    placeholder="https://www.flowerpowerpizza.com/?utm_source=google_maps&utm_medium=organic"
+                    placeholder={MAPS_UTM_URL}
                     className="flex-1 bg-stone-950 border border-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500"
                   />
                   <button
@@ -1285,7 +1248,7 @@ function MarketingDashboardInner({
                   rows={5}
                   value={gbpDescription}
                   onChange={(e) => setGbpDescription(e.target.value)}
-                  placeholder="Carica prima la descrizione attuale oppure scrivi qui la nuova descrizione (autentica pizza tradizionale italiana, pasta fresca, ingredienti importati dall'Italia)..."
+                  placeholder="Carica prima la descrizione attuale oppure scrivi qui la nuova descrizione..."
                   className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500 leading-relaxed"
                 />
                 {gbpForbiddenMatch && (
@@ -1294,9 +1257,6 @@ function MarketingDashboardInner({
                     Termine vietato rilevato: rimuovi riferimenti a &quot;napoletana/Naples&quot; o &quot;forno a legna/wood-fired&quot;.
                   </p>
                 )}
-                <p className="text-[11px] text-stone-400">
-                  Evita di inserire numeri di telefono o link grezzi dentro la descrizione (Google li rifiuta perché hanno campi dedicati).
-                </p>
               </div>
 
               <div className="flex justify-end">
@@ -1320,7 +1280,7 @@ function MarketingDashboardInner({
         )}
 
         {/* ================================================================ */}
-        {/* TAB 4: LINK UTM TRACCIATI                                        */}
+        {/* TAB 5: LINK UTM TRACCIATI                                        */}
         {/* ================================================================ */}
         {activeTab === 'utm' && (
           <div className="space-y-5">
@@ -1328,10 +1288,10 @@ function MarketingDashboardInner({
               <ShieldCheck className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
               <div className="space-y-1 text-xs">
                 <h2 className="font-black text-emerald-300 text-sm">
-                  Strategia margine pieno: nessun codice sconto extra
+                  Esclusività percepita a costo extra zero (`GOOGLE10`)
                 </h2>
                 <p className="text-stone-300 leading-relaxed">
-                  Lo sconto del <strong>10% sul primo ordine delivery</strong> resta attivo per invogliare i nuovi clienti a ordinare sul sito. Usando questi link UTM puliti tracciamo comunque con precisione quanti ordini e Baht netti genera ogni canale (Google Maps, Delivery casa, Hotel e Dine-in).
+                  Il codice <strong>GOOGLE10 (-10%)</strong> è già attivo su Supabase e <strong>non si cumula</strong> col 10% del primo ordine delivery (zero rischio 20%).
                 </p>
               </div>
             </section>
@@ -1420,7 +1380,7 @@ function MarketingDashboardInner({
                     type="text"
                     value={utmPromo}
                     onChange={(e) => setUtmPromo(e.target.value)}
-                    placeholder="Lascia vuoto per 0% extra"
+                    placeholder="GOOGLE10"
                     className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
                   />
                 </div>
@@ -1442,11 +1402,10 @@ function MarketingDashboardInner({
         )}
 
         {/* ================================================================ */}
-        {/* TAB 5: CONNESSIONE GOOGLE (CLOUD · MCC · OAUTH)                  */}
+        {/* TAB 6: CONNESSIONE GOOGLE (AUTOFILL-PROOF)                       */}
         {/* ================================================================ */}
         {activeTab === 'settings' && (
           <div className="space-y-5">
-            {/* Status Summary */}
             <section className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1515,26 +1474,25 @@ function MarketingDashboardInner({
                     {conn?.hasClientSecret ? 'OK' : 'Mancante'}
                   </div>
                   <div className="text-[11px] text-stone-500 mt-0.5">
-                    I segreti non vengono mai mostrati in chiaro
+                    Lette in sicurezza dalle variabili Vercel
                   </div>
                 </div>
                 <div className="bg-stone-950 border border-stone-800 rounded-xl p-3">
                   <div className="text-stone-400 text-[10px] uppercase font-bold">
-                    Promozione 60 Giorni Thailandia
+                    Account Pubblicitario Cliente
                   </div>
                   <div className="font-bold text-emerald-400 mt-1">
-                    {cfgCustomerId ? `Account cliente: ${cfgCustomerId}` : 'Intatta / Protetta'}
+                    {cfgCustomerId || 'Non collegato'}
                   </div>
                   <div className="text-[11px] text-stone-500 mt-0.5">
-                    Lascia vuoto l&apos;ID cliente finché non attivi le spese
+                    Tag sito: GTM-WGKSXSVS (solo flowerpowerpizza.com)
                   </div>
                 </div>
               </div>
 
-              {/* Redirect URIs Box */}
               <div className="bg-stone-950 border border-stone-800 rounded-xl p-3.5 space-y-2">
                 <div className="text-xs font-bold text-amber-300">
-                  Redirect URI da aggiungere in Google Cloud → Credenziali → Flower Power Google Business Studio
+                  Redirect URI configurati in Google Cloud → Flower Power Google Business Studio
                 </div>
                 {[PROD_REDIRECT_URI, LOCAL_REDIRECT_URI].map((uri) => (
                   <div key={uri} className="flex items-center justify-between gap-2">
@@ -1552,13 +1510,14 @@ function MarketingDashboardInner({
               </div>
             </section>
 
-            {/* Config Form */}
+            {/* Config Form (protected against Chrome password autofill!) */}
             <form
               id="mkt-settings-form"
+              autoComplete="off"
               onSubmit={(e) => void handleSaveSettings(e)}
               className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 space-y-4"
             >
-              <h3 className="text-sm font-black text-white">Configurazione ID &amp; Credenziali</h3>
+              <h3 className="text-sm font-black text-white">Configurazione ID &amp; Sede</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label htmlFor="mkt-cfg-project" className="text-[11px] font-bold text-stone-400">
@@ -1566,7 +1525,9 @@ function MarketingDashboardInner({
                   </label>
                   <input
                     id="mkt-cfg-project"
+                    name="gcp_project_ref"
                     type="text"
+                    autoComplete="off"
                     value={cfgProjectId}
                     onChange={(e) => setCfgProjectId(e.target.value)}
                     className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
@@ -1578,7 +1539,9 @@ function MarketingDashboardInner({
                   </label>
                   <input
                     id="mkt-cfg-mcc"
+                    name="mcc_account_ref"
                     type="text"
+                    autoComplete="off"
                     value={cfgMccId}
                     onChange={(e) => setCfgMccId(e.target.value)}
                     className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
@@ -1589,14 +1552,16 @@ function MarketingDashboardInner({
                     htmlFor="mkt-cfg-customer"
                     className="text-[11px] font-bold text-stone-400"
                   >
-                    ID Account Pubblicitario Cliente (opzionale)
+                    ID Account Pubblicitario Cliente
                   </label>
                   <input
                     id="mkt-cfg-customer"
+                    name="ads_customer_ref"
                     type="text"
+                    autoComplete="off"
                     value={cfgCustomerId}
                     onChange={(e) => setCfgCustomerId(e.target.value)}
-                    placeholder="Lascia vuoto finché non attivi la promo"
+                    placeholder="734-924-9864"
                     className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
                   />
                 </div>
@@ -1609,7 +1574,9 @@ function MarketingDashboardInner({
                   </label>
                   <input
                     id="mkt-cfg-redirect"
+                    name="oauth_redirect_ref"
                     type="text"
+                    autoComplete="off"
                     value={cfgRedirectUri}
                     onChange={(e) => setCfgRedirectUri(e.target.value)}
                     className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
@@ -1621,7 +1588,9 @@ function MarketingDashboardInner({
                   </label>
                   <input
                     id="mkt-cfg-version"
+                    name="ads_api_version_ref"
                     type="text"
+                    autoComplete="off"
                     value={cfgAdsVersion}
                     onChange={(e) => setCfgAdsVersion(e.target.value)}
                     className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
@@ -1656,7 +1625,9 @@ function MarketingDashboardInner({
                   ) : (
                     <input
                       id="mkt-cfg-location-select"
+                      name="gbp_location_ref"
                       type="text"
+                      autoComplete="off"
                       value={cfgLocationName}
                       onChange={(e) => setCfgLocationName(e.target.value)}
                       placeholder="locations/..."
@@ -1666,57 +1637,77 @@ function MarketingDashboardInner({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-stone-800">
-                <div className="space-y-1">
-                  <label
-                    htmlFor="mkt-cfg-client-id"
-                    className="text-[11px] font-bold text-stone-400"
-                  >
-                    Client ID OAuth {conn?.hasClientId ? '(già salvato)' : ''}
-                  </label>
-                  <input
-                    id="mkt-cfg-client-id"
-                    type="text"
-                    value={cfgClientId}
-                    onChange={(e) => setCfgClientId(e.target.value)}
-                    placeholder={conn?.hasClientId ? 'Lascia vuoto per mantenere' : 'xxxx.apps.googleusercontent.com'}
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label
-                    htmlFor="mkt-cfg-client-secret"
-                    className="text-[11px] font-bold text-stone-400"
-                  >
-                    Client Secret OAuth {conn?.hasClientSecret ? '(già salvato)' : ''}
-                  </label>
-                  <input
-                    id="mkt-cfg-client-secret"
-                    type="password"
-                    autoComplete="off"
-                    value={cfgClientSecret}
-                    onChange={(e) => setCfgClientSecret(e.target.value)}
-                    placeholder={conn?.hasClientSecret ? 'Lascia vuoto per mantenere' : 'GOCSPX-...'}
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label
-                    htmlFor="mkt-cfg-dev-token"
-                    className="text-[11px] font-bold text-stone-400"
-                  >
-                    Developer Token (facoltativo legacy)
-                  </label>
-                  <input
-                    id="mkt-cfg-dev-token"
-                    type="password"
-                    autoComplete="off"
-                    value={cfgDevToken}
-                    onChange={(e) => setCfgDevToken(e.target.value)}
-                    placeholder="Non più obbligatorio con Explorer"
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
-                  />
-                </div>
+              {/* Manual Secret Override (HIDDEN by default -> zero Chrome autofill!) */}
+              <div className="pt-2 border-t border-stone-800 space-y-3">
+                <button
+                  id="mkt-toggle-secret-override"
+                  type="button"
+                  onClick={() => setShowSecretOverride((v) => !v)}
+                  className="text-xs font-bold text-stone-400 hover:text-amber-300 transition-colors"
+                >
+                  {showSecretOverride
+                    ? '▾ Nascondi sovrascrittura manuale Client ID / Secret'
+                    : '▸ Sovrascrivi manualmente Client ID / Secret (opzionale)'}
+                </button>
+
+                {showSecretOverride && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="mkt-cfg-client-id"
+                        className="text-[11px] font-bold text-stone-400"
+                      >
+                        Nuovo Client ID OAuth
+                      </label>
+                      <input
+                        id="mkt-cfg-client-id"
+                        name="fp_oauth_cid_manual"
+                        type="text"
+                        autoComplete="new-password"
+                        value={cfgClientId}
+                        onChange={(e) => setCfgClientId(e.target.value)}
+                        placeholder="Lascia vuoto per mantenere Vercel"
+                        className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="mkt-cfg-client-secret"
+                        className="text-[11px] font-bold text-stone-400"
+                      >
+                        Nuovo Client Secret OAuth
+                      </label>
+                      <input
+                        id="mkt-cfg-client-secret"
+                        name="fp_oauth_sec_manual"
+                        type="password"
+                        autoComplete="new-password"
+                        value={cfgClientSecret}
+                        onChange={(e) => setCfgClientSecret(e.target.value)}
+                        placeholder="Lascia vuoto per mantenere Vercel"
+                        className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="mkt-cfg-dev-token"
+                        className="text-[11px] font-bold text-stone-400"
+                      >
+                        Developer Token (legacy)
+                      </label>
+                      <input
+                        id="mkt-cfg-dev-token"
+                        name="fp_ads_dev_manual"
+                        type="password"
+                        autoComplete="new-password"
+                        value={cfgDevToken}
+                        onChange={(e) => setCfgDevToken(e.target.value)}
+                        placeholder="Non obbligatorio con Explorer"
+                        className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end">
@@ -1738,204 +1729,6 @@ function MarketingDashboardInner({
           </div>
         )}
       </main>
-
-      {/* Campaign Modal */}
-      {editingCampaign && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <form
-            id="mkt-campaign-modal-form"
-            onSubmit={(e) => void handleSaveCampaign(e)}
-            className="w-full max-w-lg bg-stone-900 border border-stone-700 rounded-2xl p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-white">
-                {editingCampaign.id ? 'Modifica Campagna' : 'Nuova Campagna'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditingCampaign(null)}
-                aria-label="Chiudi finestra"
-                className="text-stone-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <label htmlFor="mkt-camp-name" className="text-xs font-bold text-stone-300">
-                  Nome Campagna
-                </label>
-                <input
-                  id="mkt-camp-name"
-                  type="text"
-                  required
-                  value={editingCampaign.name || ''}
-                  onChange={(e) =>
-                    setEditingCampaign((prev) => ({ ...prev, name: e.target.value }))
-                  }
-                  className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-sm text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="mkt-camp-platform" className="text-xs font-bold text-stone-300">
-                    Piattaforma
-                  </label>
-                  <select
-                    id="mkt-camp-platform"
-                    value={editingCampaign.platform || 'google_ads'}
-                    onChange={(e) =>
-                      setEditingCampaign((prev) => ({
-                        ...prev,
-                        platform: e.target.value as MarketingPlatform,
-                      }))
-                    }
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-2.5 py-2 text-xs text-white"
-                  >
-                    <option value="google_ads">Google Ads</option>
-                    <option value="google_maps">Google Maps</option>
-                    <option value="tiktok">TikTok</option>
-                    <option value="meta">Meta</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="mkt-camp-channel" className="text-xs font-bold text-stone-300">
-                    Canale
-                  </label>
-                  <select
-                    id="mkt-camp-channel"
-                    value={editingCampaign.channel || 'delivery'}
-                    onChange={(e) =>
-                      setEditingCampaign((prev) => ({
-                        ...prev,
-                        channel: e.target.value as MarketingChannel,
-                      }))
-                    }
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-2.5 py-2 text-xs text-white"
-                  >
-                    <option value="delivery">Delivery Casa</option>
-                    <option value="hotel">Hotel Ranong</option>
-                    <option value="dine_in">Dine-in</option>
-                    <option value="general">Generale</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="mkt-camp-status" className="text-xs font-bold text-stone-300">
-                    Stato
-                  </label>
-                  <select
-                    id="mkt-camp-status"
-                    value={editingCampaign.status || 'draft'}
-                    onChange={(e) =>
-                      setEditingCampaign((prev) => ({
-                        ...prev,
-                        status: e.target.value as MarketingCampaignStatus,
-                      }))
-                    }
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-2.5 py-2 text-xs text-white"
-                  >
-                    <option value="draft">Bozza</option>
-                    <option value="active">Attiva</option>
-                    <option value="paused">In pausa</option>
-                    <option value="ended">Conclusa</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="mkt-camp-budget" className="text-xs font-bold text-stone-300">
-                    Budget (THB)
-                  </label>
-                  <input
-                    id="mkt-camp-budget"
-                    type="number"
-                    min={0}
-                    step={50}
-                    value={editingCampaign.budget_thb ?? 0}
-                    onChange={(e) =>
-                      setEditingCampaign((prev) => ({
-                        ...prev,
-                        budget_thb: Number(e.target.value) || 0,
-                      }))
-                    }
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-sm text-white"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="mkt-camp-promo" className="text-xs font-bold text-stone-300">
-                    Codice Promo (opzionale)
-                  </label>
-                  <input
-                    id="mkt-camp-promo"
-                    type="text"
-                    value={editingCampaign.promo_code || ''}
-                    onChange={(e) =>
-                      setEditingCampaign((prev) => ({
-                        ...prev,
-                        promo_code: e.target.value || null,
-                      }))
-                    }
-                    placeholder="Vuoto = 0% extra"
-                    className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-sm text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="mkt-camp-url" className="text-xs font-bold text-stone-300">
-                  URL di Destinazione (UTM)
-                </label>
-                <input
-                  id="mkt-camp-url"
-                  type="url"
-                  value={editingCampaign.landing_url || ''}
-                  onChange={(e) =>
-                    setEditingCampaign((prev) => ({ ...prev, landing_url: e.target.value }))
-                  }
-                  className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="mkt-camp-notes" className="text-xs font-bold text-stone-300">
-                  Note Strategiche
-                </label>
-                <textarea
-                  id="mkt-camp-notes"
-                  rows={3}
-                  value={editingCampaign.notes || ''}
-                  onChange={(e) =>
-                    setEditingCampaign((prev) => ({ ...prev, notes: e.target.value }))
-                  }
-                  className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingCampaign(null)}
-                className="text-xs font-bold text-stone-300 bg-stone-800 hover:bg-stone-700 px-4 py-2 rounded-xl"
-              >
-                Annulla
-              </button>
-              <button
-                id="mkt-camp-submit-btn"
-                type="submit"
-                disabled={busyAction !== null}
-                className="inline-flex items-center gap-1.5 text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 px-4 py-2 rounded-xl disabled:opacity-50"
-              >
-                {busyAction === 'save-campaign' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Salva Campagna</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Explicit Confirmation Modal Before Updating Live Google Business Profile */}
       {showGbpConfirmModal && (
