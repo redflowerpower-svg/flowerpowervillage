@@ -57,6 +57,7 @@ interface GoogleAdsRemotePanelProps {
     rename?: string;
     status?: 'PAUSED' | 'ENABLED';
     dailyBudgetThb?: number;
+    maxCpcThb?: number;
     hardenSettings?: boolean;
     remove?: boolean;
   }) => Promise<void>;
@@ -84,10 +85,11 @@ export function GoogleAdsRemotePanel({
     onConfirm: () => Promise<void>;
   } | null>(null);
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
+  const [cpcDrafts, setCpcDrafts] = useState<Record<string, string>>({});
   const [customNegative, setCustomNegative] = useState<string>('');
   const [cleanName, setCleanName] = useState<string>('ranong_unified_search');
   const [cleanBudget, setCleanBudget] = useState<string>('66');
-  const [cleanMaxCpc, setCleanMaxCpc] = useState<string>('12');
+  const [cleanMaxCpc, setCleanMaxCpc] = useState<string>('5');
   const [useSurgicalZones, setUseSurgicalZones] = useState<boolean>(true);
 
   const primaryCampaign = liveCampaigns[0];
@@ -121,7 +123,7 @@ export function GoogleAdsRemotePanel({
             onClick={() => {
               const name = cleanName.trim() || 'ranong_unified_search';
               const dailyBudgetThb = Math.max(10, Number(cleanBudget) || 66);
-              const maxCpcThb = Math.max(2, Number(cleanMaxCpc) || 12);
+              const maxCpcThb = Math.max(1, Number(cleanMaxCpc) || 5);
               setConfirmAction({
                 title: 'Creare Nuova Campagna Pulita (IN PAUSA)?',
                 message: `Verrà creata "${name}" su Google Ads (734-924-9864) con tetto ${dailyBudgetThb} ฿/giorno (max ${maxCpcThb} ฿/clic), 2 gruppi annunci EN + TH, orari 10:30-21:30, 3 cerchi GPS chirurgici, 12 parole negative e link GOOGLE10. Stato iniziale: IN PAUSA (spesa 0 ฿).`,
@@ -175,7 +177,7 @@ export function GoogleAdsRemotePanel({
             <input
               id="mkt-clean-cpc-input"
               type="number"
-              min={2}
+              min={1}
               step={1}
               value={cleanMaxCpc}
               onChange={(e) => setCleanMaxCpc(e.target.value)}
@@ -267,7 +269,10 @@ export function GoogleAdsRemotePanel({
                 !camp.targetSearchNetwork &&
                 camp.positiveGeoTargetType === 'PRESENCE';
               const draftBudget = budgetDrafts[camp.id] ?? String(camp.dailyBudgetThb || 66);
-              const groupCount = liveAdGroups.filter((ag) => ag.campaignId === camp.id).length;
+              const campAdGroups = liveAdGroups.filter((ag) => ag.campaignId === camp.id);
+              const groupCount = campAdGroups.length;
+              const liveMaxCpc = campAdGroups.reduce((max, ag) => Math.max(max, ag.cpcBidThb || 0), 0);
+              const draftCpc = cpcDrafts[camp.id] ?? String(liveMaxCpc > 0 ? liveMaxCpc : 5);
 
               return (
                 <article
@@ -320,6 +325,17 @@ export function GoogleAdsRemotePanel({
                         <span className="px-2 py-0.5 rounded border border-stone-700 bg-stone-900 text-stone-300">
                           Gruppi annunci: {groupCount}
                         </span>
+                        {liveMaxCpc > 0 && (
+                          <span
+                            className={`px-2 py-0.5 rounded border font-semibold ${
+                              liveMaxCpc <= 6
+                                ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                                : 'bg-amber-950/60 text-amber-300 border-amber-700/50'
+                            }`}
+                          >
+                            Max CPC: {liveMaxCpc} ฿
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -443,6 +459,46 @@ export function GoogleAdsRemotePanel({
                       className="text-xs font-bold bg-stone-800 hover:bg-stone-700 text-amber-300 border border-stone-700 px-3 py-1 rounded-lg"
                     >
                       Aggiorna Budget
+                    </button>
+
+                    <span className="hidden sm:inline text-stone-700 mx-1">|</span>
+
+                    <label
+                      htmlFor={`mkt-live-cpc-${camp.id}`}
+                      className="text-xs font-bold text-stone-400"
+                    >
+                      Max CPC (฿/clic):
+                    </label>
+                    <input
+                      id={`mkt-live-cpc-${camp.id}`}
+                      type="number"
+                      min={1}
+                      step={0.5}
+                      value={draftCpc}
+                      onChange={(e) =>
+                        setCpcDrafts((prev) => ({ ...prev, [camp.id]: e.target.value }))
+                      }
+                      className="w-20 bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1 text-xs font-bold text-white"
+                    />
+                    <button
+                      id={`mkt-btn-update-cpc-${camp.id}`}
+                      type="button"
+                      disabled={busyAction !== null || groupCount === 0}
+                      onClick={() => {
+                        const targetCpc = Math.max(1, Number(draftCpc) || 5);
+                        setConfirmAction({
+                          title: 'Aggiornare Max CPC su tutti i Gruppi Annunci?',
+                          message: `Il tetto massimo per clic di tutti i gruppi annunci di "${camp.name}" verrà impostato a ${targetCpc} ฿ (${Math.round(targetCpc * 1_000_000).toLocaleString('it-IT')} micros). La campagna resta nello stato attuale.`,
+                          onConfirm: () =>
+                            onMutateLive({
+                              campaignResourceName: camp.resourceName,
+                              maxCpcThb: targetCpc,
+                            }),
+                        });
+                      }}
+                      className="text-xs font-bold bg-stone-800 hover:bg-stone-700 text-sky-300 border border-stone-700 px-3 py-1 rounded-lg disabled:opacity-50"
+                    >
+                      Aggiorna Max CPC
                     </button>
                   </div>
                 </article>

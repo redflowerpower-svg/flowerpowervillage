@@ -2102,6 +2102,8 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
           ad_group.id,
           ad_group.name,
           ad_group.status,
+          ad_group.resource_name,
+          ad_group.cpc_bid_micros,
           campaign.id,
           campaign.name
         FROM ad_group
@@ -2173,6 +2175,10 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         id: String(r?.adGroup?.id || ""),
         name: String(r?.adGroup?.name || ""),
         status: String(r?.adGroup?.status || ""),
+        resourceName: r?.adGroup?.resourceName ? String(r.adGroup.resourceName) : undefined,
+        cpcBidThb: r?.adGroup?.cpcBidMicros
+          ? Math.round((Number(r.adGroup.cpcBidMicros) / 1_000_000) * 100) / 100
+          : 0,
         campaignId: String(r?.campaign?.id || ""),
         campaignName: String(r?.campaign?.name || ""),
       }));
@@ -2506,6 +2512,58 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
         applied.push("budget.amount_micros");
       }
 
+      // Optional Max CPC update on all non-removed ad groups of this campaign
+      if (Number.isFinite(Number(body.maxCpcThb)) && Number(body.maxCpcThb) > 0) {
+        const campaignIdMatch = campaignResourceName.match(/campaigns\/(\d+)/);
+        const campaignId = campaignIdMatch ? campaignIdMatch[1] : "";
+        if (!campaignId) {
+          return res.status(400).json({ ok: false, error: "ID campagna non valido per aggiornare Max CPC." });
+        }
+        const agListRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              query: `SELECT ad_group.resource_name FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED'`,
+            }),
+          },
+          accessToken,
+          config,
+          true
+        );
+        if (!agListRes.ok) {
+          return res.status(agListRes.status).json({
+            ok: false,
+            error: agListRes.data?.error?.message || `Errore lettura gruppi annunci (HTTP ${agListRes.status})`,
+          });
+        }
+        const cpcBidMicros = String(Math.round(Math.max(1, Number(body.maxCpcThb)) * 1_000_000));
+        const agOps = (Array.isArray(agListRes.data?.results) ? agListRes.data.results : [])
+          .map((r: any) => String(r?.adGroup?.resourceName || ""))
+          .filter(Boolean)
+          .map((resourceName: string) => ({
+            updateMask: "cpc_bid_micros",
+            update: { resourceName, cpcBidMicros },
+          }));
+        if (agOps.length === 0) {
+          return res.status(404).json({ ok: false, error: "Nessun gruppo annunci trovato su questa campagna." });
+        }
+        const agMutRes = await fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/adGroups:mutate`,
+          { method: "POST", body: JSON.stringify({ operations: agOps }) },
+          accessToken,
+          config,
+          true
+        );
+        if (!agMutRes.ok) {
+          return res.status(agMutRes.status).json({
+            ok: false,
+            error: agMutRes.data?.error?.message || `Errore aggiornamento Max CPC (HTTP ${agMutRes.status})`,
+          });
+        }
+        applied.push("ad_group.cpc_bid_micros");
+      }
+
       return res.status(200).json({ ok: true, applied });
     }
 
@@ -2525,7 +2583,7 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
       if (nameErr) return res.status(400).json({ ok: false, error: nameErr });
 
       const dailyBudgetThb = Math.max(10, Math.round(Number(body.dailyBudgetThb || 66) * 100) / 100);
-      const maxCpcThb = Math.max(2, Math.round(Number(body.maxCpcThb || 12) * 100) / 100);
+      const maxCpcThb = Math.max(1, Math.round(Number(body.maxCpcThb || 5) * 100) / 100);
 
       // Brand guard over all built-in ad copy before touching Google Ads
       const allAdStrings = [
