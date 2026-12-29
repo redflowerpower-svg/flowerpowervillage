@@ -353,7 +353,7 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
     {
       id: "fpp_bank",
       label: "1. Estratto Conto Banca Flower Power Pizza",
-      description: "File PDF scaricato da KBank Kasikorn (conto 782-0, sblocco automatico pwd 09083 se protetto).",
+      description: "File PDF scaricato da KBank Kasikorn (conto 782-0, sblocco automatico tramite KBANK_PDF_PASSWORD se protetto).",
       kind: "upload",
       ready: fppScan.matched.length > 0 && !fppPasswordProtected,
       filesInPon: fppScan.matched,
@@ -365,7 +365,7 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
     {
       id: "fpv_bank",
       label: "2. Estratto Conto Banca Flower Power Village",
-      description: "File PDF scaricato da KBank Kasikorn (conto 786-7, sblocco automatico pwd 09083 se protetto).",
+      description: "File PDF scaricato da KBank Kasikorn (conto 786-7, sblocco automatico tramite KBANK_PDF_PASSWORD se protetto).",
       kind: "upload",
       ready: fpvScan.matched.length > 0 && !fpvPasswordProtected,
       filesInPon: fpvScan.matched,
@@ -391,7 +391,7 @@ export async function scanPonMonthStatus(year: number, month: number): Promise<P
       id: "kpsr",
       label: "4. Kshop QR Code Pizzeria (Senza Password)",
       description:
-        "File PDF da Kshop (KPSR_*.pdf). Rimuove la password 7820 e salva con il nome Pon.",
+        "File PDF da Kshop (KPSR_*.pdf). Rimuove la password (KSHOP_PDF_PASSWORD) e salva con il nome Pon.",
       kind: "upload",
       ready: kpsrScan.matched.length > 0 && !kpsrPasswordProtected,
       filesInPon: kpsrScan.matched,
@@ -458,11 +458,13 @@ export async function saveUploadedPonFile(params: {
   let unlockedPdf = false;
 
   if (params.slot === "kpsr") {
-    const res = await unlockPdfBuffer(params.buffer, params.password || "7820");
+    const pwd = (params.password || getAccountingEnv("KSHOP_PDF_PASSWORD")).trim();
+    const res = await unlockPdfBuffer(params.buffer, pwd);
     outputBuffer = res.buffer;
     unlockedPdf = !res.alreadyUnlocked;
   } else if (params.slot === "fpp_bank" || params.slot === "fpv_bank") {
-    const res = await unlockPdfBuffer(params.buffer, params.password || "09083");
+    const pwd = (params.password || getAccountingEnv("KBANK_PDF_PASSWORD")).trim();
+    const res = await unlockPdfBuffer(params.buffer, pwd);
     outputBuffer = res.buffer;
     unlockedPdf = !res.alreadyUnlocked;
   }
@@ -486,7 +488,11 @@ export async function unlockExistingPonPdf(params: {
   }
 
   const slot = params.slot || "kpsr";
-  const defaultPwd = slot === "kpsr" ? "7820" : "09083";
+  const defaultPwd = (
+    slot === "kpsr"
+      ? getAccountingEnv("KSHOP_PDF_PASSWORD")
+      : getAccountingEnv("KBANK_PDF_PASSWORD")
+  ).trim();
   const targetName = getPonTargetFileName(slot, params.year, params.month);
   const legacyRegex =
     slot === "fpp_bank"
@@ -529,7 +535,7 @@ export async function unlockExistingKpsrInPon(params: {
   return unlockExistingPonPdf({
     ...params,
     slot: "kpsr",
-    password: params.password || "7820",
+    password: (params.password || getAccountingEnv("KSHOP_PDF_PASSWORD")).trim(),
   });
 }
 

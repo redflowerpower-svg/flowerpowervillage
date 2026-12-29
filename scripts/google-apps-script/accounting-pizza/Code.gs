@@ -227,7 +227,7 @@ function verifyTelegramInitData_(authPayload) {
   }
 
   if (!initDataRaw) {
-    var expectedPin = (getProp_("APP_PIN") || "1475").trim();
+    var expectedPin = String(getProp_("APP_PIN") || "").trim();
     if (!expectedPin) throw new Error("APP_PIN / API_SECRET is not configured.");
     if (!pin || pin !== expectedPin) {
       throw new Error("PIN_REQUIRED");

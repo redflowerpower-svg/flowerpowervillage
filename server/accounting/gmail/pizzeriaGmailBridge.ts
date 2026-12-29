@@ -183,10 +183,11 @@ export async function importKshopFromGmail(
     }
   }
 
-  // 2. Unlock KPSR PDF (default 7820) and save directly into Pon Slot 4
+  // 2. Unlock KPSR PDF (uses KSHOP_PDF_PASSWORD from .env.local if omitted) and save directly into Pon Slot 4
   if (kshop.pdfBase64) {
     const rawBuf = Buffer.from(kshop.pdfBase64, "base64");
-    const unlocked = await unlockPdfBuffer(rawBuf, options.password || "7820");
+    const pwd = (options.password || getAccountingEnv("KSHOP_PDF_PASSWORD")).trim();
+    const unlocked = await unlockPdfBuffer(rawBuf, pwd);
     const { ponPeriodFolder, driveMounted } = resolvePonPeriodFolder(year, month);
     const targetName = getPonTargetFileName("kpsr", year, month);
     result.pdfFileName = targetName;
@@ -292,7 +293,7 @@ export async function importKbankFromGmail(
   unlockedFiles: string[];
 }> {
   const targetSlot = options.slot || "both";
-  const pwd = options.password || "09083";
+  const pwd = (options.password || getAccountingEnv("KBANK_PDF_PASSWORD")).trim();
   const payload =
     options.preloaded && !isDedicatedKbankBridgeConfigured()
       ? options.preloaded

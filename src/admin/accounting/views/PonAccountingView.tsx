@@ -44,7 +44,7 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
   const [status, setStatus] = useState<PonMonthStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [kpsrPassword, setKpsrPassword] = useState<string>("7820");
+  const [kpsrPassword, setKpsrPassword] = useState<string>("");
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadStatus = useCallback(async (y: number, m: number) => {
@@ -78,8 +78,8 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
       fd.append("year", String(year));
       fd.append("month", String(month));
       fd.append("slot", slot);
-      if (slot === "kpsr") {
-        fd.append("password", kpsrPassword || "7820");
+      if (slot === "kpsr" && kpsrPassword.trim()) {
+        fd.append("password", kpsrPassword.trim());
       }
       fd.append("file", file);
 
@@ -111,7 +111,7 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
   async function handleUnlockExistingPdf(slot: PonUploadSlot, fileName?: string) {
     setBusyAction(`unlock-${slot}`);
     setMessage(null);
-    const pwd = slot === "kpsr" ? kpsrPassword || "7820" : "09083";
+    const pwd = slot === "kpsr" ? kpsrPassword.trim() || undefined : undefined;
     try {
       const res = await fetch("/api/acc/pon-accounting", {
         method: "POST",
@@ -160,7 +160,6 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
           year,
           month,
           slot,
-          password: "09083",
         }),
       });
       const data = await res.json();
@@ -173,7 +172,7 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
       if (saved.length > 0) {
         setMessage({
           type: "ok",
-          text: `Estratto KBank importato da Gmail: ${saved.join(", ")}${unlocked.length > 0 ? " (sbloccato 09083)" : ""}.`,
+          text: `Estratto KBank importato da Gmail: ${saved.join(", ")}${unlocked.length > 0 ? " (sbloccato automaticamente)" : ""}.`,
         });
       } else {
         setMessage({
@@ -202,7 +201,7 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
           action: "import-kshop",
           year,
           month,
-          password: kpsrPassword || "7820",
+          ...(kpsrPassword.trim() ? { password: kpsrPassword.trim() } : {}),
         }),
       });
       const data = await res.json();
@@ -213,7 +212,7 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
       if (data.result?.found) {
         setMessage({
           type: "ok",
-          text: `K-Shop importato da Gmail${data.result.pdfFileName ? `: ${data.result.pdfFileName} (sbloccato ${kpsrPassword || "7820"})` : ""}${data.result.csvFileName ? ` + CSV ${data.result.csvFileName}` : ""}.`,
+          text: `K-Shop importato da Gmail${data.result.pdfFileName ? `: ${data.result.pdfFileName} (sbloccato)` : ""}${data.result.csvFileName ? ` + CSV ${data.result.csvFileName}` : ""}.`,
         });
       } else {
         setMessage({
@@ -610,7 +609,7 @@ export function PonAccountingView({ onNavigate }: { onNavigate: (sub: Accounting
                                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
                                   >
                                     <Unlock className="h-3 w-3" />
-                                    {isKpsr ? "Rimuovi Password" : "Rimuovi Password (09083)"}
+                                    {isKpsr ? "Rimuovi Password" : "Rimuovi Password"}
                                   </button>
                                 )}
                               </li>
