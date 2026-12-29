@@ -6,9 +6,12 @@ import type {
   GeoZonePin,
   GoogleAdsChildAccount,
   GoogleLocationInfo,
+  LiveGoogleAdsAd,
   LiveGoogleAdsAdGroup,
   LiveGoogleAdsCampaign,
   LiveGoogleAdsCriterion,
+  LiveGoogleAdsImageAsset,
+  LiveGoogleAdsKeyword,
   MarketingCampaign,
   MarketingConnectionState,
   MarketingDashboardPayload,
@@ -145,6 +148,9 @@ export function inspectLiveGoogleAds() {
     campaigns: LiveGoogleAdsCampaign[];
     adGroups: LiveGoogleAdsAdGroup[];
     criteria: LiveGoogleAdsCriterion[];
+    ads?: LiveGoogleAdsAd[];
+    images?: LiveGoogleAdsImageAsset[];
+    keywords?: LiveGoogleAdsKeyword[];
   }>('/api/marketing-api', {
     method: 'POST',
     body: JSON.stringify({ action: 'ads-inspect-campaigns' }),
@@ -168,7 +174,7 @@ export function mutateLiveGoogleAdsCampaign(payload: {
   hardenSettings?: boolean;
   remove?: boolean;
 }) {
-  return authFetch<{ ok: true; applied: string[] }>('/api/marketing-api', {
+  return authFetch<{ ok: true; applied: string[]; telegramNotified?: boolean }>('/api/marketing-api', {
     method: 'POST',
     body: JSON.stringify({ action: 'ads-mutate-campaign', ...payload }),
   });

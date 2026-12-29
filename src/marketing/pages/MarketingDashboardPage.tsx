@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -56,9 +56,12 @@ import type {
   AiAnalystReport,
   GbpLiveLocationDetails,
   GeoZonePin,
+  LiveGoogleAdsAd,
   LiveGoogleAdsAdGroup,
   LiveGoogleAdsCampaign,
   LiveGoogleAdsCriterion,
+  LiveGoogleAdsImageAsset,
+  LiveGoogleAdsKeyword,
   MarketingCampaign,
   MarketingDashboardPayload,
   MarketingTab,
@@ -172,10 +175,14 @@ function MarketingDashboardInner({
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Live Google Ads remote state (fetched only on explicit click)
+  // Live Google Ads remote state (fetched only on explicit click or ?tab=remote&inspect=1)
+  const autoInspectDoneRef = useRef<boolean>(false);
   const [liveCampaigns, setLiveCampaigns] = useState<LiveGoogleAdsCampaign[]>([]);
   const [liveAdGroups, setLiveAdGroups] = useState<LiveGoogleAdsAdGroup[]>([]);
   const [liveCriteria, setLiveCriteria] = useState<LiveGoogleAdsCriterion[]>([]);
+  const [liveAds, setLiveAds] = useState<LiveGoogleAdsAd[]>([]);
+  const [liveImages, setLiveImages] = useState<LiveGoogleAdsImageAsset[]>([]);
+  const [liveKeywords, setLiveKeywords] = useState<LiveGoogleAdsKeyword[]>([]);
 
   // GBP Live Editor state
   const [gbpLive, setGbpLive] = useState<GbpLiveLocationDetails | null>(null);
@@ -234,6 +241,35 @@ function MarketingDashboardInner({
   useEffect(() => {
     void loadDashboard(dateFrom, dateTo);
   }, [dateFrom, dateTo, loadDashboard]);
+
+  // One-shot auto-load when opening the deep link from Telegram activation alert
+  useEffect(() => {
+    if (autoInspectDoneRef.current) return;
+    if (searchParams.get('tab') === 'remote' && searchParams.get('inspect') === '1') {
+      autoInspectDoneRef.current = true;
+      setActiveTab('remote');
+      void (async () => {
+        setBusyAction('inspect-ads');
+        try {
+          const res = await inspectLiveGoogleAds();
+          setLiveCampaigns(res.campaigns);
+          setLiveAdGroups(res.adGroups);
+          setLiveCriteria(res.criteria);
+          setLiveAds(res.ads || []);
+          setLiveImages(res.images || []);
+          setLiveKeywords(res.keywords || []);
+          showToast(
+            true,
+            `Anteprima live caricata (${res.apiVersion}): ${res.campaigns.length} campagne, ${(res.ads || []).length} annunci, ${(res.images || []).length} foto.`
+          );
+        } catch (err: any) {
+          showToast(false, err?.message || 'Errore lettura campagne Google Ads.');
+        } finally {
+          setBusyAction(null);
+        }
+      })();
+    }
+  }, [searchParams, showToast]);
 
   // Surface OAuth callback status once when redirected back from Google
   useEffect(() => {
@@ -347,9 +383,12 @@ function MarketingDashboardInner({
       setLiveCampaigns(res.campaigns);
       setLiveAdGroups(res.adGroups);
       setLiveCriteria(res.criteria);
+      setLiveAds(res.ads || []);
+      setLiveImages(res.images || []);
+      setLiveKeywords(res.keywords || []);
       showToast(
         true,
-        `Stato live Google Ads (${res.apiVersion}): ${res.campaigns.length} campagne, ${res.adGroups.length} gruppi annunci.`
+        `Stato live Google Ads (${res.apiVersion}): ${res.campaigns.length} campagne, ${res.adGroups.length} gruppi annunci, ${(res.ads || []).length} annunci, ${(res.images || []).length} foto.`
       );
     } catch (err: any) {
       showToast(false, err?.message || 'Errore lettura campagne Google Ads.');
@@ -400,8 +439,18 @@ function MarketingDashboardInner({
         true,
         payload.remove
           ? 'Campagna Google Ads rimossa definitivamente.'
+          : payload.status === 'ENABLED'
+          ? res.telegramNotified
+            ? 'Campagna Google Ads ATTIVATA! Notifica e anteprima inviate su Telegram (topic #457).'
+            : 'Campagna Google Ads ATTIVATA!'
           : `Campagna Google Ads aggiornata (${res.applied.length} campi salvati).`
       );
+      if (payload.remove) {
+        setLiveCampaigns((prev) =>
+          prev.filter((c) => c.resourceName !== payload.campaignResourceName)
+        );
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      }
       await handleInspectLiveAds();
     } catch (err: any) {
       showToast(false, err?.message || 'Errore modifica campagna Google Ads.');
@@ -1212,6 +1261,9 @@ function MarketingDashboardInner({
             liveCampaigns={liveCampaigns}
             liveAdGroups={liveAdGroups}
             liveCriteria={liveCriteria}
+            liveAds={liveAds}
+            liveImages={liveImages}
+            liveKeywords={liveKeywords}
             localCampaigns={data.campaigns}
             soldOutDishIds={data.soldOutDishIds || []}
             busyAction={busyAction}

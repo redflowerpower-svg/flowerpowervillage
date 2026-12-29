@@ -180,6 +180,45 @@ export interface LiveGoogleAdsCriterion {
   radiusKm: number | null;
   lat: number | null;
   lng: number | null;
+  schedule?: {
+    dayOfWeek: string;
+    startHour: number;
+    startMinute: string;
+    endHour: number;
+    endMinute: string;
+  } | null;
+}
+
+export interface LiveGoogleAdsAd {
+  campaignId: string;
+  adGroupId: string;
+  adGroupName: string;
+  status: string;
+  approvalStatus: string;
+  finalUrls: string[];
+  path1: string;
+  path2: string;
+  headlines: string[];
+  descriptions: string[];
+}
+
+export interface LiveGoogleAdsImageAsset {
+  campaignId: string;
+  status: string;
+  resourceName: string;
+  name: string;
+  url: string;
+  width: number;
+  height: number;
+}
+
+export interface LiveGoogleAdsKeyword {
+  campaignId: string;
+  adGroupId: string;
+  adGroupName: string;
+  status: string;
+  text: string;
+  matchType: string;
 }
 
 export interface AdsDeepSnapshot {
