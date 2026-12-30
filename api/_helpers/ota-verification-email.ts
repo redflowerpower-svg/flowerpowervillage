@@ -9,6 +9,12 @@ import {
 } from './octorate-catalog.js';
 import { formatDateDMY, toThailandDateStr } from './date-formatter.js';
 import { sendDepartmentTelegramMessage } from './telegram.js';
+import { parseOctorateTimestampMs } from './octorate-client.js';
+import {
+  isEligibleForRoom4AcExperiment,
+  loadRoom4ExperimentConfig,
+  prependAcIncludedHeader
+} from './room4-ac-experiment.js';
 
 export type OtaGuestLang = 'EN' | 'IT' | 'DE' | 'FR' | 'TH';
 export type AcMode = 'included' | 'pay_per_use' | 'not_available';
@@ -863,6 +869,19 @@ export async function sendOtaVerificationShield(
     }
   }
 
+  const room4ExpConfig = await loadRoom4ExperimentConfig(context.supabaseAdmin);
+  const room4ExpCheck = isEligibleForRoom4AcExperiment({
+    booking: workingBooking,
+    config: room4ExpConfig,
+    createTimeMs: parseOctorateTimestampMs(workingBooking?.createTime)
+  });
+  if (room4ExpCheck.eligible) {
+    details.acMode = 'included';
+    if (room4ExpCheck.channel === 'booking' && room4ExpConfig.bookingBreakfastIncluded) {
+      details.breakfastIncluded = true;
+    }
+  }
+
   const content = buildOtaVerificationContent(details);
   let emailSent = false;
 
@@ -900,10 +919,13 @@ export async function sendOtaVerificationShield(
     guestEmail: details.guestEmail,
     channelName: details.channelName
   });
+  const existingNotesForAppend = room4ExpCheck.eligible
+    ? prependAcIncludedHeader(String(workingBooking?.privateNotes || '')).notes
+    : String(workingBooking?.privateNotes || '');
   const noteUpdated = await appendPrivateNoteOnOctorate({
     structId: context.structId || '',
     reservationId: details.reservationId,
-    existingNotes: String(workingBooking?.privateNotes || ''),
+    existingNotes: existingNotesForAppend,
     noteLine,
     accessToken: context.accessToken || '',
     clientId: context.clientId

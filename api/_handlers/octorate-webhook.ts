@@ -2,6 +2,12 @@ import { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import { executeAutoShieldForReservation } from "../_helpers/octorate-auto-shield.js";
 import { sendOtaVerificationShield } from "../_helpers/ota-verification-email.js";
+import {
+  ROOM4_AC_NOTE_HEADER,
+  applyRoom4AcPrivateNoteOnOctorate,
+  isEligibleForRoom4AcExperiment,
+  loadRoom4ExperimentConfig
+} from "../_helpers/room4-ac-experiment.js";
 import { checkAndSyncCascadeLastMinute } from "../_helpers/octorate-cascade-sync.js";
 import { handleDirectReservationCancellation } from "../_helpers/cancellation-email.js";
 import { classifyBookingTelegramEvent, isCancelledBookingEvent } from "../_helpers/octorate-booking-routing.js";
@@ -1328,6 +1334,31 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
 
                   const cMs = parseOctorateTimestampMs(targetBooking.createTime);
                   const uMs = parseOctorateTimestampMs(targetBooking.updateTime);
+                  const room4ExpConfig = await loadRoom4ExperimentConfig(supabaseAdmin);
+                  const room4ExpCheck = isEligibleForRoom4AcExperiment({
+                    booking: targetBooking,
+                    config: room4ExpConfig,
+                    createTimeMs: cMs,
+                    isCancelled
+                  });
+                  if (room4ExpCheck.eligible) {
+                    try {
+                      const acNoteRes = await applyRoom4AcPrivateNoteOnOctorate({
+                        structId: String(resortConfig.id),
+                        reservationId: String(reservationId),
+                        existingNotes: targetBooking.privateNotes,
+                        accessToken,
+                        clientId,
+                        supabaseAdmin
+                      });
+                      targetBooking.privateNotes = acNoteRes.notes;
+                      if (acNoteRes.updated) {
+                        console.log(`[OCTORATE WEBHOOK] ❄️ Nota '${ROOM4_AC_NOTE_HEADER}' inserita in riga 1 per #${reservationId} (${room4ExpCheck.channel}).`);
+                      }
+                    } catch (acNoteErr) {
+                      console.warn(`[OCTORATE WEBHOOK] Errore nota esperimento Room 4 per #${reservationId}:`, acNoteErr);
+                    }
+                  }
                   const notifiedRowId = `res_notified_${reservationId}`;
                   const { data: existingNotifiedRow } = await supabaseAdmin
                     .from('telegram_config')
@@ -1407,6 +1438,10 @@ export async function handleOctorateWebhook(req: VercelRequest, res: VercelRespo
                           `🌙 <b>Durata:</b> <b>${stayNights} notti</b>\n` +
                           `💰 <b>Totale:</b> <b>${formattedTotal} ${currency}</b>\n` +
                           `🔖 <b>Codice Prenotazione:</b> <code>#${reservationId}</code>`;
+                      }
+
+                      if (room4ExpCheck.eligible && (routing.kind === 'new' || routing.kind === 'modified')) {
+                        tgMessage += `\n❄️ <b>${ROOM4_AC_NOTE_HEADER}</b>`;
                       }
 
                       const standbyAlertKind = classifyStandbyBookingAlert({
