@@ -35,6 +35,7 @@ import { CLEAN_AD_PREVIEW_GROUPS } from '../data/cleanCampaignPreset';
 import {
   addNegativeKeywordsToAds,
   addPositiveKeywordsToAds,
+  attachImagesToLiveAds,
   createCleanGoogleAdsCampaign,
   deleteMarketingCampaign,
   discoverGoogleAccounts,
@@ -468,6 +469,25 @@ function MarketingDashboardInner({
       await handleInspectLiveAds();
     } catch (err: any) {
       showToast(false, err?.message || 'Errore aggiunta parole negative.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleAttachImagesToLive = async (
+    campaignResourceName: string,
+    selectedImages: Array<{ name: string; base64Jpeg: string }>
+  ) => {
+    setBusyAction('attach-images');
+    try {
+      const res = await attachImagesToLiveAds({ campaignResourceName, selectedImages });
+      showToast(
+        true,
+        `SUCCESSO! ${res.imagesAttached} foto collegate tramite ${res.methodUsed}!`
+      );
+      await handleInspectLiveAds();
+    } catch (err: any) {
+      showToast(false, err?.message || 'Errore collegamento foto (adGroupAssets:mutate).');
     } finally {
       setBusyAction(null);
     }
@@ -1294,6 +1314,7 @@ function MarketingDashboardInner({
             onMutateLive={handleMutateLiveAds}
             onAddNegatives={handleAddNegatives}
             onSeedPositiveKeywords={handleSeedPositiveKeywords}
+            onAttachImages={handleAttachImagesToLive}
             onSeedLocalStarters={handleSeedStarters}
             onDeleteLocalCampaign={handleDeleteLocalCampaign}
           />

@@ -251,6 +251,21 @@ export function addPositiveKeywordsToAds(payload: {
   });
 }
 
+export function attachImagesToLiveAds(payload: {
+  campaignResourceName: string;
+  selectedImages: Array<{ name: string; base64Jpeg: string }>;
+}) {
+  return authFetch<{
+    ok: true;
+    methodUsed: 'campaignAssets:mutate' | 'adGroupAssets:mutate';
+    imagesAttached: number;
+    adGroupsCount?: number;
+  }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'ads-attach-images', ...payload }),
+  });
+}
+
 export function requestAiAnalystAdvice(context: Record<string, unknown>) {
   return authFetch<{ ok: true; generatedAt: string; report: AiAnalystReport }>('/api/marketing-api', {
     method: 'POST',

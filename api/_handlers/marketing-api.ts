@@ -2815,6 +2815,19 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         WHERE campaign_asset.field_type = 'AD_IMAGE'
           AND campaign_asset.status != 'REMOVED'
       `;
+      const adGroupImagesQuery = `
+        SELECT
+          campaign.id,
+          ad_group_asset.status,
+          asset.resource_name,
+          asset.name,
+          asset.image_asset.full_size.url,
+          asset.image_asset.full_size.width_pixels,
+          asset.image_asset.full_size.height_pixels
+        FROM ad_group_asset
+        WHERE ad_group_asset.field_type = 'AD_IMAGE'
+          AND ad_group_asset.status != 'REMOVED'
+      `;
       const posKeywordsQuery = `
         SELECT
           campaign.id,
@@ -2829,7 +2842,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           AND ad_group_criterion.status != 'REMOVED'
       `;
 
-      const [campRes, agRes, critRes, adsRes, imgRes, posKwRes] = await Promise.all([
+      const [campRes, agRes, critRes, adsRes, imgRes, agImgRes, posKwRes] = await Promise.all([
         fetchGoogleAdsWithVersionFallback(
           `customers/${customerDigits}/googleAds:search`,
           { method: "POST", body: JSON.stringify({ query: campQuery }) },
@@ -2861,6 +2874,13 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         fetchGoogleAdsWithVersionFallback(
           `customers/${customerDigits}/googleAds:search`,
           { method: "POST", body: JSON.stringify({ query: imagesQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: adGroupImagesQuery }) },
           accessToken,
           config,
           true
@@ -2964,15 +2984,44 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           : [],
       }));
 
-      const images = (imgRes.ok && Array.isArray(imgRes.data?.results) ? imgRes.data.results : []).map((r: any) => ({
-        campaignId: String(r?.campaign?.id || ""),
-        status: String(r?.campaignAsset?.status || "ENABLED"),
-        resourceName: String(r?.asset?.resourceName || ""),
-        name: String(r?.asset?.name || ""),
-        url: String(r?.asset?.imageAsset?.fullSize?.url || ""),
-        width: Number(r?.asset?.imageAsset?.fullSize?.widthPixels || 0),
-        height: Number(r?.asset?.imageAsset?.fullSize?.heightPixels || 0),
-      })).filter((img: any) => Boolean(img.url));
+      const seenImgKeys = new Set<string>();
+      const images: any[] = [];
+      for (const r of imgRes.ok && Array.isArray(imgRes.data?.results) ? imgRes.data.results : []) {
+        const campaignId = String(r?.campaign?.id || "");
+        const resourceName = String(r?.asset?.resourceName || "");
+        const url = String(r?.asset?.imageAsset?.fullSize?.url || "");
+        if (!url) continue;
+        const key = `${campaignId}:${resourceName}`;
+        if (seenImgKeys.has(key)) continue;
+        seenImgKeys.add(key);
+        images.push({
+          campaignId,
+          status: String(r?.campaignAsset?.status || "ENABLED"),
+          resourceName,
+          name: String(r?.asset?.name || ""),
+          url,
+          width: Number(r?.asset?.imageAsset?.fullSize?.widthPixels || 0),
+          height: Number(r?.asset?.imageAsset?.fullSize?.heightPixels || 0),
+        });
+      }
+      for (const r of agImgRes.ok && Array.isArray(agImgRes.data?.results) ? agImgRes.data.results : []) {
+        const campaignId = String(r?.campaign?.id || "");
+        const resourceName = String(r?.asset?.resourceName || "");
+        const url = String(r?.asset?.imageAsset?.fullSize?.url || "");
+        if (!url) continue;
+        const key = `${campaignId}:${resourceName}`;
+        if (seenImgKeys.has(key)) continue;
+        seenImgKeys.add(key);
+        images.push({
+          campaignId,
+          status: String(r?.adGroupAsset?.status || "ENABLED"),
+          resourceName,
+          name: String(r?.asset?.name || ""),
+          url,
+          width: Number(r?.asset?.imageAsset?.fullSize?.widthPixels || 0),
+          height: Number(r?.asset?.imageAsset?.fullSize?.heightPixels || 0),
+        });
+      }
 
       const keywords = (posKwRes.ok && Array.isArray(posKwRes.data?.results) ? posKwRes.data.results : []).map((r: any) => ({
         campaignId: String(r?.campaign?.id || ""),
@@ -3740,6 +3789,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
       let adGroupsCreated = 0;
       let keywordsCreated = 0;
       let adsCreated = 0;
+      let createdAdGroupRns: string[] = [];
 
       if (!agRes.ok) {
         warnings.push(`Gruppi annunci EN/TH non creati: ${formatGoogleAdsError(agRes.data, `HTTP ${agRes.status}`)}`);
@@ -3750,6 +3800,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           { rn: enGroupRn, def: CLEAN_CAMPAIGN_AD_GROUPS.en },
           { rn: thGroupRn, def: CLEAN_CAMPAIGN_AD_GROUPS.th },
         ].filter((g) => Boolean(g.rn));
+        createdAdGroupRns = groupDefs.map((g) => g.rn);
         adGroupsCreated = groupDefs.length;
 
         // Step E: Add EXACT & PHRASE keywords (ZERO broad match) for EN and TH groups
@@ -3873,11 +3924,33 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
               imagesAttached = assetRns.length;
             } else {
               const formattedErr = formatGoogleAdsError(linkRes.data, `HTTP ${linkRes.status}`);
-              if (formattedErr.includes("UNSUPPORTED_FIELD_TYPE")) {
-                warnings.push(
-                  `Le ${assetRns.length} foto sono salvate nella Libreria Asset di Google Ads, ma Google non ha ancora abilitato le estensioni Immagine (AD_IMAGE) su questo account nuovo (serve storico/idoneità account): la campagna Ricerca funziona comunque al 100% con i testi.`
+              let linkedViaAdGroup = false;
+              if (formattedErr.includes("UNSUPPORTED_FIELD_TYPE") && createdAdGroupRns.length > 0) {
+                const agLinkOps = createdAdGroupRns.flatMap((adGroup) =>
+                  assetRns.map((asset: string) => ({
+                    create: { adGroup, asset, fieldType: "AD_IMAGE" },
+                  }))
                 );
-              } else {
+                const agLinkRes = await fetchGoogleAdsWithVersionFallback(
+                  `customers/${customerDigits}/adGroupAssets:mutate`,
+                  { method: "POST", body: JSON.stringify({ operations: agLinkOps }) },
+                  accessToken,
+                  config,
+                  true
+                );
+                if (agLinkRes.ok) {
+                  imagesAttached = assetRns.length;
+                  linkedViaAdGroup = true;
+                } else {
+                  const agErr = formatGoogleAdsError(agLinkRes.data, `HTTP ${agLinkRes.status}`);
+                  warnings.push(
+                    `Foto salvate nella Libreria Asset (${assetRns.length}), ma rifiutate sia a livello Campagna sia a livello Gruppo annunci: ${agErr}`
+                  );
+                }
+              }
+              if (!linkedViaAdGroup && createdAdGroupRns.length === 0) {
+                warnings.push(`Foto caricate ma non collegate: ${formattedErr}`);
+              } else if (!linkedViaAdGroup && !formattedErr.includes("UNSUPPORTED_FIELD_TYPE")) {
                 warnings.push(`Foto caricate ma non collegate alla campagna: ${formattedErr}`);
               }
             }
@@ -3898,6 +3971,135 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         geoZonesSynced,
         imagesAttached,
         warnings,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // 14c. POST action=ads-attach-images (Test campaignAssets -> adGroupAssets:mutate)
+    // -----------------------------------------------------------------------
+    if (action === "ads-attach-images" && req.method === "POST") {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const campaignResourceName = String(body.campaignResourceName || "").trim();
+      const rawImages = Array.isArray(body.selectedImages) ? body.selectedImages : [];
+      const validImages = rawImages
+        .slice(0, 8)
+        .filter(
+          (img: any) =>
+            img &&
+            typeof img.base64Jpeg === "string" &&
+            img.base64Jpeg.length > 100 &&
+            img.base64Jpeg.length < 3_000_000
+        );
+
+      if (!customerDigits || !campaignResourceName) {
+        return res.status(400).json({ ok: false, error: "Campagna Google Ads mancante." });
+      }
+      if (validImages.length === 0) {
+        return res.status(400).json({ ok: false, error: "Nessuna foto valida da inviare." });
+      }
+
+      const campaignIdMatch = campaignResourceName.match(/campaigns\/(\d+)/);
+      const campaignId = campaignIdMatch ? campaignIdMatch[1] : "";
+      if (!campaignId) {
+        return res.status(400).json({ ok: false, error: "ID campagna non valido." });
+      }
+
+      const { accessToken } = await getValidAccessToken(supabase, config);
+
+      // 1. Read active ad groups of this campaign
+      const agListRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/googleAds:search`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            query: `SELECT ad_group.resource_name FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED'`,
+          }),
+        },
+        accessToken,
+        config,
+        true
+      );
+      const adGroupRns = (Array.isArray(agListRes.data?.results) ? agListRes.data.results : [])
+        .map((r: any) => String(r?.adGroup?.resourceName || ""))
+        .filter(Boolean);
+
+      // 2. Upload images to Asset Library (reuses existing names with timestamp suffix to avoid collision)
+      const assetOps = validImages.map((img: any, idx: number) => ({
+        create: {
+          name: String(img.name || `FP_Pizza_Ad_${idx + 1}`).slice(0, 100) + `_${Date.now()}`,
+          type: "IMAGE",
+          imageAsset: { data: img.base64Jpeg },
+        },
+      }));
+      const assetRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/assets:mutate`,
+        { method: "POST", body: JSON.stringify({ operations: assetOps }) },
+        accessToken,
+        config,
+        true
+      );
+      if (!assetRes.ok) {
+        return res.status(assetRes.status).json({
+          ok: false,
+          error: `[Upload Asset] ${formatGoogleAdsError(assetRes.data, `HTTP ${assetRes.status}`)}`,
+        });
+      }
+      const assetRns = (Array.isArray(assetRes.data?.results) ? assetRes.data.results : [])
+        .map((r: any) => String(r?.resourceName || ""))
+        .filter(Boolean);
+
+      // 3. Try campaignAssets:mutate first
+      const campLinkOps = assetRns.map((asset: string) => ({
+        create: { campaign: campaignResourceName, asset, fieldType: "AD_IMAGE" },
+      }));
+      const campLinkRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/campaignAssets:mutate`,
+        { method: "POST", body: JSON.stringify({ operations: campLinkOps }) },
+        accessToken,
+        config,
+        true
+      );
+      if (campLinkRes.ok) {
+        return res.status(200).json({
+          ok: true,
+          methodUsed: "campaignAssets:mutate",
+          imagesAttached: assetRns.length,
+        });
+      }
+      const campErr = formatGoogleAdsError(campLinkRes.data, `HTTP ${campLinkRes.status}`);
+
+      // 4. Fallback to adGroupAssets:mutate on every active ad group
+      if (adGroupRns.length === 0) {
+        return res.status(400).json({
+          ok: false,
+          error: `campaignAssets: ${campErr} | Nessun gruppo annunci trovato per testare adGroupAssets.`,
+        });
+      }
+      const agLinkOps = adGroupRns.flatMap((adGroup: string) =>
+        assetRns.map((asset: string) => ({
+          create: { adGroup, asset, fieldType: "AD_IMAGE" },
+        }))
+      );
+      const agLinkRes = await fetchGoogleAdsWithVersionFallback(
+        `customers/${customerDigits}/adGroupAssets:mutate`,
+        { method: "POST", body: JSON.stringify({ operations: agLinkOps }) },
+        accessToken,
+        config,
+        true
+      );
+      if (agLinkRes.ok) {
+        return res.status(200).json({
+          ok: true,
+          methodUsed: "adGroupAssets:mutate",
+          imagesAttached: assetRns.length,
+          adGroupsCount: adGroupRns.length,
+        });
+      }
+      const agErr = formatGoogleAdsError(agLinkRes.data, `HTTP ${agLinkRes.status}`);
+      return res.status(agLinkRes.status).json({
+        ok: false,
+        error: `campaignAssets: ${campErr} | adGroupAssets: ${agErr}`,
       });
     }
 
