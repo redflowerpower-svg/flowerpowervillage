@@ -213,9 +213,12 @@ function MarketingDashboardInner({
 
   const showToast = useCallback((ok: boolean, text: string) => {
     setToast({ ok, text });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev));
-    }, 6000);
+    window.setTimeout(
+      () => {
+        setToast((prev) => (prev?.text === text ? null : prev));
+      },
+      ok ? 12000 : 25000
+    );
   }, []);
 
   const loadDashboard = useCallback(
@@ -477,17 +480,23 @@ function MarketingDashboardInner({
   const handleAttachImagesToLive = async (
     campaignResourceName: string,
     selectedImages: Array<{ name: string; base64Jpeg: string }>
-  ) => {
+  ): Promise<{ ok: boolean; text: string }> => {
+    if (selectedImages.length === 0) {
+      const msg = 'Nessuna foto convertita con successo (possibile blocco CORS o immagine non valida).';
+      showToast(false, msg);
+      return { ok: false, text: msg };
+    }
     setBusyAction('attach-images');
     try {
       const res = await attachImagesToLiveAds({ campaignResourceName, selectedImages });
-      showToast(
-        true,
-        `SUCCESSO! ${res.imagesAttached} foto collegate tramite ${res.methodUsed}!`
-      );
+      const msg = `SUCCESSO! ${res.imagesAttached} foto collegate tramite ${res.methodUsed}!`;
+      showToast(true, msg);
       await handleInspectLiveAds();
+      return { ok: true, text: msg };
     } catch (err: any) {
-      showToast(false, err?.message || 'Errore collegamento foto (adGroupAssets:mutate).');
+      const msg = err?.message || 'Errore collegamento foto (adGroupAssets:mutate).';
+      showToast(false, msg);
+      return { ok: false, text: msg };
     } finally {
       setBusyAction(null);
     }
@@ -999,10 +1008,10 @@ function MarketingDashboardInner({
           <div
             role="status"
             id="mkt-toast"
-            className={`flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-xs sm:text-sm font-semibold ${
+            className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-2xl z-50 shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-xs sm:text-sm font-semibold ${
               toast.ok
-                ? 'bg-emerald-950/80 text-emerald-200 border-emerald-600/50'
-                : 'bg-red-950/80 text-red-200 border-red-600/50'
+                ? 'bg-emerald-950/95 text-emerald-100 border-emerald-500/70'
+                : 'bg-red-950/95 text-red-100 border-red-500/70'
             }`}
           >
             <div className="flex items-center gap-2">

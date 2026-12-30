@@ -468,7 +468,7 @@ interface GoogleAdsRemotePanelProps {
   onAttachImages?: (
     campaignResourceName: string,
     selectedImages: Array<{ name: string; base64Jpeg: string }>
-  ) => Promise<void>;
+  ) => Promise<{ ok: boolean; text: string }>;
   onSeedLocalStarters: () => Promise<void>;
   onDeleteLocalCampaign: (camp: MarketingCampaign) => Promise<void>;
 }
@@ -508,6 +508,7 @@ export function GoogleAdsRemotePanel({
     selectBalancedEightDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds).map((p) => p.id)
   );
   const [preparingImages, setPreparingImages] = useState<boolean>(false);
+  const [attachResult, setAttachResult] = useState<{ campaignId: string; ok: boolean; text: string } | null>(null);
 
   const primaryCampaign = liveCampaigns[0];
   const existingNegatives = liveCriteria.filter(
@@ -829,7 +830,8 @@ export function GoogleAdsRemotePanel({
                                 } finally {
                                   setPreparingImages(false);
                                 }
-                                await onAttachImages(camp.resourceName, selectedImages);
+                                const res = await onAttachImages(camp.resourceName, selectedImages);
+                                setAttachResult({ campaignId: camp.id, ok: res.ok, text: res.text });
                               },
                             })
                           }
@@ -939,6 +941,20 @@ export function GoogleAdsRemotePanel({
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline persistent result for adGroupAssets:mutate test */}
+                  {attachResult && attachResult.campaignId === camp.id && (
+                    <div
+                      id={`mkt-attach-result-${camp.id}`}
+                      className={`text-xs font-semibold rounded-xl px-3 py-2 border leading-relaxed break-words ${
+                        attachResult.ok
+                          ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-200'
+                          : 'bg-red-950/60 border-red-500/60 text-red-200'
+                      }`}
+                    >
+                      {attachResult.text}
+                    </div>
+                  )}
 
                   {/* Daily Budget Editor */}
                   <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-stone-800">
