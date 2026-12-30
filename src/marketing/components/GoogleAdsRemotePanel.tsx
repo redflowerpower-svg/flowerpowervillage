@@ -465,6 +465,10 @@ interface GoogleAdsRemotePanelProps {
   }) => Promise<void>;
   onAddNegatives: (campaignResourceName: string, keywords: string[]) => Promise<void>;
   onSeedPositiveKeywords?: (campaignResourceName: string) => Promise<void>;
+  onAttachImages?: (
+    campaignResourceName: string,
+    selectedImages: Array<{ name: string; base64Jpeg: string }>
+  ) => Promise<void>;
   onSeedLocalStarters: () => Promise<void>;
   onDeleteLocalCampaign: (camp: MarketingCampaign) => Promise<void>;
 }
@@ -484,6 +488,7 @@ export function GoogleAdsRemotePanel({
   onMutateLive,
   onAddNegatives,
   onSeedPositiveKeywords,
+  onAttachImages,
   onSeedLocalStarters,
   onDeleteLocalCampaign,
 }: GoogleAdsRemotePanelProps) {
@@ -723,6 +728,7 @@ export function GoogleAdsRemotePanel({
               const draftBudget = budgetDrafts[camp.id] ?? String(camp.dailyBudgetThb || 66);
               const campAdGroups = liveAdGroups.filter((ag) => ag.campaignId === camp.id);
               const campKeywords = liveKeywords.filter((k) => k.campaignId === camp.id);
+              const campImages = liveImages.filter((img) => img.campaignId === camp.id);
               const groupCount = campAdGroups.length;
               const liveMaxCpc = campAdGroups.reduce((max, ag) => Math.max(max, ag.cpcBidThb || 0), 0);
               const draftCpc = cpcDrafts[camp.id] ?? String(liveMaxCpc > 0 ? liveMaxCpc : 5);
@@ -793,6 +799,50 @@ export function GoogleAdsRemotePanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {campImages.length === 0 && groupCount > 0 && onAttachImages && selectedPhotoIds.length > 0 && (
+                        <button
+                          id={`mkt-btn-attach-images-${camp.id}`}
+                          type="button"
+                          disabled={busyAction !== null || preparingImages}
+                          onClick={() =>
+                            setConfirmAction({
+                              title: 'Collegare le Foto (Test adGroupAssets:mutate)?',
+                              message: `Carica le ${selectedPhotoIds.length} foto selezionate (800×800) e prova a collegarle a "${camp.name}" prima via campaignAssets:mutate e poi via adGroupAssets:mutate sui ${groupCount} gruppi annunci.`,
+                              onConfirm: async () => {
+                                setPreparingImages(true);
+                                let selectedImages: Array<{ name: string; base64Jpeg: string }> = [];
+                                try {
+                                  const chosen = sortAlternatingCategories(
+                                    selectedPhotoIds
+                                      .map((id) => CURATED_PIZZA_PASTA_PHOTOS.find((p) => p.id === id))
+                                      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+                                  );
+                                  const converted = await Promise.all(
+                                    chosen.map(async (p) => {
+                                      const base64Jpeg = await convertImageUrlToSquareJpegBase64(p.url, 800, 0.85);
+                                      return base64Jpeg ? { name: `FP_${p.id}`, base64Jpeg } : null;
+                                    })
+                                  );
+                                  selectedImages = converted.filter(
+                                    (item): item is { name: string; base64Jpeg: string } => Boolean(item)
+                                  );
+                                } finally {
+                                  setPreparingImages(false);
+                                }
+                                await onAttachImages(camp.resourceName, selectedImages);
+                              },
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-black bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 rounded-xl disabled:opacity-50"
+                        >
+                          {preparingImages || busyAction === 'attach-images' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Images className="w-3.5 h-3.5" />
+                          )}
+                          <span>Collega {selectedPhotoIds.length} Foto (adGroupAssets)</span>
+                        </button>
+                      )}
                       {campKeywords.length === 0 && groupCount > 0 && onSeedPositiveKeywords && (
                         <button
                           id={`mkt-btn-seed-pos-kw-${camp.id}`}

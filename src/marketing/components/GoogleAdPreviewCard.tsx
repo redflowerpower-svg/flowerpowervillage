@@ -50,6 +50,8 @@ export function GoogleAdPreviewCard({
   const [lang, setLang] = useState<'en' | 'th'>('en');
   const [comboIdx, setComboIdx] = useState<number>(0);
   const [activeThumbIdx, setActiveThumbIdx] = useState<number>(0);
+  const [swapSlotIdx, setSwapSlotIdx] = useState<number | null>(null);
+  const [swapFeedback, setSwapFeedback] = useState<string | null>(null);
   const [showGallery, setShowGallery] = useState<boolean>(false);
   const [activeCategory, setActiveCategory] = useState<'ALL' | AllowedAdCategory>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -99,6 +101,8 @@ export function GoogleAdPreviewCard({
     const balanced = selectBalancedEightDishes(CURATED_PIZZA_PASTA_PHOTOS, soldOutDishIds);
     onChangeSelectedPhotoIds(balanced.map((d) => d.id));
     setActiveThumbIdx(0);
+    setSwapSlotIdx(null);
+    setSwapFeedback(null);
   };
 
   const handleRotateMix = () => {
@@ -109,15 +113,49 @@ export function GoogleAdPreviewCard({
     );
     onChangeSelectedPhotoIds(rotated.map((d) => d.id));
     setActiveThumbIdx(0);
+    setSwapSlotIdx(null);
+    setSwapFeedback(null);
   };
 
-  const togglePhoto = (id: string) => {
-    if (selectedPhotoIds.includes(id)) {
-      const next = selectedPhotoIds.filter((x) => x !== id);
+  const handleSlotClick = (idx: number) => {
+    setActiveThumbIdx(idx);
+    setSwapFeedback(null);
+    if (swapSlotIdx === idx) {
+      setSwapSlotIdx(null);
+    } else {
+      setSwapSlotIdx(idx);
+      setShowGallery(true);
+    }
+  };
+
+  const handleCatalogPhotoClick = (photo: CuratedAdPhoto) => {
+    const isAlreadyUsed = selectedPhotoIds.includes(photo.id);
+
+    // 2-click direct replacement flow
+    if (swapSlotIdx !== null && swapSlotIdx < selectedPhotos.length) {
+      if (isAlreadyUsed) return;
+      const nextIds = selectedPhotos.map((p, i) => (i === swapSlotIdx ? photo.id : p.id));
+      const replacedSlotNum = swapSlotIdx + 1;
+      onChangeSelectedPhotoIds(nextIds);
+      setSwapSlotIdx(null);
+      setSwapFeedback(`Slot #${replacedSlotNum} sostituito con "${photo.label}" (bozza locale, non ancora inviato a Google).`);
+      window.setTimeout(() => {
+        setSwapFeedback((prev) =>
+          prev && prev.startsWith(`Slot #${replacedSlotNum} `) ? null : prev
+        );
+      }, 4500);
+      return;
+    }
+
+    // Standard add/remove when no slot is armed for replacement
+    if (isAlreadyUsed) {
+      const next = selectedPhotoIds.filter((x) => x !== photo.id);
       onChangeSelectedPhotoIds(next);
       if (activeThumbIdx >= next.length) setActiveThumbIdx(0);
+      setSwapFeedback(null);
     } else if (selectedPhotoIds.length < MAX_AD_PHOTOS) {
-      onChangeSelectedPhotoIds([...selectedPhotoIds, id]);
+      onChangeSelectedPhotoIds([...selectedPhotoIds, photo.id]);
+      setSwapFeedback(null);
     }
   };
 
@@ -354,41 +392,98 @@ export function GoogleAdPreviewCard({
           </p>
         )}
 
-        {/* Active 4 thumbnails */}
+        {/* Guide line & active swap feedback */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-stone-900/70 border border-stone-800 rounded-xl px-3 py-1.5">
+          <span className="text-stone-300">
+            <strong className="text-amber-300">1.</strong> Clicca una foto della campagna •{' '}
+            <strong className="text-sky-300">2.</strong> Clicca una foto del catalogo per sostituirla
+          </span>
+          {swapSlotIdx !== null && (
+            <button
+              id="mkt-btn-cancel-slot-swap"
+              type="button"
+              onClick={() => setSwapSlotIdx(null)}
+              className="text-[10.5px] font-bold text-stone-300 hover:text-white bg-stone-800 border border-stone-600 px-2 py-0.5 rounded-lg"
+            >
+              Annulla sostituzione
+            </button>
+          )}
+        </div>
+
+        {swapSlotIdx !== null && selectedPhotos[swapSlotIdx] && (
+          <div
+            id="mkt-slot-swap-banner"
+            className="text-xs font-bold text-sky-200 bg-sky-950/60 border border-sky-400/60 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>
+              Slot selezionato: <strong className="text-white">#{swapSlotIdx + 1}</strong> (
+              {selectedPhotos[swapSlotIdx].label}) — clicca una foto del catalogo per sostituirla
+            </span>
+          </div>
+        )}
+
+        {swapFeedback && (
+          <div
+            id="mkt-slot-swap-feedback"
+            className="text-xs font-bold text-emerald-200 bg-emerald-950/60 border border-emerald-500/60 rounded-xl px-3 py-2 flex items-center gap-1.5"
+          >
+            <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            <span>{swapFeedback}</span>
+          </div>
+        )}
+
+        {/* Active 8 thumbnails */}
         {selectedPhotos.length === 0 ? (
           <p className="text-[11px] text-amber-300/90 bg-amber-950/30 border border-amber-700/40 rounded-xl px-3 py-2">
             Nessuna foto selezionata: l&apos;annuncio verrà creato solo con testo (puoi sempre aggiungerle dopo).
           </p>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {selectedPhotos.map((photo, idx) => (
-              <button
-                key={photo.id}
-                type="button"
-                onClick={() => setActiveThumbIdx(idx)}
-                className={`group relative rounded-xl overflow-hidden border text-left transition-all ${
-                  idx === safeThumbIdx
-                    ? 'border-amber-400 ring-2 ring-amber-400/40'
-                    : 'border-stone-700 hover:border-stone-500'
-                }`}
-              >
-                <img
-                  src={photo.url}
-                  alt={photo.label}
-                  className="w-full aspect-square object-cover"
-                />
-                <span className="absolute top-1.5 left-1.5 bg-amber-500 text-stone-950 text-xs font-black px-2 py-0.5 rounded-md shadow">
-                  #{idx + 1}
-                </span>
-                <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-sm sm:text-base font-black px-2.5 py-0.5 rounded-md shadow">
-                  {photo.priceThb} ฿
-                </span>
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-2.5 py-2 leading-snug">
-                  <div className="text-sm sm:text-base font-black text-amber-300 leading-snug">🇹🇭 {photo.labelTh}</div>
-                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">🇮🇹 {photo.label}</div>
-                </div>
-              </button>
-            ))}
+            {selectedPhotos.map((photo, idx) => {
+              const isSwapTarget = swapSlotIdx === idx;
+              const isPreviewActive = idx === safeThumbIdx;
+              return (
+                <button
+                  key={photo.id}
+                  id={`mkt-active-slot-${idx + 1}`}
+                  type="button"
+                  onClick={() => handleSlotClick(idx)}
+                  className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all ${
+                    isSwapTarget
+                      ? 'border-sky-400 ring-2 ring-sky-400/70 scale-[1.01]'
+                      : isPreviewActive
+                      ? 'border-amber-400 ring-2 ring-amber-400/40'
+                      : 'border-stone-700 hover:border-sky-400/60'
+                  }`}
+                >
+                  <img
+                    src={photo.url}
+                    alt={photo.label}
+                    className="w-full aspect-square object-cover"
+                  />
+                  <span
+                    className={`absolute top-1.5 left-1.5 text-xs font-black px-2 py-0.5 rounded-md shadow ${
+                      isSwapTarget
+                        ? 'bg-sky-400 text-stone-950'
+                        : 'bg-amber-500 text-stone-950'
+                    }`}
+                  >
+                    {isSwapTarget ? `#${idx + 1} · SOSTITUISCI` : `#${idx + 1}`}
+                  </span>
+                  <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white text-sm sm:text-base font-black px-2.5 py-0.5 rounded-md shadow">
+                    {photo.priceThb} ฿
+                  </span>
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-2.5 py-2 leading-snug">
+                    <div className="text-sm sm:text-base font-black text-amber-300 leading-snug">
+                      🇹🇭 {photo.labelTh}
+                    </div>
+                    <div className="text-xs sm:text-sm font-bold text-white leading-snug">
+                      🇮🇹 {photo.label}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -400,7 +495,15 @@ export function GoogleAdPreviewCard({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] text-stone-400">
-                Solo le <strong>5 categorie ammesse</strong> (niente bevande, dessert o piatti sold out). Clicca per scegliere fino a <strong>8 foto</strong> equilibrate per prezzo.
+                {swapSlotIdx !== null ? (
+                  <>
+                    Modalità sostituzione attiva per <strong className="text-sky-300">Slot #{swapSlotIdx + 1}</strong>: clicca un piatto non ancora usato. Le modifiche restano in bozza finché non confermi l&apos;invio.
+                  </>
+                ) : (
+                  <>
+                    Solo le <strong>5 categorie ammesse</strong> (niente bevande, dessert o piatti sold out). Clicca uno degli 8 slot sopra per sostituirlo al volo, oppure togli/aggiungi foto (max <strong>8</strong>).
+                  </>
+                )}
               </p>
               <button
                 type="button"
@@ -446,8 +549,12 @@ export function GoogleAdPreviewCard({
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[520px] overflow-y-auto pr-1">
               {filteredGallery.map((photo) => {
-                const isSelected = selectedPhotoIds.includes(photo.id);
-                const disabled = !isSelected && selectedPhotoIds.length >= MAX_AD_PHOTOS;
+                const usedSlotIdx = selectedPhotos.findIndex((p) => p.id === photo.id);
+                const isSelected = usedSlotIdx !== -1 || selectedPhotoIds.includes(photo.id);
+                const inSwapMode = swapSlotIdx !== null;
+                const disabled = inSwapMode
+                  ? isSelected
+                  : !isSelected && selectedPhotoIds.length >= MAX_AD_PHOTOS;
                 const tier = TIER_LABEL[getDishPriceTier(photo.priceThb)];
                 return (
                   <button
@@ -455,12 +562,16 @@ export function GoogleAdPreviewCard({
                     id={`mkt-photo-opt-${photo.id}`}
                     type="button"
                     disabled={disabled}
-                    onClick={() => togglePhoto(photo.id)}
+                    onClick={() => handleCatalogPhotoClick(photo)}
                     className={`relative rounded-xl overflow-hidden border text-left transition-all ${
                       isSelected
-                        ? 'border-emerald-400 ring-2 ring-emerald-400/40'
+                        ? inSwapMode
+                          ? 'border-stone-700 opacity-50 cursor-not-allowed'
+                          : 'border-emerald-400 ring-2 ring-emerald-400/40'
                         : disabled
                         ? 'border-stone-800 opacity-45 cursor-not-allowed'
+                        : inSwapMode
+                        ? 'border-sky-700/70 hover:border-sky-400 hover:ring-2 hover:ring-sky-400/40'
                         : 'border-stone-700 hover:border-amber-400'
                     }`}
                   >
@@ -474,8 +585,9 @@ export function GoogleAdPreviewCard({
                       {photo.priceThb} ฿
                     </span>
                     {isSelected && (
-                      <span className="absolute top-1.5 right-1.5 bg-emerald-500 text-stone-950 rounded-full p-1 shadow">
-                        <Check className="w-3.5 h-3.5" />
+                      <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 bg-emerald-500 text-stone-950 text-[10px] font-black rounded-full px-2 py-0.5 shadow">
+                        <Check className="w-3 h-3" />
+                        <span>{usedSlotIdx !== -1 ? `Già in uso #${usedSlotIdx + 1}` : 'Già in uso'}</span>
                       </span>
                     )}
                     <div className="bg-stone-950/95 px-2.5 py-2 space-y-1">
