@@ -5125,6 +5125,88 @@ async function probeAdImageEligibility(
       });
     }
 
+    if (action === "tiktok-import-csv" && req.method === "POST") {
+      const inputRows: any[] = Array.isArray(body.rows) ? body.rows : [];
+      if (inputRows.length === 0) {
+        return res.status(400).json({ ok: false, error: "Nessuna riga CSV valida da importare." });
+      }
+      if (inputRows.length > 5000) {
+        return res.status(400).json({ ok: false, error: "Troppi dati in una sola volta (massimo 5.000 righe)." });
+      }
+
+      const nowIso = new Date().toISOString();
+      const metricMap = new Map<string, any>();
+      const campaignMap = new Map<string, any>();
+
+      for (const r of inputRows) {
+        const metricDate = String(r?.metric_date || "").trim().slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) continue;
+
+        const campName = String(r?.campaign_name || "").trim() || "TikTok Campaign";
+        const rawId = String(r?.campaign_id || "").trim();
+        const extId = rawId
+          ? rawId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
+          : `csv_${campName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 48) || "campaign"}`;
+
+        const impressions = Math.max(0, Math.round(Number(r?.impressions || 0) || 0));
+        const clicks = Math.max(0, Math.round(Number(r?.clicks || 0) || 0));
+        const costThb = Math.max(0, Math.round((Number(r?.cost_thb || 0) || 0) * 100) / 100);
+        const conversions = Math.max(0, Number(r?.conversions || 0) || 0);
+
+        const dedupKey = `${metricDate}|tiktok_ads|${extId}`;
+        metricMap.set(dedupKey, {
+          metric_date: metricDate,
+          brand: "pizza",
+          source: "tiktok_ads",
+          external_campaign_id: extId,
+          campaign_name: campName,
+          impressions,
+          clicks,
+          cost_thb: costThb,
+          conversions,
+          direction_requests: 0,
+          call_clicks: 0,
+          website_clicks: clicks,
+          raw_payload: { imported_via: "csv" },
+          synced_at: nowIso,
+        });
+
+        campaignMap.set(extId, {
+          id: `tiktok_${extId}`,
+          brand: "pizza",
+          platform: "tiktok",
+          channel: "general",
+          name: campName,
+          status: "active",
+          external_campaign_id: extId,
+          updated_at: nowIso,
+        });
+      }
+
+      const metricRows = Array.from(metricMap.values());
+      if (metricRows.length === 0) {
+        return res.status(400).json({ ok: false, error: "Nessuna riga valida trovata (verifica colonna Data)." });
+      }
+
+      const { error: mErr } = await supabase
+        .from("marketing_metrics_daily")
+        .upsert(metricRows, { onConflict: "metric_date,source,external_campaign_id" });
+      if (mErr) throw mErr;
+
+      if (campaignMap.size > 0) {
+        const { error: cErr } = await supabase
+          .from("marketing_campaigns")
+          .upsert(Array.from(campaignMap.values()), { onConflict: "id" });
+        if (cErr) throw cErr;
+      }
+
+      return res.status(200).json({
+        ok: true,
+        rowsImported: metricRows.length,
+        campaignsFound: campaignMap.size,
+      });
+    }
+
     return res.status(400).json({ ok: false, error: `Azione non supportata: ${action}` });
   } catch (err: any) {
     console.error(`[MarketingAPI] ${action} error:`, err?.message || err);
