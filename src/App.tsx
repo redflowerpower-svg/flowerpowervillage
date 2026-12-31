@@ -100,7 +100,7 @@ function DynamicHeadManager() {
       const isFpVillageAccounting =
         pathname.startsWith('/fp-village-accounting') || pathname.startsWith('/fp-accounting');
       const isSocial = pathname.startsWith('/social') || pathname.startsWith('/autocut') || pathname.startsWith('/social-studio');
-      const isMarketing = pathname.startsWith('/marketing') || pathname === '/ads';
+      const isMarketing = pathname.startsWith('/marketing') || pathname.startsWith('/ads');
 
       // 🌐 Dynamic Canonical Tag & OpenGraph URL Management
       let canonicalLink = document.querySelector<HTMLLinkElement>("link[rel='canonical']");
@@ -180,9 +180,9 @@ function DynamicHeadManager() {
         if (appleTitle) appleTitle.content = 'Admin FP';
         if (themeColor) themeColor.content = '#1c1917';
       } else if (isMarketing) {
-        document.title = 'Flower Power — Google Ads & Maps Marketing';
+        document.title = 'Flower Power — Ads & Maps';
         if (manifestLink) manifestLink.href = '/manifest.json';
-        if (appleTitle) appleTitle.content = 'FP Ads & Maps';
+        if (appleTitle) appleTitle.content = 'FP Ads';
         if (themeColor) themeColor.content = '#f59e0b';
       } else if (isSocial) {
         document.title = 'Flower Power Social Studio — TikTok & Meta Publisher';
@@ -320,9 +320,10 @@ function App() {
           <Route path="/social-studio/*" element={<AutoCutStudioPage />} />
           <Route path="/autocut" element={<AutoCutStudioPage />} />
           <Route path="/autocut/*" element={<AutoCutStudioPage />} />
-          <Route path="/marketing" element={<MarketingDashboardPage />} />
-          <Route path="/marketing/*" element={<MarketingDashboardPage />} />
-          <Route path="/ads" element={<Navigate to="/marketing" replace />} />
+          <Route path="/ads" element={<MarketingDashboardPage />} />
+          <Route path="/ads/*" element={<MarketingDashboardPage />} />
+          <Route path="/marketing" element={<Navigate to="/ads" replace />} />
+          <Route path="/marketing/*" element={<Navigate to="/ads" replace />} />
           <Route path="/flowerpowerpizzaranong/*" element={<RedirectToExternal url="https://www.flowerpowerpizza.com" />} />
           <Route path="/flowerpowerpizzaranong" element={<RedirectToExternal url="https://www.flowerpowerpizza.com" />} />
           <Route path="/flowerpowerpizza/*" element={<RedirectToExternal url="https://www.flowerpowerpizza.com" />} />
