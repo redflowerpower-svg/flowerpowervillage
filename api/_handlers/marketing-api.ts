@@ -187,6 +187,7 @@ interface MarketingGoogleConfig {
   oauthState?: string | null;
   oauthStateExpiresAt?: number | null;
   geoZones?: GeoZonePin[];
+  adImageUnlockedNotifiedAt?: string | null;
   updatedAt?: string;
 }
 
@@ -375,6 +376,7 @@ async function loadConfig(supabase: SupabaseClient, req: VercelRequest): Promise
     oauthState: parsed.oauthState || null,
     oauthStateExpiresAt: parsed.oauthStateExpiresAt || null,
     geoZones: Array.isArray(parsed.geoZones) && parsed.geoZones.length > 0 ? parsed.geoZones : DEFAULT_GEO_ZONES,
+    adImageUnlockedNotifiedAt: parsed.adImageUnlockedNotifiedAt || null,
     updatedAt: parsed.updatedAt || row?.updated_at || undefined,
   };
 }
@@ -1633,6 +1635,202 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
   return Math.round((valid.reduce((a, b) => a + b, 0) / valid.length) * 10) / 10;
 }
 
+async function probeAdImageEligibility(
+  supabase: SupabaseClient,
+  config: MarketingGoogleConfig
+): Promise<{
+  state: "skipped" | "no_campaign" | "no_asset" | "attached" | "locked" | "unlocked" | "error";
+  line: string | null;
+  unlockedNow: boolean;
+  method?: "campaignAssets" | "adGroupAssets";
+  attachedCount?: number;
+}> {
+  const customerDigits = digitsOnly(config.customerId);
+  const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+  if (!customerDigits || customerDigits === mccDigits) {
+    return { state: "skipped", line: null, unlockedNow: false };
+  }
+
+  const { accessToken } = await getValidAccessToken(supabase, config);
+
+  // 1. Find non-removed SEARCH campaigns, prioritizing ENABLED over PAUSED
+  const campRes = await fetchGoogleAdsWithVersionFallback(
+    `customers/${customerDigits}/googleAds:search`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        query:
+          "SELECT campaign.id, campaign.resource_name, campaign.status FROM campaign WHERE campaign.advertising_channel_type = 'SEARCH' AND campaign.status != 'REMOVED'",
+      }),
+    },
+    accessToken,
+    config,
+    true
+  );
+  if (!campRes.ok) {
+    return {
+      state: "error",
+      line: `⚠️ test automatico non riuscito (${formatGoogleAdsError(campRes.data, `HTTP ${campRes.status}`).slice(0, 120)})`,
+      unlockedNow: false,
+    };
+  }
+  const campRows = Array.isArray(campRes.data?.results) ? campRes.data.results : [];
+  const campRow =
+    campRows.find((r: any) => String(r?.campaign?.status || "").toUpperCase() === "ENABLED") ||
+    campRows[0] ||
+    null;
+  const campaignId = String(campRow?.campaign?.id || "");
+  const campaignRn = String(campRow?.campaign?.resourceName || "");
+  if (!campaignId || !campaignRn) {
+    return { state: "no_campaign", line: null, unlockedNow: false };
+  }
+
+  // 2. Check if AD_IMAGE assets are already attached (campaign or ad group level)
+  const [cAssetRes, agAssetRes, anyImgRes] = await Promise.all([
+    fetchGoogleAdsWithVersionFallback(
+      `customers/${customerDigits}/googleAds:search`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          query: `SELECT asset.resource_name FROM campaign_asset WHERE campaign.id = ${campaignId} AND campaign_asset.field_type = 'AD_IMAGE' AND campaign_asset.status != 'REMOVED'`,
+        }),
+      },
+      accessToken,
+      config,
+      true
+    ),
+    fetchGoogleAdsWithVersionFallback(
+      `customers/${customerDigits}/googleAds:search`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          query: `SELECT asset.resource_name FROM ad_group_asset WHERE campaign.id = ${campaignId} AND ad_group_asset.field_type = 'AD_IMAGE' AND ad_group_asset.status != 'REMOVED'`,
+        }),
+      },
+      accessToken,
+      config,
+      true
+    ),
+    fetchGoogleAdsWithVersionFallback(
+      `customers/${customerDigits}/googleAds:search`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          query: "SELECT asset.resource_name FROM asset WHERE asset.type = 'IMAGE' LIMIT 1",
+        }),
+      },
+      accessToken,
+      config,
+      true
+    ),
+  ]);
+
+  const attachedSet = new Set<string>();
+  for (const r of Array.isArray(cAssetRes.data?.results) ? cAssetRes.data.results : []) {
+    if (r?.asset?.resourceName) attachedSet.add(String(r.asset.resourceName));
+  }
+  for (const r of Array.isArray(agAssetRes.data?.results) ? agAssetRes.data.results : []) {
+    if (r?.asset?.resourceName) attachedSet.add(String(r.asset.resourceName));
+  }
+  if (attachedSet.size > 0) {
+    return {
+      state: "attached",
+      attachedCount: attachedSet.size,
+      line: `✅ ${attachedSet.size} foto già collegate`,
+      unlockedNow: false,
+    };
+  }
+
+  const assetRn = String(anyImgRes.data?.results?.[0]?.asset?.resourceName || "");
+  if (!assetRn) {
+    return {
+      state: "no_asset",
+      line: "⏳ nessuna foto presente in Libreria Asset",
+      unlockedNow: false,
+    };
+  }
+
+  // 3. Dry-run probe via campaignAssets:mutate (validateOnly: true — zero side effects)
+  const dryCampRes = await fetchGoogleAdsWithVersionFallback(
+    `customers/${customerDigits}/campaignAssets:mutate`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        validateOnly: true,
+        operations: [{ create: { campaign: campaignRn, asset: assetRn, fieldType: "AD_IMAGE" } }],
+      }),
+    },
+    accessToken,
+    config,
+    true
+  );
+  if (dryCampRes.ok) {
+    return {
+      state: "unlocked",
+      method: "campaignAssets",
+      line: "🎉 SBLOCCATE! Ora puoi collegare le 8 foto da /marketing",
+      unlockedNow: true,
+    };
+  }
+
+  const campErr = formatGoogleAdsError(dryCampRes.data, `HTTP ${dryCampRes.status}`);
+  let agErr = "";
+
+  // 4. Dry-run fallback via adGroupAssets:mutate (validateOnly: true)
+  const agRes = await fetchGoogleAdsWithVersionFallback(
+    `customers/${customerDigits}/googleAds:search`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        query: `SELECT ad_group.resource_name FROM ad_group WHERE campaign.id = ${campaignId} AND ad_group.status != 'REMOVED' LIMIT 1`,
+      }),
+    },
+    accessToken,
+    config,
+    true
+  );
+  const agRn = String(agRes.data?.results?.[0]?.adGroup?.resourceName || "");
+  if (agRn) {
+    const dryAgRes = await fetchGoogleAdsWithVersionFallback(
+      `customers/${customerDigits}/adGroupAssets:mutate`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          validateOnly: true,
+          operations: [{ create: { adGroup: agRn, asset: assetRn, fieldType: "AD_IMAGE" } }],
+        }),
+      },
+      accessToken,
+      config,
+      true
+    );
+    if (dryAgRes.ok) {
+      return {
+        state: "unlocked",
+        method: "adGroupAssets",
+        line: "🎉 SBLOCCATE (gruppi annunci)! Ora puoi collegare le 8 foto da /marketing",
+        unlockedNow: true,
+      };
+    }
+    agErr = formatGoogleAdsError(dryAgRes.data, `HTTP ${dryAgRes.status}`);
+  }
+
+  const combinedErr = `${campErr} ${agErr}`;
+  if (/UNSUPPORTED_FIELD_TYPE|NOT_ELIGIBLE|ASSET_LINK_ERROR|OPERATION_NOT_PERMITTED/i.test(combinedErr)) {
+    return {
+      state: "locked",
+      line: "⏳ non ancora disponibili (test automatico eseguito)",
+      unlockedNow: false,
+    };
+  }
+
+  return {
+    state: "error",
+    line: `⚠️ test automatico interrotto da errore temporaneo (${(agErr || campErr).slice(0, 120)})`,
+    unlockedNow: false,
+  };
+}
+
   // =========================================================================
   // CRON: MARKETING TELEGRAM SENTINEL (03:00 UTC = 10:00 TH)
   // Authorized via Vercel Cron header, CRON_SECRET, or valid Staff JWT
@@ -1669,6 +1867,39 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         dailyBudgetThb = adsSync.activeDailyBudgetThb;
       } catch (err: any) {
         syncWarnings.push(`Ads: ${err?.message || "sync fallita"}`);
+      }
+
+      // Silent daily dry-run probe for AD_IMAGE eligibility (validateOnly: true — zero side effects)
+      let adImageProbe: Awaited<ReturnType<typeof probeAdImageEligibility>> = {
+        state: "skipped",
+        line: null,
+        unlockedNow: false,
+      };
+      try {
+        adImageProbe = await probeAdImageEligibility(supabase, config);
+        if (adImageProbe.unlockedNow && !config.adImageUnlockedNotifiedAt) {
+          const previewUrl = "https://www.flowerpowerpizza.com/marketing?tab=remote&inspect=1";
+          const unlockMsg = [
+            `🎉 <b>FOTO GOOGLE ADS (AD_IMAGE) SBLOCCATE!</b>`,
+            `🏪 Flower Power Pizza Ranong · Account <code>734-924-9864</code>`,
+            ``,
+            `Google ha finalmente abilitato le estensioni Immagine (via <code>${adImageProbe.method || "AD_IMAGE"}</code>).`,
+            `Apri <b>Telecomando Ads</b> e clicca <b>Collega 8 Foto</b> per attivarle sulla campagna.`,
+            ``,
+            `🔗 <a href="${previewUrl}">Apri Telecomando Ads</a>`,
+          ].join("\n");
+          const unlockRes = await sendMarketingTelegramAlert(supabase, unlockMsg, {
+            inline_keyboard: [[{ text: "👁️ Apri Telecomando Ads", url: previewUrl }]],
+          });
+          if (unlockRes.ok) {
+            await saveConfig(supabase, {
+              ...config,
+              adImageUnlockedNotifiedAt: new Date().toISOString(),
+            });
+          }
+        }
+      } catch (err: any) {
+        syncWarnings.push(`AD_IMAGE check: ${err?.message || "errore"}`);
       }
 
       // Query yesterday's stored metrics + attribution orders (and 7d if Monday)
@@ -1750,7 +1981,12 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
         websiteClicks > 0 ||
         ordersCount > 0;
 
-      const shouldSend = hasActivity || isMonday;
+      const shouldSend =
+        hasActivity ||
+        isMonday ||
+        adImageProbe.state === "locked" ||
+        adImageProbe.state === "unlocked" ||
+        adImageProbe.state === "error";
       let sent = false;
       let tgError: string | undefined;
 
@@ -1767,6 +2003,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           `• Google Maps: <b>${mapsImpressions}</b> vis. · <b>${directions}</b> indicazioni · <b>${calls}</b> chiamate · <b>${websiteClicks}</b> click sito`,
           `• Ordini GOOGLE10/UTM: <b>${ordersCount}</b> (${fmtThb(ordersNetThb)})`,
           `• Quota persa — Budget: <b>${lostBudgetPct !== null ? `${lostBudgetPct}%` : "N/D"}</b> · Ranking: <b>${lostRankPct !== null ? `${lostRankPct}%` : "N/D"}</b>${impressionSharePct !== null ? ` (Quota coperta: <b>${impressionSharePct}%</b>)` : ""}`,
+          ...(adImageProbe.line ? [`• Foto annuncio (AD_IMAGE): ${adImageProbe.line}`] : []),
           ``,
           `<b>Diagnosi Max CPC:</b> ${diagnosis}`,
         ];
@@ -1831,6 +2068,7 @@ function avgNullable(nums: Array<number | null | undefined>): number | null {
           lostRankPct,
         },
         diagnosis,
+        adImageStatus: adImageProbe,
         syncWarnings,
       });
     } catch (err: any) {
