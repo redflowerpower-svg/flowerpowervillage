@@ -164,7 +164,25 @@
     },
     {
       "source": "/((?!api/|api-octorate/|@|src/|node_modules/|.*\\.).*)",
-      "destination": "/index.html"
+      "has": [
+        {
+          "type": "host",
+          "value": "(?:(?:www|staging)\\.)?flowerpowerpizza\\.com"
+        }
+      ],
+      "destination": "/pizza.html"
+    },
+    {
+      "source": "/pizza",
+      "destination": "/pizza.html"
+    },
+    {
+      "source": "/pizza/:path*",
+      "destination": "/pizza.html"
+    },
+    {
+      "source": "/((?!api/|api-octorate/|@|src/|node_modules/|.*\\.).*)",
+      "destination": "/village.html"
     }
   ]
 }
