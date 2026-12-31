@@ -1998,6 +1998,225 @@ async function probeAdImageEligibility(
 }
 
   // =========================================================================
+  // READ-ONLY TELEMETRY: GET ?action=readonly-status (Zero writes, zero PII)
+  // Protected by dedicated MARKETING_READONLY_KEY (constant-time compare)
+  // =========================================================================
+  if (action === "readonly-status") {
+    if (req.method !== "GET") {
+      return res.status(405).json({ ok: false, error: "Solo metodo GET consentito." });
+    }
+    const configuredKey = (process.env.MARKETING_READONLY_KEY || "").trim();
+    const authHeader = String(req.headers.authorization || "");
+    const providedKey = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!configuredKey || !providedKey) {
+      return res.status(401).json({ ok: false, error: "Chiave di sola lettura mancante o non configurata." });
+    }
+    const a = Buffer.from(configuredKey, "utf8");
+    const b = Buffer.from(providedKey, "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ ok: false, error: "Chiave di sola lettura non valida." });
+    }
+
+    try {
+      const config = await loadConfig(supabase, req);
+      const customerDigits = digitsOnly(config.customerId);
+      const mccDigits = digitsOnly(config.mccId || DEFAULT_MCC_ID);
+      if (!customerDigits || customerDigits === mccDigits) {
+        return res.status(400).json({ ok: false, error: "Account cliente Google Ads non configurato." });
+      }
+
+      const dateFrom = isValidDateISO(req.query.from) ? req.query.from : bangkokDateISO(0);
+      const dateTo = isValidDateISO(req.query.to) ? req.query.to : bangkokDateISO(0);
+      const { accessToken } = await getValidAccessToken(supabase, config);
+
+      const campQuery = `
+        SELECT
+          campaign.id,
+          campaign.name,
+          campaign.status,
+          campaign.advertising_channel_type,
+          campaign.network_settings.target_search_network,
+          campaign.network_settings.target_content_network,
+          campaign.geo_target_type_setting.positive_geo_target_type,
+          campaign_budget.amount_micros
+        FROM campaign
+        WHERE campaign.status != 'REMOVED'
+      `;
+      const metricsQuery = `
+        SELECT
+          campaign.id,
+          metrics.impressions,
+          metrics.clicks,
+          metrics.cost_micros,
+          metrics.conversions,
+          metrics.search_impression_share,
+          metrics.search_top_impression_share,
+          metrics.search_budget_lost_impression_share,
+          metrics.search_rank_lost_impression_share
+        FROM campaign
+        WHERE campaign.status != 'REMOVED'
+          AND segments.date BETWEEN '${dateFrom}' AND '${dateTo}'
+      `;
+      const agQuery = `
+        SELECT
+          campaign.id,
+          ad_group.id,
+          ad_group.name,
+          ad_group.status,
+          ad_group.cpc_bid_micros
+        FROM ad_group
+        WHERE ad_group.status != 'REMOVED'
+          AND campaign.status != 'REMOVED'
+      `;
+      const critQuery = `
+        SELECT
+          campaign.id,
+          campaign_criterion.type,
+          campaign_criterion.negative
+        FROM campaign_criterion
+        WHERE campaign.status != 'REMOVED'
+          AND campaign_criterion.type IN ('PROXIMITY', 'KEYWORD', 'AD_SCHEDULE')
+      `;
+      const kwQuery = `
+        SELECT campaign.id
+        FROM ad_group_criterion
+        WHERE campaign.status != 'REMOVED'
+          AND ad_group_criterion.type = 'KEYWORD'
+          AND ad_group_criterion.negative = FALSE
+          AND ad_group_criterion.status != 'REMOVED'
+      `;
+      const [campRes, metRes, agRes, critRes, kwRes] = await Promise.all([
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: campQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: metricsQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: agQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: critQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+        fetchGoogleAdsWithVersionFallback(
+          `customers/${customerDigits}/googleAds:search`,
+          { method: "POST", body: JSON.stringify({ query: kwQuery }) },
+          accessToken,
+          config,
+          true
+        ),
+      ]);
+
+      if (!campRes.ok) {
+        return res.status(campRes.status).json({
+          ok: false,
+          error: formatGoogleAdsError(campRes.data, `HTTP ${campRes.status}`),
+        });
+      }
+
+      const toPct = (v: unknown): number | null => {
+        const n = Number(v);
+        if (!Number.isFinite(n) || v === null || v === undefined || v === "") return null;
+        return Math.round(n * 1000) / 10;
+      };
+
+      const campRows = Array.isArray(campRes.data?.results) ? campRes.data.results : [];
+      const metRows = metRes.ok && Array.isArray(metRes.data?.results) ? metRes.data.results : [];
+      const agRows = agRes.ok && Array.isArray(agRes.data?.results) ? agRes.data.results : [];
+      const critRows = critRes.ok && Array.isArray(critRes.data?.results) ? critRes.data.results : [];
+      const kwRows = kwRes.ok && Array.isArray(kwRes.data?.results) ? kwRes.data.results : [];
+
+      const campaigns = campRows.map((r: any) => {
+        const id = String(r?.campaign?.id || "");
+        const cMets = metRows.filter((m: any) => String(m?.campaign?.id || "") === id);
+        const cGroups = agRows.filter((a: any) => String(a?.campaign?.id || "") === id);
+        const cCrits = critRows.filter((c: any) => String(c?.campaign?.id || "") === id);
+        const cKws = kwRows.filter((k: any) => String(k?.campaign?.id || "") === id);
+
+        const impressions = cMets.reduce((s: number, m: any) => s + Number(m?.metrics?.impressions || 0), 0);
+        const clicks = cMets.reduce((s: number, m: any) => s + Number(m?.metrics?.clicks || 0), 0);
+        const costMicros = cMets.reduce((s: number, m: any) => s + Number(m?.metrics?.costMicros || 0), 0);
+        const conversions = cMets.reduce((s: number, m: any) => s + Number(m?.metrics?.conversions || 0), 0);
+        const costThb = Math.round((costMicros / 1_000_000) * 100) / 100;
+        const avgCpcThb = clicks > 0 ? Math.round((costThb / clicks) * 100) / 100 : 0;
+        const adGroups = cGroups.map((a: any) => ({
+          id: String(a?.adGroup?.id || ""),
+          name: String(a?.adGroup?.name || ""),
+          status: String(a?.adGroup?.status || ""),
+          cpcBidThb: a?.adGroup?.cpcBidMicros
+            ? Math.round((Number(a.adGroup.cpcBidMicros) / 1_000_000) * 100) / 100
+            : 0,
+        }));
+        const maxCpcThb = adGroups.reduce((mx: number, ag: any) => Math.max(mx, ag.cpcBidThb || 0), 0);
+
+        return {
+          id,
+          name: String(r?.campaign?.name || ""),
+          status: String(r?.campaign?.status || "PAUSED"),
+          channelType: String(r?.campaign?.advertisingChannelType || "SEARCH"),
+          targetSearchNetwork: Boolean(r?.campaign?.networkSettings?.targetSearchNetwork),
+          targetContentNetwork: Boolean(r?.campaign?.networkSettings?.targetContentNetwork),
+          positiveGeoTargetType: String(
+            r?.campaign?.geoTargetTypeSetting?.positiveGeoTargetType || "PRESENCE_OR_INTEREST"
+          ),
+          dailyBudgetThb: Math.round((Number(r?.campaignBudget?.amountMicros || 0) / 1_000_000) * 100) / 100,
+          maxCpcThb,
+          metrics: {
+            dateFrom,
+            dateTo,
+            impressions,
+            clicks,
+            costThb,
+            avgCpcThb,
+            conversions,
+            impressionSharePct: avgNullable(cMets.map((m: any) => toPct(m?.metrics?.searchImpressionShare))),
+            topImpressionSharePct: avgNullable(cMets.map((m: any) => toPct(m?.metrics?.searchTopImpressionShare))),
+            lostBudgetPct: avgNullable(cMets.map((m: any) => toPct(m?.metrics?.searchBudgetLostImpressionShare))),
+            lostRankPct: avgNullable(cMets.map((m: any) => toPct(m?.metrics?.searchRankLostImpressionShare))),
+          },
+          adGroups,
+          counts: {
+            positiveKeywords: cKws.length,
+            negativeKeywords: cCrits.filter((c: any) => c?.campaignCriterion?.type === "KEYWORD" && c?.campaignCriterion?.negative).length,
+            proximityZones: cCrits.filter((c: any) => c?.campaignCriterion?.type === "PROXIMITY").length,
+            scheduleSlots: cCrits.filter((c: any) => c?.campaignCriterion?.type === "AD_SCHEDULE").length,
+          },
+        };
+      });
+
+      return res.status(200).json({
+        ok: true,
+        apiVersion: campRes.version,
+        checkedAt: new Date().toISOString(),
+        timezone: "Asia/Bangkok",
+        range: { from: dateFrom, to: dateTo },
+        campaigns,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Errore lettura telemetria Google Ads.",
+      });
+    }
+  }
+
+  // =========================================================================
   // CRON: MARKETING TELEGRAM SENTINEL (03:00 UTC = 10:00 TH)
   // Authorized via Vercel Cron header, CRON_SECRET, or valid Staff JWT
   // =========================================================================

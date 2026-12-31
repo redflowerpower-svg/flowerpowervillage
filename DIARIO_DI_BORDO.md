@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 📡 [31/12/2026] · ENDPOINT `SOLA LETTURA` `readonly-status` PER TELEMETRIA GOOGLE ADS (`/marketing`)
+- **Telemetria read-only sicura ([marketing-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/marketing-api.ts)):** aggiunto `GET /api/marketing-api?action=readonly-status` protetto da `MARKETING_READONLY_KEY` (`crypto.timingSafeEqual`). Zero scritture DB, zero cron extra, zero token/PII esposti: restituisce solo stato campagna, `Max CPC`, rete/località, impressioni, click, spesa, CPC medio, quote impression e conteggi keyword/zone/orari (`Asia/Bangkok`).
+- **Verifiche:** `security-audit.mjs` (**0 secret**), `check-marketing-isolation.mjs` (**257 file OK, 0 contaminazioni**), `npm run api:check` (**OK**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🍕 [31/12/2026] · ANTEPRIMA SOCIAL/LINE DEDICATA PER `flowerpowerpizza.com` (MULTI-HOST HTML & OPEN GRAPH)
 - **Root cause risolta:** LINE, WhatsApp e Facebook leggono solo l'HTML statico senza eseguire JavaScript; condividendo `www.flowerpowerpizza.com` ricevevano i metadati di Flower Power Village scritti in [index.html](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/index.html). Inoltre su Vercel i file fisici (`dist/index.html`) hanno precedenza sui `rewrites` sulla root `/`.
 - **Nuovo entry point statico [pizza.html](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/pizza.html):** titolo, descrizione, `canonical`, Open Graph completi (`og:site_name`, `og:title`, `og:description`, `og:url`, `og:image` assoluto `https://www.flowerpowerpizza.com/flower-power-pizza-logo-512.png`, `236 KB`), Twitter Card e Schema.org `Restaurant` dedicati esclusivamente a **Flower Power Pizza Ranong** (zero diciture vietate). Aggiornati anche i tag Open Graph completi in [index.html](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/index.html) per il Villaggio (`flower-power-village-logo-512.png`, `225 KB`) e allineato [App.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/App.tsx).
