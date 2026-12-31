@@ -1,4 +1,4 @@
-export type MarketingTab = 'overview' | 'remote' | 'geo' | 'maps' | 'utm' | 'settings';
+export type MarketingTab = 'overview' | 'remote' | 'tiktok' | 'geo' | 'maps' | 'utm' | 'settings';
 
 export type MarketingPlatform = 'google_ads' | 'google_maps' | 'tiktok' | 'meta';
 export type MarketingChannel = 'dine_in' | 'delivery' | 'hotel' | 'general';
@@ -349,4 +349,36 @@ export interface GbpLiveLocationDetails {
     mapsUri?: string;
     newReviewUri?: string;
   };
+}
+
+export interface TikTokConnectionState {
+  isConnected: boolean;
+  hasAppId: boolean;
+  hasAppSecret: boolean;
+  hasAccessToken: boolean;
+  appIdPreview: string;
+  advertiserId: string;
+  advertiserIds: string[];
+  redirectUri: string;
+  updatedAt: string | null;
+}
+
+export interface TikTokLiveCampaign {
+  campaign_id: string;
+  campaign_name: string;
+  objective_type: string;
+  operation_status: string;
+  secondary_status: string;
+  budget: number;
+  budget_mode: string;
+  modify_time: string;
+}
+
+export interface TikTokSyncResult {
+  ok: true;
+  advertiserId: string;
+  from: string;
+  to: string;
+  rowsSynced: number;
+  campaignsFound: number;
 }

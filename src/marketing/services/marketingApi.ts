@@ -15,6 +15,9 @@ import type {
   MarketingCampaign,
   MarketingConnectionState,
   MarketingDashboardPayload,
+  TikTokConnectionState,
+  TikTokLiveCampaign,
+  TikTokSyncResult,
 } from '../types';
 
 async function authFetch<T = Record<string, unknown>>(
@@ -282,5 +285,67 @@ export function sendMarketingTelegramTest() {
   }>('/api/marketing-api', {
     method: 'POST',
     body: JSON.stringify({ action: 'telegram-test' }),
+  });
+}
+
+export function fetchTikTokStatus() {
+  return authFetch<{ ok: true; tiktok: TikTokConnectionState }>('/api/marketing-api?action=tiktok-status');
+}
+
+export function saveTikTokConfig(payload: {
+  appId?: string;
+  appSecret?: string;
+  advertiserId?: string;
+  accessToken?: string;
+  redirectUri?: string;
+}) {
+  return authFetch<{ ok: true; tiktok: TikTokConnectionState }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'tiktok-save-config', ...payload }),
+  });
+}
+
+export function requestTikTokOAuthUrl(redirectUri?: string) {
+  return authFetch<{ ok: true; authUrl: string; redirectUri: string }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'tiktok-oauth-url', redirectUri }),
+  });
+}
+
+export function disconnectTikTok() {
+  return authFetch<{ ok: true; tiktok: TikTokConnectionState }>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'tiktok-disconnect' }),
+  });
+}
+
+export function fetchTikTokCampaigns(advertiserId?: string) {
+  return authFetch<{ ok: true; advertiserId: string; campaigns: TikTokLiveCampaign[] }>(
+    '/api/marketing-api',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'tiktok-campaigns', advertiserId }),
+    }
+  );
+}
+
+export function updateTikTokCampaignStatus(payload: {
+  campaignId: string;
+  optStatus: 'ENABLE' | 'DISABLE';
+  advertiserId?: string;
+}) {
+  return authFetch<{ ok: true; campaignId: string; optStatus: 'ENABLE' | 'DISABLE' }>(
+    '/api/marketing-api',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'tiktok-campaign-status', ...payload }),
+    }
+  );
+}
+
+export function syncTikTokMetrics(payload: { from: string; to: string; advertiserId?: string }) {
+  return authFetch<TikTokSyncResult>('/api/marketing-api', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'tiktok-sync-metrics', ...payload }),
   });
 }

@@ -31,6 +31,7 @@ import { AdminAuth } from '../../admin/common/AdminAuth';
 import { GoogleAdsRemotePanel } from '../components/GoogleAdsRemotePanel';
 import { MarketingAnalystPanel } from '../components/MarketingAnalystPanel';
 import { MarketingGeoMap } from '../components/MarketingGeoMap';
+import { TikTokAdsPanel } from '../components/TikTokAdsPanel';
 import { CLEAN_AD_PREVIEW_GROUPS } from '../data/cleanCampaignPreset';
 import {
   addNegativeKeywordsToAds,
@@ -159,6 +160,7 @@ function MarketingDashboardInner({
   const initialTabParam = searchParams.get('tab');
   const initialTab: MarketingTab =
     initialTabParam === 'remote' ||
+    initialTabParam === 'tiktok' ||
     initialTabParam === 'geo' ||
     initialTabParam === 'maps' ||
     initialTabParam === 'utm' ||
@@ -298,6 +300,24 @@ function MarketingDashboardInner({
     next.delete('message');
     next.delete('locations');
     next.delete('ads');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, showToast]);
+
+  // Surface OAuth callback status once when redirected back from TikTok Ads
+  useEffect(() => {
+    const ttStatus = searchParams.get('tiktok_oauth');
+    if (!ttStatus) return;
+    if (ttStatus === 'ok') {
+      showToast(true, 'Account TikTok Ads collegato con successo!');
+      setActiveTab('tiktok');
+    } else if (ttStatus === 'error') {
+      const msg = searchParams.get('message') || 'Autorizzazione TikTok Ads non completata.';
+      showToast(false, msg);
+      setActiveTab('tiktok');
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('tiktok_oauth');
+    next.delete('message');
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams, showToast]);
 
@@ -882,6 +902,7 @@ function MarketingDashboardInner({
                 [
                   { id: 'overview', label: 'Panoramica & Analista', icon: BarChart3 },
                   { id: 'remote', label: 'Telecomando Ads', icon: SlidersHorizontal },
+                  { id: 'tiktok', label: 'TikTok Ads', icon: TrendingUp },
                   { id: 'geo', label: 'Mappa & Zone GPS', icon: MapIcon },
                   { id: 'maps', label: 'Scheda Maps Live', icon: MapPin },
                   { id: 'utm', label: 'Link UTM', icon: Link2 },
@@ -1605,6 +1626,18 @@ function MarketingDashboardInner({
               </div>
             </section>
           </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB: TIKTOK ADS (MARKETING API v1.3)                             */}
+        {/* ================================================================ */}
+        {activeTab === 'tiktok' && (
+          <TikTokAdsPanel
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onToast={showToast}
+            onSynced={() => void loadDashboard(dateFrom, dateTo)}
+          />
         )}
 
         {/* ================================================================ */}
