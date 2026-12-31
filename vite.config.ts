@@ -1,10 +1,32 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
+import { existsSync, renameSync, unlinkSync } from 'fs';
 import { viteAccountingPlugin } from './server/accounting/viteAccountingPlugin';
 
+/**
+ * Renames dist/index.html -> dist/village.html at build time so Vercel's
+ * filesystem check never short-circuits host-based rewrites on `/`
+ * (ensuring flowerpowerpizza.com serves pizza.html and flowerpowervillage.com serves village.html).
+ */
+function multiHostHtmlPlugin(): Plugin {
+  return {
+    name: 'multi-host-html-rename',
+    apply: 'build',
+    closeBundle() {
+      const distDir = resolve(__dirname, 'dist');
+      const indexPath = resolve(distDir, 'index.html');
+      const villagePath = resolve(distDir, 'village.html');
+      if (existsSync(indexPath)) {
+        if (existsSync(villagePath)) unlinkSync(villagePath);
+        renameSync(indexPath, villagePath);
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), viteAccountingPlugin()],
+  plugins: [react(), viteAccountingPlugin(), multiHostHtmlPlugin()],
   optimizeDeps: {
     exclude: ['lucide-react'],
   },
@@ -12,6 +34,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
+        pizza: resolve(__dirname, 'pizza.html'),
         dining: resolve(__dirname, 'dining.html'),
         kitchen: resolve(__dirname, 'kitchen.html'),
       },

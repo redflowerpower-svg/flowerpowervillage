@@ -207,22 +207,29 @@ function DynamicHeadManager() {
         if (appleTitle) appleTitle.content = 'FP Dining';
         if (themeColor) themeColor.content = '#d97706';
       } else if (isPizza) {
-        document.title = 'Flower Power Pizza Ranong · Authentic Italian Pizza & Homemade Fresh Pasta';
+        document.title = 'Flower Power Pizza Ranong · Authentic Traditional Italian Pizza & Homemade Fresh Pasta';
         if (manifestLink) manifestLink.href = '/manifest.json';
+        if (appleTitle) appleTitle.content = 'Flower Power Pizza';
         if (metaDesc) {
-          metaDesc.content = 'Flower Power Pizza Ranong — Authentic Italian pizza (48h slow-fermented crust, 100% Italian flour), homemade fresh pasta, artisan sausage, and fine wines in a tropical oasis with a private waterfall near Raksawarin Hot Springs. Fast delivery in Ranong.';
+          metaDesc.content = 'Flower Power Pizza Ranong — Authentic Traditional Italian Pizza (48h slow-fermented dough, 100% Italian flour), homemade fresh pasta, artisan sausage, and fine wines in a tropical oasis with a private waterfall near Raksawarin Hot Springs. Fast delivery in Ranong.';
         }
         if (ogImage) {
-          ogImage.content = '/flower-power-pizza-emblem.png';
+          ogImage.content = 'https://www.flowerpowerpizza.com/flower-power-pizza-logo-512.png';
         }
+        const ogTitle = document.querySelector<HTMLMetaElement>("meta[property='og:title']");
+        if (ogTitle) ogTitle.content = 'Flower Power Pizza Ranong · Authentic Traditional Italian Pizza';
+        const ogDesc = document.querySelector<HTMLMetaElement>("meta[property='og:description']");
+        if (ogDesc) ogDesc.content = 'Authentic Traditional Italian Pizza (48h slow-fermented dough, 100% Italian flour), homemade fresh pasta & fine wines near Raksawarin Hot Springs. Fast delivery in Ranong — 10% off your first online order.';
+        const ogSiteName = document.querySelector<HTMLMetaElement>("meta[property='og:site_name']");
+        if (ogSiteName) ogSiteName.content = 'Flower Power Pizza Ranong';
       } else if (isVillage) {
-        document.title = 'Flower Power · Farm Village & Spa · Koh Phayam';
+        document.title = 'Flower Power Village · Farm Resort & Spa · Koh Phayam';
         if (manifestLink) manifestLink.href = '/manifest.json';
         if (metaDesc) {
           metaDesc.content = "Flower Power Farm Village & Spa on Koh Phayam, Thailand — eco-resort bungalows, villas, pool club, wellness spa, and authentic restaurant on Thailand's tropical island paradise.";
         }
         if (ogImage) {
-          ogImage.content = '/FP_04_-_LOGO_OFFICIAL_HD.png';
+          ogImage.content = 'https://www.flowerpowervillage.com/flower-power-village-logo-512.png';
         }
       } else {
         document.title = 'Flower Power · Farm Village & Spa · Pizza Ranong';
