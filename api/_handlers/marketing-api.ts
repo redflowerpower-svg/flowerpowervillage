@@ -7,6 +7,104 @@ const TOKEN_ROW_ID = "marketing_google_token";
 const DEEP_SNAPSHOT_ROW_ID = "marketing_ads_deep_snapshot";
 const LEGACY_GBP_CONFIG_ROW_ID = "google_business_config";
 const LEGACY_GBP_TOKEN_ROW_ID = "google_business_token";
+const TIKTOK_CONFIG_ROW_ID = "marketing_tiktok_config";
+const TIKTOK_TOKEN_ROW_ID = "marketing_tiktok_token";
+const TIKTOK_API_BASE = "https://business-api.tiktok.com/open_api/v1.3";
+
+interface MarketingTikTokConfig {
+  appId: string;
+  appSecret: string;
+  advertiserId: string;
+  redirectUri: string;
+  oauthState: string | null;
+  oauthStateExpiresAt: number | null;
+  updatedAt?: string;
+}
+
+interface MarketingTikTokToken {
+  access_token: string;
+  advertiser_ids: string[];
+  updated_at?: string;
+}
+
+function getDefaultTikTokRedirectUri(req: VercelRequest): string {
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").toLowerCase();
+  if (host.includes("localhost") || host.includes("127.0.0.1")) {
+    return "http://localhost:3000/api/marketing-api?action=tiktok-oauth-callback";
+  }
+  if (host.includes("staging.")) {
+    return "https://staging.flowerpowerpizza.com/api/marketing-api?action=tiktok-oauth-callback";
+  }
+  return "https://www.flowerpowerpizza.com/api/marketing-api?action=tiktok-oauth-callback";
+}
+
+async function loadTikTokConfig(supabase: SupabaseClient, req: VercelRequest): Promise<MarketingTikTokConfig> {
+  const row = await readTelegramConfigRow(supabase, TIKTOK_CONFIG_ROW_ID);
+  const parsed = safeJsonParse<Partial<MarketingTikTokConfig>>(row?.chat_id, {});
+  return {
+    appId: String(parsed.appId || process.env.TIKTOK_ADS_APP_ID || "").trim(),
+    appSecret: String(parsed.appSecret || process.env.TIKTOK_ADS_APP_SECRET || "").trim(),
+    advertiserId: String(parsed.advertiserId || process.env.TIKTOK_ADS_ADVERTISER_ID || "").trim(),
+    redirectUri: String(parsed.redirectUri || getDefaultTikTokRedirectUri(req)).trim(),
+    oauthState: parsed.oauthState || null,
+    oauthStateExpiresAt: parsed.oauthStateExpiresAt ? Number(parsed.oauthStateExpiresAt) : null,
+    updatedAt: parsed.updatedAt || row?.updated_at || undefined,
+  };
+}
+
+async function saveTikTokConfig(supabase: SupabaseClient, config: MarketingTikTokConfig): Promise<void> {
+  const now = new Date().toISOString();
+  const payload = { ...config, updatedAt: now };
+  await supabase.from("telegram_config").upsert({
+    id: TIKTOK_CONFIG_ROW_ID,
+    bot_token: "config",
+    chat_id: JSON.stringify(payload),
+    updated_at: now,
+  });
+}
+
+async function loadTikTokToken(supabase: SupabaseClient): Promise<MarketingTikTokToken | null> {
+  const row = await readTelegramConfigRow(supabase, TIKTOK_TOKEN_ROW_ID);
+  const meta = safeJsonParse<Record<string, any>>(row?.chat_id, {});
+  const token = String(row?.bot_token || process.env.TIKTOK_ADS_ACCESS_TOKEN || "").trim();
+  if (!token) return null;
+  return {
+    access_token: token,
+    advertiser_ids: Array.isArray(meta.advertiser_ids)
+      ? meta.advertiser_ids.map((id) => String(id).trim()).filter(Boolean)
+      : process.env.TIKTOK_ADS_ADVERTISER_ID
+      ? [String(process.env.TIKTOK_ADS_ADVERTISER_ID).trim()]
+      : [],
+    updated_at: meta.updated_at || row?.updated_at || undefined,
+  };
+}
+
+async function saveTikTokToken(supabase: SupabaseClient, token: MarketingTikTokToken): Promise<void> {
+  const now = new Date().toISOString();
+  await supabase.from("telegram_config").upsert({
+    id: TIKTOK_TOKEN_ROW_ID,
+    bot_token: token.access_token,
+    chat_id: JSON.stringify({
+      advertiser_ids: token.advertiser_ids,
+      updated_at: now,
+    }),
+    updated_at: now,
+  });
+}
+
+function buildTikTokConnectionState(config: MarketingTikTokConfig, token: MarketingTikTokToken | null) {
+  return {
+    isConnected: Boolean(token?.access_token),
+    hasAppId: Boolean(config.appId),
+    hasAppSecret: Boolean(config.appSecret),
+    hasAccessToken: Boolean(token?.access_token),
+    appIdPreview: config.appId ? `${config.appId.slice(0, 4)}...${config.appId.slice(-4)}` : "",
+    advertiserId: config.advertiserId || token?.advertiser_ids?.[0] || "",
+    advertiserIds: token?.advertiser_ids || [],
+    redirectUri: config.redirectUri,
+    updatedAt: token?.updated_at || config.updatedAt || null,
+  };
+}
 
 interface GeoZonePin {
   id: string;
@@ -1157,6 +1255,74 @@ export async function handleMarketingApi(req: VercelRequest, res: VercelResponse
     });
   }
   const supabase = sb.client;
+
+  // =========================================================================
+  // PUBLIC TIKTOK MARKETING API OAUTH CALLBACK (validated via nonce `state`)
+  // =========================================================================
+  if (action === "tiktok-oauth-callback") {
+    if (sb.mode !== "service_role") {
+      return res.redirect(
+        302,
+        "/ads?tab=tiktok&tiktok_oauth=error&message=Abilita+SUPABASE_SERVICE_ROLE_KEY+su+Preview+in+Vercel"
+      );
+    }
+    const query = req.query || {};
+    const authCode = String(query.auth_code || query.code || "").trim();
+    const returnedState = String(query.state || "").trim();
+    if (!authCode) {
+      return res.redirect(302, "/ads?tab=tiktok&tiktok_oauth=error&message=Codice+TikTok+OAuth+mancante");
+    }
+
+    const ttCfg = await loadTikTokConfig(supabase, req);
+    if (!ttCfg.oauthState || !returnedState || returnedState !== ttCfg.oauthState) {
+      return res.redirect(302, "/ads?tab=tiktok&tiktok_oauth=error&message=Stato+OAuth+TikTok+non+valido");
+    }
+    if (ttCfg.oauthStateExpiresAt && Date.now() > ttCfg.oauthStateExpiresAt) {
+      return res.redirect(302, "/ads?tab=tiktok&tiktok_oauth=error&message=Sessione+OAuth+TikTok+scaduta");
+    }
+    if (!ttCfg.appId || !ttCfg.appSecret) {
+      return res.redirect(302, "/ads?tab=tiktok&tiktok_oauth=error&message=App+ID+o+Secret+TikTok+mancanti");
+    }
+
+    try {
+      const tokenResp = await fetch(`${TIKTOK_API_BASE}/oauth2/access_token/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app_id: ttCfg.appId,
+          secret: ttCfg.appSecret,
+          auth_code: authCode,
+        }),
+      });
+      const tokenJson: any = await tokenResp.json().catch(() => ({}));
+      if (tokenJson?.code !== 0 || !tokenJson?.data?.access_token) {
+        const msg = String(tokenJson?.message || "Scambio token TikTok fallito");
+        return res.redirect(302, `/ads?tab=tiktok&tiktok_oauth=error&message=${encodeURIComponent(msg)}`);
+      }
+
+      const accessToken = String(tokenJson.data.access_token).trim();
+      const advIds: string[] = Array.isArray(tokenJson.data.advertiser_ids)
+        ? tokenJson.data.advertiser_ids.map((id: any) => String(id).trim()).filter(Boolean)
+        : [];
+
+      await saveTikTokToken(supabase, {
+        access_token: accessToken,
+        advertiser_ids: advIds,
+      });
+
+      ttCfg.oauthState = null;
+      ttCfg.oauthStateExpiresAt = null;
+      if (!ttCfg.advertiserId && advIds.length > 0) {
+        ttCfg.advertiserId = advIds[0];
+      }
+      await saveTikTokConfig(supabase, ttCfg);
+
+      return res.redirect(302, "/ads?tab=tiktok&tiktok_oauth=ok");
+    } catch (e: any) {
+      const msg = String(e?.message || "Errore callback TikTok OAuth");
+      return res.redirect(302, `/ads?tab=tiktok&tiktok_oauth=error&message=${encodeURIComponent(msg)}`);
+    }
+  }
 
   // =========================================================================
   // PUBLIC OAUTH REDIRECT CALLBACK (validated via short-lived nonce `state`)
@@ -4689,6 +4855,273 @@ async function probeAdImageEligibility(
         chatId: FPP_DASHBOARD_CHAT_ID,
         threadId: FPP_GOOGLE_ADS_TOPIC_ID,
         messageId: tgRes.messageId,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // 19. TIKTOK MARKETING API v1.3 (Isolated Ads Management & Reporting)
+    // -----------------------------------------------------------------------
+    if (action === "tiktok-status" && req.method === "GET") {
+      const ttCfg = await loadTikTokConfig(supabase, req);
+      const ttTok = await loadTikTokToken(supabase);
+      return res.status(200).json({
+        ok: true,
+        tiktok: buildTikTokConnectionState(ttCfg, ttTok),
+      });
+    }
+
+    if (action === "tiktok-save-config" && req.method === "POST") {
+      const current = await loadTikTokConfig(supabase, req);
+      const next: MarketingTikTokConfig = {
+        ...current,
+        appId: body.appId !== undefined ? String(body.appId).trim() : current.appId,
+        appSecret:
+          body.appSecret !== undefined && String(body.appSecret).trim()
+            ? String(body.appSecret).trim()
+            : current.appSecret,
+        advertiserId:
+          body.advertiserId !== undefined ? String(body.advertiserId).trim() : current.advertiserId,
+        redirectUri:
+          body.redirectUri !== undefined && String(body.redirectUri).trim()
+            ? String(body.redirectUri).trim()
+            : current.redirectUri,
+      };
+      await saveTikTokConfig(supabase, next);
+
+      let ttTok = await loadTikTokToken(supabase);
+      const directToken = body.accessToken !== undefined ? String(body.accessToken).trim() : "";
+      if (directToken) {
+        const advList = next.advertiserId
+          ? Array.from(new Set([next.advertiserId, ...(ttTok?.advertiser_ids || [])]))
+          : ttTok?.advertiser_ids || [];
+        ttTok = { access_token: directToken, advertiser_ids: advList };
+        await saveTikTokToken(supabase, ttTok);
+      }
+
+      return res.status(200).json({
+        ok: true,
+        tiktok: buildTikTokConnectionState(next, ttTok),
+      });
+    }
+
+    if (action === "tiktok-oauth-url" && req.method === "POST") {
+      const ttCfg = await loadTikTokConfig(supabase, req);
+      if (!ttCfg.appId || !ttCfg.appSecret) {
+        return res.status(400).json({
+          ok: false,
+          error: "Inserisci prima App ID e App Secret dell'app TikTok Marketing API.",
+        });
+      }
+      const redirectUri = String(body.redirectUri || ttCfg.redirectUri || getDefaultTikTokRedirectUri(req)).trim();
+      const state = crypto.randomBytes(20).toString("hex");
+      ttCfg.redirectUri = redirectUri;
+      ttCfg.oauthState = state;
+      ttCfg.oauthStateExpiresAt = Date.now() + 15 * 60 * 1000;
+      await saveTikTokConfig(supabase, ttCfg);
+
+      const authUrl =
+        `https://business-api.tiktok.com/portal/auth` +
+        `?app_id=${encodeURIComponent(ttCfg.appId)}` +
+        `&state=${encodeURIComponent(state)}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}`;
+
+      return res.status(200).json({ ok: true, authUrl, redirectUri });
+    }
+
+    if (action === "tiktok-disconnect" && req.method === "POST") {
+      await supabase.from("telegram_config").delete().eq("id", TIKTOK_TOKEN_ROW_ID);
+      const ttCfg = await loadTikTokConfig(supabase, req);
+      return res.status(200).json({
+        ok: true,
+        tiktok: buildTikTokConnectionState(ttCfg, null),
+      });
+    }
+
+    if (action === "tiktok-campaigns" && req.method === "POST") {
+      const ttCfg = await loadTikTokConfig(supabase, req);
+      const ttTok = await loadTikTokToken(supabase);
+      const advertiserId = String(body.advertiserId || ttCfg.advertiserId || ttTok?.advertiser_ids?.[0] || "").trim();
+      if (!ttTok?.access_token) {
+        return res.status(400).json({ ok: false, error: "TikTok Ads non collegato: manca l'access token." });
+      }
+      if (!advertiserId) {
+        return res.status(400).json({ ok: false, error: "Configura prima l'Advertiser ID TikTok." });
+      }
+
+      const qs = new URLSearchParams({
+        advertiser_id: advertiserId,
+        page_size: "100",
+      });
+      const resp = await fetch(`${TIKTOK_API_BASE}/campaign/get/?${qs.toString()}`, {
+        method: "GET",
+        headers: { "Access-Token": ttTok.access_token },
+      });
+      const json: any = await resp.json().catch(() => ({}));
+      if (json?.code !== 0) {
+        return res.status(502).json({
+          ok: false,
+          error: json?.message || `Errore TikTok campaign/get (code ${json?.code ?? resp.status})`,
+        });
+      }
+
+      const list: any[] = Array.isArray(json?.data?.list) ? json.data.list : [];
+      const campaigns = list.map((c) => ({
+        campaign_id: String(c.campaign_id || ""),
+        campaign_name: String(c.campaign_name || ""),
+        objective_type: String(c.objective_type || ""),
+        operation_status: String(c.operation_status || "UNKNOWN").toUpperCase(),
+        secondary_status: String(c.secondary_status || ""),
+        budget: Number(c.budget || 0),
+        budget_mode: String(c.budget_mode || ""),
+        modify_time: String(c.modify_time || ""),
+      }));
+
+      return res.status(200).json({ ok: true, advertiserId, campaigns });
+    }
+
+    if (action === "tiktok-campaign-status" && req.method === "POST") {
+      const ttCfg = await loadTikTokConfig(supabase, req);
+      const ttTok = await loadTikTokToken(supabase);
+      const advertiserId = String(body.advertiserId || ttCfg.advertiserId || ttTok?.advertiser_ids?.[0] || "").trim();
+      const campaignId = String(body.campaignId || "").trim();
+      const optStatus = String(body.optStatus || "").toUpperCase();
+      if (!ttTok?.access_token || !advertiserId) {
+        return res.status(400).json({ ok: false, error: "Collega prima TikTok Ads e imposta l'Advertiser ID." });
+      }
+      if (!campaignId || (optStatus !== "ENABLE" && optStatus !== "DISABLE")) {
+        return res.status(400).json({
+          ok: false,
+          error: "Parametri non validi: sono ammessi solo campaignId e optStatus ENABLE o DISABLE.",
+        });
+      }
+
+      const resp = await fetch(`${TIKTOK_API_BASE}/campaign/status/update/`, {
+        method: "POST",
+        headers: {
+          "Access-Token": ttTok.access_token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          advertiser_id: advertiserId,
+          campaign_ids: [campaignId],
+          opt_status: optStatus,
+        }),
+      });
+      const json: any = await resp.json().catch(() => ({}));
+      if (json?.code !== 0) {
+        return res.status(502).json({
+          ok: false,
+          error: json?.message || `Errore aggiornamento stato campagna TikTok (code ${json?.code ?? resp.status})`,
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        campaignId,
+        optStatus,
+      });
+    }
+
+    if (action === "tiktok-sync-metrics" && req.method === "POST") {
+      const ttCfg = await loadTikTokConfig(supabase, req);
+      const ttTok = await loadTikTokToken(supabase);
+      const advertiserId = String(body.advertiserId || ttCfg.advertiserId || ttTok?.advertiser_ids?.[0] || "").trim();
+      if (!ttTok?.access_token || !advertiserId) {
+        return res.status(400).json({ ok: false, error: "Collega prima TikTok Ads e imposta l'Advertiser ID." });
+      }
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const defaultFrom = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from || "")) ? String(body.from) : defaultFrom;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(body.to || "")) ? String(body.to) : todayStr;
+
+      const qs = new URLSearchParams({
+        advertiser_id: advertiserId,
+        report_type: "BASIC",
+        data_level: "AUCTION_CAMPAIGN",
+        dimensions: JSON.stringify(["stat_time_day", "campaign_id"]),
+        metrics: JSON.stringify(["spend", "impressions", "clicks", "conversion", "campaign_name"]),
+        start_date: from,
+        end_date: to,
+        page_size: "1000",
+      });
+      const resp = await fetch(`${TIKTOK_API_BASE}/report/integrated/get/?${qs.toString()}`, {
+        method: "GET",
+        headers: { "Access-Token": ttTok.access_token },
+      });
+      const json: any = await resp.json().catch(() => ({}));
+      if (json?.code !== 0) {
+        return res.status(502).json({
+          ok: false,
+          error: json?.message || `Errore report TikTok Ads (code ${json?.code ?? resp.status})`,
+        });
+      }
+
+      const rows: any[] = Array.isArray(json?.data?.list) ? json.data.list : [];
+      const metricRows: any[] = [];
+      const campaignMap = new Map<string, any>();
+      const nowIso = new Date().toISOString();
+
+      for (const r of rows) {
+        const dims = r?.dimensions || {};
+        const mets = r?.metrics || {};
+        const extId = String(dims.campaign_id || "").trim();
+        const rawDate = String(dims.stat_time_day || "").trim();
+        const metricDate = rawDate.slice(0, 10);
+        if (!extId || !/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) continue;
+
+        const campName = String(mets.campaign_name || `TikTok Campaign ${extId}`);
+        metricRows.push({
+          metric_date: metricDate,
+          brand: "pizza",
+          source: "tiktok_ads",
+          external_campaign_id: extId,
+          campaign_name: campName,
+          impressions: Number(mets.impressions || 0),
+          clicks: Number(mets.clicks || 0),
+          cost_thb: Math.round(Number(mets.spend || 0) * 100) / 100,
+          conversions: Number(mets.conversion || 0),
+          direction_requests: 0,
+          call_clicks: 0,
+          website_clicks: Number(mets.clicks || 0),
+          raw_payload: { advertiser_id: advertiserId, apiVersion: "v1.3" },
+          synced_at: nowIso,
+        });
+
+        campaignMap.set(extId, {
+          id: `tiktok_${extId}`,
+          brand: "pizza",
+          platform: "tiktok",
+          channel: "general",
+          name: campName,
+          status: "active",
+          external_account_id: advertiserId,
+          external_campaign_id: extId,
+          updated_at: nowIso,
+        });
+      }
+
+      if (metricRows.length > 0) {
+        const { error: mErr } = await supabase
+          .from("marketing_metrics_daily")
+          .upsert(metricRows, { onConflict: "metric_date,source,external_campaign_id" });
+        if (mErr) throw mErr;
+      }
+
+      if (campaignMap.size > 0) {
+        const { error: cErr } = await supabase
+          .from("marketing_campaigns")
+          .upsert(Array.from(campaignMap.values()), { onConflict: "id" });
+        if (cErr) throw cErr;
+      }
+
+      return res.status(200).json({
+        ok: true,
+        advertiserId,
+        from,
+        to,
+        rowsSynced: metricRows.length,
+        campaignsFound: campaignMap.size,
       });
     }
 
