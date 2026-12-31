@@ -6,7 +6,11 @@ Reference file for the isolated **Ads & Maps** compartment (`/ads`, source in `/
 
 ## 1. Portal & App Setup
 - **Portal:** TikTok for Business Developers (`https://business-api.tiktok.com/portal`)
-- **Product / Permissions:** Reporting (read-only metrics) + Campaign Management (`campaign/get/`, `campaign/status/update/`).
+- **App Name:** `Flower Power Pizza Ads` *(status as of 2026-12-31: `Pending` approval)*
+- **Business Center:** `Flower Power Pizza` (ID: `7536962481449959441`)
+- **Primary Advertiser ID:** `7502853238464200720`
+- **Developer Communication Email:** `info@flowerpowerpizza.com` (forwarded via Spaceship catch-all to Gmail)
+- **Product / Permissions:** `Ad account management` (`All`), `Ads management` (`All`), `Reporting` (`All`)
 - **Isolated OAuth Redirect URI:**
   - Production: `https://www.flowerpowerpizza.com/api/marketing-api?action=tiktok-oauth-callback`
   - Staging: `https://staging.flowerpowerpizza.com/api/marketing-api?action=tiktok-oauth-callback`

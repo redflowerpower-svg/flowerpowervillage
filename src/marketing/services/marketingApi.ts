@@ -349,3 +349,23 @@ export function syncTikTokMetrics(payload: { from: string; to: string; advertise
     body: JSON.stringify({ action: 'tiktok-sync-metrics', ...payload }),
   });
 }
+
+export interface TikTokCsvImportRow {
+  metric_date: string;
+  campaign_id?: string;
+  campaign_name: string;
+  impressions: number;
+  clicks: number;
+  cost_thb: number;
+  conversions: number;
+}
+
+export function importTikTokCsvRows(rows: TikTokCsvImportRow[]) {
+  return authFetch<{ ok: true; rowsImported: number; campaignsFound: number }>(
+    '/api/marketing-api',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'tiktok-import-csv', rows }),
+    }
+  );
+}
