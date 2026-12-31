@@ -1424,6 +1424,21 @@ export default function CartDrawer({ onCheckout, onSelectCategory, onContinueSho
       setPromoSuccess(null);
       return;
     }
+    if (targetCode === 'GOOGLE10' && !isEligible) {
+      setPromoError(
+        lang === 'IT'
+          ? 'Lo sconto del 10% è riservato esclusivamente al primo ordine.'
+          : lang === 'TH'
+          ? 'ส่วนลด 10% นี้สำหรับคำสั่งซื้อครั้งแรกเท่านั้น'
+          : lang === 'DE'
+          ? 'Der 10%-Rabatt gilt nur für die erste Bestellung.'
+          : lang === 'MM'
+          ? '၁၀% လျှော့စျေးသည် ပထမဆုံး အော်ဒါအတွက်သာ ဖြစ်ပါသည်။'
+          : 'The 10% discount is valid only on your first order.'
+      );
+      setPromoSuccess(null);
+      return;
+    }
     let res = validatePizzaPromoCode(targetCode, subtotal, undefined, lang);
     if (!res.valid || !res.promo) {
       try {
@@ -1502,16 +1517,18 @@ export default function CartDrawer({ onCheckout, onSelectCategory, onContinueSho
 
   const t = labels[lang] || labels.EN || labels.IT;
 
-  // NON-STACKING DISCOUNT ENGINE: Promo Coupon takes priority over 10% welcome discount
+  // NON-STACKING DISCOUNT ENGINE: Promo Coupon takes priority over 10% welcome discount.
+  // GOOGLE10 follows the exact same first-order-only uniqueness check (device/phone/email/GPS).
   let discountAmount = 0;
   let isDiscountActive = false;
   let activeDiscountLabel = '';
+  const isFirstOrderOnlyPromo = appliedPromo?.code?.trim().toUpperCase() === 'GOOGLE10';
 
   if (isDiningMode) {
     discountAmount = 0;
     isDiscountActive = false;
     activeDiscountLabel = '';
-  } else if (appliedPromo) {
+  } else if (appliedPromo && (!isFirstOrderOnlyPromo || isEligible)) {
     const res = validatePizzaPromoCode(appliedPromo.code, subtotal, undefined, lang);
     if (res.valid) {
       discountAmount = res.discountAmount;
@@ -1519,7 +1536,7 @@ export default function CartDrawer({ onCheckout, onSelectCategory, onContinueSho
       const discountText = appliedPromo.discountType === 'percentage' ? `-${appliedPromo.discountValue}%` : `-${appliedPromo.discountValue}฿`;
       activeDiscountLabel = `🎟️ Coupon ${appliedPromo.code} (${discountText})`;
     }
-  } else if (isEligible) {
+  } else if (!appliedPromo && isEligible) {
     discountAmount = Math.round(subtotal * 0.1);
     isDiscountActive = true;
     activeDiscountLabel = t.welcomePrivilegeNote;

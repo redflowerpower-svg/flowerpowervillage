@@ -3,6 +3,14 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🛡️ [31/12/2026] · `GOOGLE10` VINCOLATO AL SOLO 1° ORDINE (`CheckoutFlow` & `CartDrawer`)
+- **Univocità identica allo sconto di benvenuto ([CheckoutFlow.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/components/CheckoutFlow.tsx), [CartDrawer.tsx](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/src/pizza/components/CartDrawer.tsx)):** `GOOGLE10` ora applica la stessa verifica `isEligible` (`deviceId`, telefono, email e coordinate GPS) dello sconto di benvenuto del 10%. I clienti di ritorno che arrivano da Google Ads (o inseriscono `GOOGLE10` a mano nel carrello) non ottengono lo sconto (`0 ฿`), ma l'ordine resta comunque tracciato su `/marketing` a margine pieno e il contatore coupon non viene incrementato.
+- **Messaggio multilingua:** rifiuto esplicito tradotto in `IT` / `EN` / `TH` / `DE` / `MM` per l'inserimento manuale di `GOOGLE10` da clienti non idonei.
+- **Verifiche:** `security-audit.mjs` (**0 secret**), `check-marketing-isolation.mjs` (**256 file OK, 0 contaminazioni**), `npx tsc --noEmit` (**0 errori**), `npm run api:check` + `vite build` (**OK in `13.28s`**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🔍 [31/12/2026] · SONDA GIORNALIERA `AD_IMAGE` (`validateOnly: true`) IN TELEGRAM SENTINEL (`/marketing`)
 - **Sonda silente a costo zero ([marketing-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/marketing-api.ts)):** aggiunta `probeAdImageEligibility` nel cron `marketing-telegram-sentinel` (`10:00 TH`, zero nuovi cron, zero token AI, zero caricamenti doppi in libreria). Testa `campaignAssets:mutate` poi `adGroupAssets:mutate` in modalità `validateOnly: true` riusando 1 foto già presente nella Libreria Asset e aggiunge la riga di stato `AD_IMAGE` nel report quotidiano sul topic **`#457`**, con alert urgente dedicato al momento dello sblocco.
 - **4 fix di affidabilità da riverifica:** (1) persistenza `adImageUnlockedNotifiedAt` in `loadConfig`, (2) priorità esplicita alle campagne `ENABLED` rispetto a `PAUSED`, (3) distinzione tra blocco di idoneità reale e errori temporanei (`429`/`5xx`/auth), (4) invio giornaliero garantito anche nei giorni a `0` attività finché le foto restano in stato `locked`/`unlocked`/`error`.

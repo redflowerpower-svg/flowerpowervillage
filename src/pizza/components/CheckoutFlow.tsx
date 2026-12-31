@@ -1571,19 +1571,21 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
     return window.location.hostname.toLowerCase().includes('flowerpowerpizza.com');
   }, []);
 
-  // Non-stacking discount: Promo Coupon takes priority over 10% welcome discount
+  // Non-stacking discount: Promo Coupon takes priority over 10% welcome discount.
+  // GOOGLE10 follows the exact same first-order-only uniqueness check (device/phone/email/GPS).
   let discountAmount = 0;
   let activePromoCode: string | null = null;
   let discountLabel = '';
+  const isFirstOrderOnlyPromo = appliedPromo?.code?.trim().toUpperCase() === 'GOOGLE10';
 
-  if (appliedPromo) {
+  if (appliedPromo && (!isFirstOrderOnlyPromo || isEligible)) {
     const promoRes = validatePizzaPromoCode(appliedPromo.code, subtotal);
     if (promoRes.valid) {
       discountAmount = promoRes.discountAmount;
       activePromoCode = appliedPromo.code;
       discountLabel = `Coupon ${appliedPromo.code} (${appliedPromo.discountType === 'percentage' ? `-${appliedPromo.discountValue}%` : `-${appliedPromo.discountValue}฿`})`;
     }
-  } else if (isEligible) {
+  } else if (!appliedPromo && isEligible) {
     discountAmount = Math.round(subtotal * 0.1);
     discountLabel = lang === 'TH' ? 'ส่วนลดสั่งครั้งแรก 10%' : lang === 'IT' ? 'Sconto 1° Ordine 10%' : lang === 'DE' ? '10% Erstbesteller-Rabatt' : '10% 1st Order Discount';
   }
@@ -2667,7 +2669,9 @@ export default function CheckoutFlow({ onClose, onSuccess, lang: propLang }: Pro
         }
         if (promoToIncrement) {
           try {
-            incrementPizzaPromoUsage(promoToIncrement).catch(e => console.warn('Failed incrementing cloud promo usage:', e));
+            if (activePromoCode) {
+              incrementPizzaPromoUsage(activePromoCode).catch(e => console.warn('Failed incrementing cloud promo usage:', e));
+            }
             clearAppliedPizzaPromo();
             clearMarketingUtmParams();
           } catch (e) {
