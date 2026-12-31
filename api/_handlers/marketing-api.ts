@@ -2078,7 +2078,13 @@ async function probeAdImageEligibility(
           AND campaign_criterion.type IN ('PROXIMITY', 'KEYWORD', 'AD_SCHEDULE')
       `;
       const kwQuery = `
-        SELECT campaign.id
+        SELECT
+          campaign.id,
+          ad_group_criterion.keyword.text,
+          ad_group_criterion.keyword.match_type,
+          ad_group_criterion.position_estimates.first_page_cpc_micros,
+          ad_group_criterion.position_estimates.top_of_page_cpc_micros,
+          ad_group_criterion.quality_info.quality_score
         FROM ad_group_criterion
         WHERE campaign.status != 'REMOVED'
           AND ad_group_criterion.type = 'KEYWORD'
@@ -2165,6 +2171,20 @@ async function probeAdImageEligibility(
         }));
         const maxCpcThb = adGroups.reduce((mx: number, ag: any) => Math.max(mx, ag.cpcBidThb || 0), 0);
 
+        const keywordEstimates = cKws.map((k: any) => ({
+          text: String(k?.adGroupCriterion?.keyword?.text || ""),
+          matchType: String(k?.adGroupCriterion?.keyword?.matchType || ""),
+          firstPageCpcThb: k?.adGroupCriterion?.positionEstimates?.firstPageCpcMicros
+            ? Math.round((Number(k.adGroupCriterion.positionEstimates.firstPageCpcMicros) / 1_000_000) * 100) / 100
+            : null,
+          topOfPageCpcThb: k?.adGroupCriterion?.positionEstimates?.topOfPageCpcMicros
+            ? Math.round((Number(k.adGroupCriterion.positionEstimates.topOfPageCpcMicros) / 1_000_000) * 100) / 100
+            : null,
+          qualityScore: k?.adGroupCriterion?.qualityInfo?.qualityScore
+            ? Number(k.adGroupCriterion.qualityInfo.qualityScore)
+            : null,
+        }));
+
         return {
           id,
           name: String(r?.campaign?.name || ""),
@@ -2191,6 +2211,7 @@ async function probeAdImageEligibility(
             lostRankPct: avgNullable(cMets.map((m: any) => toPct(m?.metrics?.searchRankLostImpressionShare))),
           },
           adGroups,
+          keywordEstimates,
           counts: {
             positiveKeywords: cKws.length,
             negativeKeywords: cCrits.filter((c: any) => c?.campaignCriterion?.type === "KEYWORD" && c?.campaignCriterion?.negative).length,
