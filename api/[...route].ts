@@ -65,8 +65,12 @@ import { handlePrivateOffer } from "./_handlers/private-offer.js";
 import { handleAccountingLocalGuard } from "./_handlers/accounting-local-guard.js";
 import { handleMarketingAttribution } from "./_handlers/marketing-attribution.js";
 import { handleMarketingApi } from "./_handlers/marketing-api.js";
+import { handleLineWebhook } from "./_handlers/line-webhook.js";
 
 async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
+  if (req.url?.includes('line/webhook') || req.url?.includes('line-webhook') || req.url?.includes('webhooks/line')) {
+    return handleLineWebhook(req, res);
+  }
   if (req.url?.includes('meta-webhook') || req.url?.includes('webhook/whatsapp')) {
     return handleMetaWebhook(req, res);
   }
@@ -388,6 +392,11 @@ async function dispatchRoute(req: VercelRequest, res: VercelResponse) {
     case 'marketing-api':
     case 'marketing-oauth-callback':
       return handleMarketingApi(req, res);
+
+    case 'line/webhook':
+    case 'line-webhook':
+    case 'webhooks/line':
+      return handleLineWebhook(req, res);
 
     default:
       return res.status(404).json({ error: `Route not found: /api/${cleanPath}` });
