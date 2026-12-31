@@ -820,7 +820,7 @@ function MarketingDashboardInner({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-base sm:text-lg font-black text-white tracking-tight truncate">
-                    Google Ads &amp; Maps Marketing
+                    Ads &amp; Maps
                   </h1>
                   <span
                     id="mkt-connection-badge"
@@ -875,7 +875,7 @@ function MarketingDashboardInner({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <nav
               id="mkt-tabs-nav"
-              aria-label="Sezioni Marketing"
+              aria-label="Sezioni Ads"
               className="flex flex-wrap items-center gap-1.5"
             >
               {(

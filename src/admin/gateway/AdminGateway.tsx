@@ -306,7 +306,7 @@ export function AdminGateway({ onSelectDepartment }: AdminGatewayProps) {
           {/* Marketing Google Ads & Maps Isolated Compartment Card */}
           <Link
             id="gateway-card-marketing"
-            to="/marketing"
+            to="/ads"
             className="group relative bg-stone-900/70 hover:bg-stone-900 border border-stone-800 hover:border-amber-500/60 rounded-2xl p-4 sm:p-5 transition-all duration-300 shadow-lg cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden text-left"
           >
             <div className="flex items-center gap-4">
@@ -316,7 +316,7 @@ export function AdminGateway({ onSelectDepartment }: AdminGatewayProps) {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-sm sm:text-base font-extrabold text-white group-hover:text-amber-300 transition-colors">
-                    📈 Google Ads &amp; Maps Marketing
+                    📈 Ads &amp; Maps
                   </h4>
                   <span className="inline-flex items-center gap-1 bg-amber-950/80 border border-amber-700/60 text-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
                     Ranong · MCC 702-239-9693
