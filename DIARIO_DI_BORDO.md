@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🎯 [31/12/2026] · STIME CPC PRIMA PAGINA (`firstPageCpcThb` / `topOfPageCpcThb`) & `qualityScore` IN `readonly-status`
+- **Telemetria per parola chiave ([marketing-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/marketing-api.ts)):** estesa la query `kwQuery` già esistente in `GET /api/marketing-api?action=readonly-status` (zero chiamate HTTP extra) per restituire `firstPageCpcThb`, `topOfPageCpcThb` e `qualityScore` (`1–10`) su ciascuna delle 20 keyword attive, così da misurare oggettivamente se il tetto `Max CPC 5 ฿` è sufficiente.
+- **Verifiche:** `security-audit.mjs` (**0 secret**), `check-marketing-isolation.mjs` (**257 file OK, 0 contaminazioni**), `npm run api:check` (**OK**), `npx tsc --noEmit` (**0 errori**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 📡 [31/12/2026] · ENDPOINT `SOLA LETTURA` `readonly-status` PER TELEMETRIA GOOGLE ADS (`/marketing`)
 - **Telemetria read-only sicura ([marketing-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/marketing-api.ts)):** aggiunto `GET /api/marketing-api?action=readonly-status` protetto da `MARKETING_READONLY_KEY` (`crypto.timingSafeEqual`). Zero scritture DB, zero cron extra, zero token/PII esposti: restituisce solo stato campagna, `Max CPC`, rete/località, impressioni, click, spesa, CPC medio, quote impression e conteggi keyword/zone/orari (`Asia/Bangkok`).
 - **Verifiche:** `security-audit.mjs` (**0 secret**), `check-marketing-isolation.mjs` (**257 file OK, 0 contaminazioni**), `npm run api:check` (**OK**), `npx tsc --noEmit` (**0 errori**).
