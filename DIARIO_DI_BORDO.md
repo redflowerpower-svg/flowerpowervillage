@@ -3,6 +3,13 @@
 > **Modalità:** Accumulo cronologico banner dopo banner (Zero auto-cancellazione, 100% gratuito, zero token extra).  
 > *Questo documento rimane sempre aperto e consultabile all'interno dell'IDE per avere la traccia trasparente e sintetica di ogni singola operazione svolta.*
 
+### 🇹🇭 [02/01/2027] · SEO THAILANDESE STATICA PER `flowerpowerpizza.com` ([pizza.html](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/pizza.html))
+- **Copertura bilingue EN + TH:** `pizza.html` era 100% solo in inglese; aggiunte le chiavi reali cercate dai clienti thailandesi (`พิซซ่าระนอง`, `พิซซ่า เดลิเวอรี่ ระนอง`, `สั่งพิซซ่า ระนอง`, `อาหารอิตาเลียน ระนอง`, `ร้านอาหารอิตาเลียน ระนอง`, `พาสต้า ระนอง`, `ฟลาวเวอร์ พาวเวอร์ พิซซ่า`) in `<title>`, `<meta name="description">`, `<meta name="keywords">`, Open Graph, Twitter Card e Schema.org (`alternateName` + `areaServed: Mueang Ranong / Ranong`).
+- **Verifiche:** `BRAND_GUARD` (**0 termini vietati**), `security-audit.mjs` (**0 secret**), `check-marketing-isolation.mjs` (**258 file OK, 0 contaminazioni**), `npm run api:check` + `vite build` (**OK in `10.79s`**).
+- **Stato:** 🚀 **PUBBLICATO SU `staging` E `main` (Vercel Production)**.
+
+---
+
 ### 🎯 [31/12/2026] · STIME CPC PRIMA PAGINA (`firstPageCpcThb` / `topOfPageCpcThb`) & `qualityScore` IN `readonly-status`
 - **Telemetria per parola chiave ([marketing-api.ts](file:///d:/WEB%20SITE%20Antigravity/flowerpowervillage/api/_handlers/marketing-api.ts)):** estesa la query `kwQuery` già esistente in `GET /api/marketing-api?action=readonly-status` (zero chiamate HTTP extra) per restituire `firstPageCpcThb`, `topOfPageCpcThb` e `qualityScore` (`1–10`) su ciascuna delle 20 keyword attive, così da misurare oggettivamente se il tetto `Max CPC 5 ฿` è sufficiente.
 - **Verifiche:** `security-audit.mjs` (**0 secret**), `check-marketing-isolation.mjs` (**257 file OK, 0 contaminazioni**), `npm run api:check` (**OK**), `npx tsc --noEmit` (**0 errori**).
